@@ -18,6 +18,8 @@ const NODE_SCHEMAS = {
   client: z.object({ id, type: z.literal("client"), params: ClientParamsSchema }),
   api: z.object({ id, type: z.literal("api"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   lb: z.object({ id, type: z.literal("lb"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  queue: z.object({ id, type: z.literal("queue"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  worker: z.object({ id, type: z.literal("worker"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   cache: z.object({
     id,
     type: z.literal("cache"),
@@ -29,6 +31,8 @@ const NodeSchema = z.discriminatedUnion("type", [
   NODE_SCHEMAS.client,
   NODE_SCHEMAS.api,
   NODE_SCHEMAS.lb,
+  NODE_SCHEMAS.queue,
+  NODE_SCHEMAS.worker,
   NODE_SCHEMAS.cache,
   NODE_SCHEMAS.sql,
 ]);

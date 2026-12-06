@@ -1,5 +1,5 @@
 import { routesClass } from "./effective";
-import type { Edge, ForwardResult, Success } from "./types";
+import type { Edge, ForwardResult, Roles, Success } from "./types";
 
 const CLASSES = ["reads", "writes"] as const;
 
@@ -12,17 +12,17 @@ const CLASSES = ["reads", "writes"] as const;
  *   cache, reads:   route = hit + (1 − hit) × Π over read edges: s_child ^ configuredRatio
  *                   (no read edge ⇒ the product is 0, not 1: misses with no origin fail, D14)
  *   cache, writes:  fan-out rule (writes pass straight through)
+ *   queue:          route = 1: consume edges are async, so s_queue = 1 − d_queue (D2, D15)
  *
  * Effective ratios come from the forward pass, so carries filters (ratio 0 ⇒ s^0 = 1) and
  * LB shares are already applied. Assumptions (D2): independent failures; s^r for fractional r
- * is an approximation. Async (queue) routing arrives in M5.
+ * is an approximation.
  */
 export function successPass(
   order: string[],
   forward: ForwardResult,
   edges: Edge[],
-  lbIds: Set<string>,
-  hitRates: Map<string, number>,
+  { lbIds, queueIds, hitRates }: Roles,
 ): Record<string, Success> {
   const success: Record<string, Success> = {};
 
@@ -30,7 +30,7 @@ export function successPass(
     const isLb = lbIds.has(id);
     const route = isLb ? { reads: 0, writes: 0 } : { reads: 1, writes: 1 };
     for (const edge of edges) {
-      if (edge.source !== id) continue;
+      if (edge.source !== id || queueIds.has(id)) continue; // async consume: worker failures stay with the worker
       const child = success[edge.target]!; // reverse order ⇒ children are already computed
       const ratio = forward.edges[edge.id]!.effectiveRatio;
       for (const k of CLASSES) {

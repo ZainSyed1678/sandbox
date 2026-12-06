@@ -4,7 +4,7 @@ import type { AnalysisResult, Carries, Edge, Model, ModelNode, Result } from "./
 
 // End-to-end golden scenarios through analyze(). Hand-calculated from the PROVISIONAL registry:
 // lb M = 10,000 rps/instance, 1 ms;  api M = 500 rps/instance, 5 ms;  sql M = 1,000 / L = 2,000 ops/s, 10 ms;
-// cache M = 50,000 ops/s, 0.5 ms.
+// cache M = 50,000 ops/s, 0.5 ms;  queue M = 10,000 msg/s, 5 ms;  worker S = 50 jobs/s, 50 ms.
 
 function ok(r: Result): AnalysisResult {
   if (r.status === "invalid") throw new Error(JSON.stringify(r.errors));
@@ -165,3 +165,67 @@ describe("scenario: caching (D5)", () => {
     expect(r.warnings.map((w) => w.code)).toEqual(["DOUBLE_COUNT_READS"]);
   });
 });
+
+/**
+ * Sign-up sends a welcome email (D2, D4, D15). 3,000 users × 6 rpm = 300 rps (240 r / 60 w).
+ * client → api → db (both); api → queue (writes only) → workers (S, 50 jobs/s each).
+ */
+function signup(workers: { id: string; instances: number }[]): Model {
+  return {
+    settings: { totalUsers: 3_000, hopMs: 1, fastFailMs: 1 },
+    nodes: [
+      { id: "client", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } },
+      api("api", 1),
+      { id: "db", type: "sql", params: { size: "M" } },
+      { id: "queue", type: "queue", params: { instances: 1, size: "M" } },
+      ...workers.map(({ id, instances }): ModelNode => ({ id, type: "worker", params: { instances, size: "S" } })),
+    ],
+    edges: [e("client", "api"), e("api", "db"), e("api", "queue", "writes"), ...workers.map((w) => e("queue", w.id))],
+  };
+}
+
+describe("scenario: queue and workers (D15)", () => {
+  // api: 300 / 500 ⇒ W = 5 / 0.4 = 12.5.  db: 300 / 1000 ⇒ W = 10 / 0.7 = 14.2857.
+  // queue: 60 / 10,000 ⇒ W = 5 / 0.994 = 5.0302.
+  // reads:  client = 1 + 12.5 + (1 + 14.2857)               = 28.7857
+  // writes: client = 1 + 12.5 + (1 + 14.2857) + (1 + 5.0302) = 34.8159   (the worker is not in here)
+  const READS_MS = 28.7857;
+  const WRITES_MS = 34.8159;
+
+  it("one worker can't keep up: 60 msg/s vs 50 ⇒ backlog 10 msg/s, users unaffected", () => {
+    const r = ok(analyze(signup([{ id: "worker", instances: 1 }])));
+    expect(r.nodes.queue!.offered.reads).toBe(0); // writes-only edge
+    expect(r.nodes.queue!.offered.writes).toBeCloseTo(60); // 300 × 0.2 is 59.99… in floating point
+    expect(r.nodes.worker!.offeredLoad).toBeCloseTo(1.2);
+    expect(r.nodes.worker!.latency.saturated).toBe(true);
+    expect(r.warnings).toMatchObject([{ code: "QUEUE_BACKLOG", nodeIds: ["worker"] }]);
+    expect(r.warnings[0]!.message).toContain("10.0 msg/s");
+    expect(r.status).toBe("ok");
+    expect(r.overall.successCombined).toBe(1);
+    expect(r.overall.unreliable).toBe(false);
+    expect(r.overall.latencyMs.reads).toBeCloseTo(READS_MS, 3);
+    expect(r.overall.latencyMs.writes).toBeCloseTo(WRITES_MS, 3);
+  });
+
+  it("scaling the worker to 2 instances clears the backlog; user latency doesn't move", () => {
+    const r = ok(analyze(signup([{ id: "worker", instances: 2 }])));
+    expect(r.nodes.worker!.utilization).toBeCloseTo(0.6);
+    expect(r.warnings).toEqual([]);
+    expect(r.overall.latencyMs.writes).toBeCloseTo(WRITES_MS, 3);
+  });
+
+  it("three competing workers each take ⅓ (20 msg/s), not 60 each", () => {
+    const r = ok(analyze(signup(["w1", "w2", "w3"].map((id) => ({ id, instances: 1 })))));
+    for (const id of ["w1", "w2", "w3"]) expect(r.nodes[id]!.offered.writes).toBeCloseTo(20);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("forgetting the consumers: notice, publishing still succeeds", () => {
+    const r = ok(analyze(signup([])));
+    expect(r.status).toBe("incomplete");
+    expect(r.notices.map((n) => n.code)).toEqual(["QUEUE_NO_CONSUMERS"]);
+    expect(r.overall.successCombined).toBe(1);
+    expect(r.overall.latencyMs.writes).toBeCloseTo(WRITES_MS, 3);
+  });
+});
+

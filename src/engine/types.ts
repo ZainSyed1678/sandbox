@@ -28,6 +28,9 @@ export interface Issue {
     | "LB_ROUTING_INVALID"
     | "LB_NO_TARGETS"
     | "CACHE_NO_ORIGIN"
+    | "QUEUE_ROUTING_INVALID"
+    | "QUEUE_NO_CONSUMERS"
+    | "QUEUE_BACKLOG"
     | "DOUBLE_COUNT_READS";
   severity: "error" | "warning" | "notice";
   message: string;
@@ -46,6 +49,15 @@ export interface Acceptance {
   offeredLoad: number | null;
   /** accepted / capacity, always 0..1. */
   utilization: number;
+}
+
+/** Which nodes have special routing. Derived from the model once, used by every backward pass. */
+export interface Roles {
+  /** Splitters: load balancers (D1) and queues (D15) divide traffic by weight. */
+  lbIds: Set<string>;
+  queueIds: Set<string>;
+  /** Caches by id ⇒ hit rate (D1, D5). */
+  hitRates: Map<string, number>;
 }
 
 /** D6: topological order, plus nodes Kahn could not reach (in or downstream of a cycle). */

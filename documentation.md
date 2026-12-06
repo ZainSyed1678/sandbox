@@ -11,8 +11,9 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M1: Walking skeleton (Client → API → SQL DB) | ✅ Done |
 | M2: Validation and contract | ✅ Done |
 | M3: Fan-out and load balancer | ✅ Done |
-| M4: Cache | ✅ Done |
-| M5: Queue and worker | ⬜ Next |
+| M4: Cache | ✅ Done (commit `653e473`) |
+| M5: Queue and worker | ✅ Done |
+| M6: SQL replicas | ⬜ Next |
 
 ---
 
@@ -305,3 +306,71 @@ Goal: hit rate on reads, write-through cost, cache-aside via a miss edge, double
 
 ### M4 result
 165 tests across 14 files, typecheck clean. Roadmap acceptance for M4 is covered: D1 cache routing, D5 inline / cache-aside / double-count lint, D2 and D4 cache rules, and D14's no-origin behaviour.
+
+---
+
+## M5: Queue and worker
+
+Goal: a request publishes to a queue synchronously; workers consume asynchronously, so worker trouble never reaches the user (D2, D4, D15).
+
+**Decision made at the start of M5 (recorded as D15):**
+- *Competing consumers:* a queue splits messages between its workers by weight, like an LB (3 workers ⇒ ⅓ each, not 3×). `QUEUE_ROUTING_INVALID` (error) if a class reaches the queue but no consumer carries it.
+- *Backlog, not failure:* overloaded workers give a warning `QUEUE_BACKLOG` ("backlog growing at X msg/s", X = offered − capacity). The publisher's success is unaffected.
+- *No consumers:* a queue with no outgoing edges gets a notice `QUEUE_NO_CONSUMERS`; publishing still succeeds.
+
+**Planned steps**
+1. ✅ Queue and worker components, queue split ratios
+2. ✅ Async success and latency (queue edges excluded from the publisher's success, latency and unreliable flag)
+3. ✅ `QUEUE_BACKLOG` warning, `QUEUE_NO_CONSUMERS` notice, `QUEUE_ROUTING_INVALID` error
+4. ✅ Scenarios, docs, commit M5
+
+### Step 1: Queue and worker components (D15) ✅
+- **Files:** `schema.ts` (`queue`, `worker`: instances + size), `registry.ts` (provisional: queue 5k/10k/20k msg/s, 5 ms; worker 50/100/200 jobs/s, 50 ms), `analyze.ts` (`capacityOf`), `types.ts` (`Roles`), `effective.ts` (`rolesOf`; split for LBs **and** queues), `success.ts` / `latency.ts` (take `Roles`), `test-helpers.ts` (`RoleSpec`). 2 new tests.
+- **What it does:** a queue's outgoing edges are normalised per class like an LB's, so 90 msg/s into a queue with 3 workers gives each worker 30, not 90.
+- **Concepts**
+  - *Fan-out vs competing consumers:* an API calling three services sends each request to all three (fan-out). A queue hands each message to exactly one worker. Same picture on the canvas, opposite maths, so the node type decides.
+  - *One "roles" object:* the backward passes were each taking a growing list of special node sets (LBs, caches, now queues). They now take one `Roles` value derived once from the model; adding queues changed no pass signatures.
+  - *Behaviour-neutral refactor first:* the `Roles` change was made and run green (165 tests) before any queue behaviour was added, so a later failure can only come from the new code.
+- **Not yet:** queue → worker edges are still treated as synchronous in success and latency (step 2).
+
+### Step 2: Async success and latency (D2, D4, D15) ✅
+- **Files:** `success.ts`, `latency.ts` (one line each: a queue's outgoing edges are skipped). 7 new tests.
+- **What it does:** a queue's success is `1 − d_queue` and its latency is `W_queue` (the publish acknowledgement). Workers behind it can be slow, overloaded or failing without changing the publisher's success, latency or unreliable flag.
+- **Concepts**
+  - *Sync vs async:* the user waits for "message accepted", not for the work to be done. So only the queue's own drop (a rejected publish) reaches the user; a dropped job becomes backlog (step 3 warns about it).
+  - *Same mechanism as a leaf:* skipping the consume edges makes a queue look like a leaf to the backward passes: empty product ⇒ route 1, no downstream latency. No new formula needed.
+  - *The worker still has its own results:* worker success, saturation and drop fraction are still computed; they just don't flow upstream.
+- **Tests:** publish rejected ⇒ 0.9 regardless of workers; worker dropping 50% ⇒ upstream 1; no consumers ⇒ 1; API fan-out to DB + queue ignores the worker; `L_queue = 5`, client `1 + 5 = 6`; worker S 50 → 500 leaves the client unchanged; worker at 200% is saturated but the client is not unreliable.
+- **Result:** 174 tests, typecheck clean. The no-consumers test passed before the change (an empty product is already 1); the other 6 went red → green.
+
+### Step 3: Queue validation, notice and backlog warning (D15) ✅
+- **Files:** `types.ts` (3 codes), `structure.ts` (`unroutableLbs` → `unroutableSplitters`), `completeness.ts`, `warnings.ts` (new `backlogWarnings`), `analyze.ts`. 7 new tests.
+- **What it does**
+  | Code | Severity | When |
+  |---|---|---|
+  | `QUEUE_ROUTING_INVALID` | error | a class can reach a queue, the queue has consumers, but none carries that class |
+  | `QUEUE_NO_CONSUMERS` | notice | a queue has no outgoing edges: publishes succeed, but the work is never done |
+  | `QUEUE_BACKLOG` | warning | a queue's consumer drops messages: "backlog growing at X msg/s", X = offered − capacity |
+- **Concepts**
+  - *One rule, two codes:* LBs and queues are both splitters, so the D13 reachability check now covers both and only picks the code by node type. Separate codes let the UI explain each in its own words.
+  - *The first traffic-dependent warning:* `DOUBLE_COUNT_READS` looks only at the drawing; backlog depends on load, so `backlogWarnings` runs after the forward pass on the nodes' results.
+  - *X from results already computed:* dropped rate = offered × d = offered − capacity. No capacity needs to be passed in, and the worker's node result shows the same number.
+  - *Status stays `ok`:* the design is finished and users are fine; it just won't keep up. That is exactly what a warning means (M4 step 3).
+- **Scope note:** the warning applies to any node a queue sends to (usually a worker), not to nodes further down a worker's own synchronous calls.
+- **Result:** 181 tests, typecheck clean. 3 new tests red → green; the 4 "no false alarm" tests passed from the start.
+
+### Step 4: Queue scenarios (D15) ✅
+- **File:** `scenarios.test.ts` (4 new scenarios). Expected values hand-derived and the arithmetic checked before running.
+- **Scenario:** sign-up sends a welcome email. 300 rps (240 r / 60 w): client → API → DB, and API → queue (writes only) → workers (50 jobs/s each).
+  | Design | Worker load | Warning / notice | User success | Write latency |
+  |---|---|---|---|---|
+  | 1 worker | 60 / 50 (120%, saturated) | `QUEUE_BACKLOG` 10.0 msg/s | 1 | 34.8159 ms |
+  | 1 worker × 2 instances | 60 / 100 (60%) | none | 1 | 34.8159 ms |
+  | 3 workers | 20 each | none | 1 | 34.8159 ms |
+  | no workers | — | `QUEUE_NO_CONSUMERS` | 1 | 34.8159 ms |
+- **What it teaches:** write latency is identical in every row. The user only waits for the publish (`1 + 5.03 ms`); whether the email is sent on time is a separate question, answered by the backlog warning.
+- **One test correction:** `300 × 0.2` is `59.99…` in floating point; an exact `toEqual` on the queue's offered load became `toBeCloseTo`. Third time this lesson came up (M1 step 7, M4 step 4).
+
+### M5 result
+185 tests across 14 files, typecheck clean. Roadmap acceptance for M5 is covered: D2 queue publish rejection and async isolation, D4 queue latency (`W_queue` only), and every D15 test (competing consumers, backlog, no consumers, routing error).
+

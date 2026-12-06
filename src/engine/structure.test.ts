@@ -5,6 +5,8 @@ import { validateStructure } from "./structure";
 const node = {
   client: (id: string, userShare = 1, readRatio = 0.8) => ({ id, type: "client", params: { userShare, requestsPerUserPerMin: 6, readRatio } }),
   lb: (id: string) => ({ id, type: "lb", params: { instances: 1, size: "M" } }),
+  queue: (id: string) => ({ id, type: "queue", params: { instances: 1, size: "M" } }),
+  worker: (id: string) => ({ id, type: "worker", params: { instances: 1, size: "M" } }),
   api: (id: string) => ({ id, type: "api", params: { instances: 1, size: "M" } }),
   sql: (id: string) => ({ id, type: "sql", params: { size: "M" } }),
 };
@@ -122,3 +124,23 @@ describe("D13 LB routing validation (traffic-independent)", () => {
     expect(lbGraph(0.8, [])).toEqual([]);
   });
 });
+
+describe("D15 queue routing validation (same rule as D13, own code)", () => {
+  const queueGraph = (queueEdges: unknown[]) =>
+    errors([node.client("c"), node.queue("q"), node.worker("w1"), node.worker("w2")], [edge("c", "q"), ...queueEdges]);
+
+  it("writes reach a queue whose consumers carry only reads ⇒ QUEUE_ROUTING_INVALID", () => {
+    expect(queueGraph([edge("q", "w1", undefined, 1, "reads")])).toMatchObject([
+      { code: "QUEUE_ROUTING_INVALID", severity: "error", nodeIds: ["q"] },
+    ]);
+  });
+
+  it("each class has a consumer ⇒ valid", () => {
+    expect(queueGraph([edge("q", "w1", undefined, 1, "reads"), edge("q", "w2", undefined, 1, "writes")])).toEqual([]);
+  });
+
+  it("queue with no consumers is not an error (it's a QUEUE_NO_CONSUMERS notice)", () => {
+    expect(queueGraph([])).toEqual([]);
+  });
+});
+

@@ -22,7 +22,7 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 | `loadBalancer` | per-class split over healthy carriers | D1, D5, D9 |
 | `compute` | independent fan-out, `out = accepted × ratio` | D1 |
 | `cache` | reads × (1 − hit) forwarded; writes forwarded; both consume capacity | D1, D5 |
-| `queue` | sync publish in; async consume out | D2, D4 |
+| `queue` | sync publish in; async consume out, split between competing consumers | D2, D4, D15 |
 | `sqlStore` | leaf with primary + replica pools | D5 |
 | `store` | leaf, evenly sharded | D5 |
 

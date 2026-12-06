@@ -30,6 +30,10 @@ export function completenessNotices({ nodes, edges }: Model): Issue[] {
   for (const id of nodes.filter((n) => n.type === "lb").map((n) => n.id).sort(byId)) {
     if (!hasOutgoing.has(id)) notice("LB_NO_TARGETS", `Load balancer "${id}" has no targets, so requests sent to it fail`, [id]);
   }
+  // D15: published work that nothing consumes is never processed (publishing itself still succeeds).
+  for (const id of nodes.filter((n) => n.type === "queue").map((n) => n.id).sort(byId)) {
+    if (!hasOutgoing.has(id)) notice("QUEUE_NO_CONSUMERS", `Queue "${id}" has no consumers, so its messages are never processed`, [id]);
+  }
   // D14: cache misses with nowhere to go fail.
   const hasReadRoute = new Set(edges.filter((e) => routesClass(e, "reads")).map((e) => e.source));
   for (const id of nodes.filter((n) => n.type === "cache").map((n) => n.id).sort(byId)) {

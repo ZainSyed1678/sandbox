@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { forwardPass } from "./forward";
 import { topoOrder } from "./order";
-import { ratiosFor } from "./test-helpers";
+import { ratiosFor, type RoleSpec } from "./test-helpers";
 import type { Carries, Edge, Flow } from "./types";
 
 const flow = (reads: number, writes: number): Flow => ({ reads, writes });
@@ -18,11 +18,10 @@ function run(
   capacity: Record<string, number>,
   edges: Edge[],
   demand: Record<string, Flow>,
-  lbIds: string[] = [],
-  caches: Record<string, number> = {},
+  spec: RoleSpec = {},
 ) {
   const { order } = topoOrder(Object.keys(capacity), edges);
-  return forwardPass(order, capacity, edges, ratiosFor(Object.keys(capacity), edges, lbIds, caches), demand);
+  return forwardPass(order, capacity, edges, ratiosFor(Object.keys(capacity), edges, spec), demand);
 }
 
 const skeleton = (apiCap: number, dbCap: number, ratio = 1) =>
@@ -95,7 +94,7 @@ describe("D1/D2 forwardPass", () => {
 
 describe("D1/D5 forwardPass with effective ratios", () => {
   const lbGraph = (edges: Edge[]) =>
-    run({ client: Infinity, lb: 1e9, a: 1e9, b: 1e9, c: 1e9 }, [e("client", "lb"), ...edges], { client: flow(90, 30) }, ["lb"]);
+    run({ client: Infinity, lb: 1e9, a: 1e9, b: 1e9, c: 1e9 }, [e("client", "lb"), ...edges], { client: flow(90, 30) }, { lb: ["lb"] });
 
   it("LB even split: 3 targets each receive ⅓", () => {
     const r = lbGraph([e("lb", "a"), e("lb", "b"), e("lb", "c")]);
@@ -140,11 +139,20 @@ describe("D1/D5 forwardPass with effective ratios", () => {
       { client: Infinity, cache: 1e9, db: 1e9 },
       [e("client", "cache"), e("cache", "db")],
       { client: flow(80, 20) },
-      [],
-      { cache: 0.9 },
+      { cache: { cache: 0.9 } },
     );
     expect(r.nodes.cache!.offered).toEqual(flow(80, 20)); // writes count against cache capacity too
     expect(r.nodes.db!.offered.reads).toBeCloseTo(8);
     expect(r.nodes.db!.offered.writes).toBeCloseTo(20);
+  });
+
+  it("D15: 90 messages into a queue with 3 workers ⇒ each worker receives 30", () => {
+    const r = run(
+      { client: Infinity, queue: 1e9, w1: 1e9, w2: 1e9, w3: 1e9 },
+      [e("client", "queue"), e("queue", "w1"), e("queue", "w2"), e("queue", "w3")],
+      { client: flow(0, 90) },
+      { queue: ["queue"] },
+    );
+    for (const id of ["w1", "w2", "w3"]) expect(r.nodes[id]!.offered.writes).toBeCloseTo(30);
   });
 });

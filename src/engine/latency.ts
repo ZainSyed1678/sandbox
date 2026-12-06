@@ -1,5 +1,5 @@
 import { routesClass } from "./effective";
-import type { Edge, ForwardResult, LatencySettings, NodeLatency, PerClass } from "./types";
+import type { Edge, ForwardResult, LatencySettings, NodeLatency, PerClass, Roles } from "./types";
 
 const RHO_CAP = 0.99; // D4 display cap: W ≤ 100 × S
 const CLASSES = ["reads", "writes"] as const;
@@ -12,6 +12,7 @@ const CLASSES = ["reads", "writes"] as const;
  *   L_n = W_n + Σ over outgoing edges: effRatio × (hopMs + L'_child)
  *   LB only: the unrouted share (1 − Σ effRatio) fails fast: + (1 − Σ effRatio) × fastFailMs   (D13)
  *   Cache reads: (1 − hit) is already in effRatio. No read route ⇒ misses fail fast: + (1 − hit) × fastFailMs (D14)
+ *   Queue: L = W (publish ack only). Consume edges are async: no latency, no unreliable flag upstream (D4, D15)
  *
  * Educational approximation: Poisson arrivals, exponential service, load spread evenly.
  * Fan-out calls are sequential. ponytail: fastFailMs is global; per-node override comes with params (M2).
@@ -22,8 +23,7 @@ export function latencyPass(
   baseMs: Record<string, number>,
   edges: Edge[],
   settings: LatencySettings,
-  lbIds: Set<string>,
-  hitRates: Map<string, number>,
+  { lbIds, queueIds, hitRates }: Roles,
 ): Record<string, NodeLatency> {
   const result: Record<string, NodeLatency> = {};
 
@@ -39,7 +39,7 @@ export function latencyPass(
     const routed: PerClass<number> = { reads: 0, writes: 0 };
 
     for (const edge of edges) {
-      if (edge.source !== id) continue;
+      if (edge.source !== id || queueIds.has(id)) continue; // async consume
       const child = result[edge.target]!; // reverse order ⇒ already computed
       const d = forward.nodes[edge.target]!.dropFraction;
       const ratio = forward.edges[edge.id]!.effectiveRatio;

@@ -6,6 +6,8 @@ const client = (id: string): ModelNode => ({ id, type: "client", params: { userS
 const api = (id: string): ModelNode => ({ id, type: "api", params: { instances: 1, size: "M" } });
 const cache = (id: string): ModelNode => ({ id, type: "cache", params: { instances: 1, size: "M", hitRate: 0.9 } });
 const lb = (id: string): ModelNode => ({ id, type: "lb", params: { instances: 1, size: "M" } });
+const queue = (id: string): ModelNode => ({ id, type: "queue", params: { instances: 1, size: "M" } });
+const worker = (id: string): ModelNode => ({ id, type: "worker", params: { instances: 1, size: "M" } });
 const sql = (id: string): ModelNode => ({ id, type: "sql", params: { size: "M" } });
 const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1, carries: "both" });
 const model = (nodes: ModelNode[], edges: Edge[] = []): Model => ({ settings: { totalUsers: 1000, hopMs: 1, fastFailMs: 1 }, nodes, edges });
@@ -59,5 +61,15 @@ describe("D11 completenessNotices", () => {
 
   it("D14: cache with a miss edge ⇒ no notice", () => {
     expect(codes(model([client("c"), cache("cache"), sql("db")], [e("c", "cache"), e("cache", "db")]))).toEqual([]);
+  });
+
+  it("D15: queue with no consumers ⇒ QUEUE_NO_CONSUMERS", () => {
+    expect(completenessNotices(model([client("c"), queue("q")], [e("c", "q")]))).toMatchObject([
+      { code: "QUEUE_NO_CONSUMERS", severity: "notice", nodeIds: ["q"] },
+    ]);
+  });
+
+  it("D15: queue with a consumer ⇒ no notice", () => {
+    expect(codes(model([client("c"), queue("q"), worker("w")], [e("c", "q"), e("q", "w")]))).toEqual([]);
   });
 });

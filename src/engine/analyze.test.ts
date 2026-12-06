@@ -173,3 +173,32 @@ describe("analyze: D11 contract", () => {
     expect(r.overall.successCombined).toBe(0);
   });
 });
+
+describe("analyze: D15 queue backlog", () => {
+  // 1,000 users × 6 rpm = 100 writes/s → queue (M: 10,000 msg/s) → worker (S: 50 jobs/s per instance).
+  const queueModel = (workerInstances: number): Model => ({
+    settings: { totalUsers: 1000, hopMs: 1, fastFailMs: 1 },
+    nodes: [
+      client("client", 1, 6, 0),
+      { id: "queue", type: "queue", params: { instances: 1, size: "M" } },
+      { id: "worker", type: "worker", params: { instances: workerInstances, size: "S" } },
+    ],
+    edges: [e("client", "queue"), e("queue", "worker")],
+  });
+
+  it("worker at 200% ⇒ QUEUE_BACKLOG growing at 100 − 50 = 50 msg/s; users unaffected", () => {
+    const r = ok(analyze(queueModel(1)));
+    expect(r.warnings).toMatchObject([{ code: "QUEUE_BACKLOG", severity: "warning", nodeIds: ["worker"], edgeIds: ["queue->worker"] }]);
+    expect(r.warnings[0]!.message).toContain("50.0 msg/s");
+    const w = r.nodes.worker!;
+    expect((w.offered.reads + w.offered.writes) * w.dropFraction).toBeCloseTo(50); // the rate the backlog grows
+    expect(r.status).toBe("ok"); // a warning doesn't make the design incomplete
+    expect(r.overall.success.writes).toBe(1);
+    expect(r.overall.unreliable).toBe(false);
+  });
+
+  it("workers keeping up (2 × 50 = 100 jobs/s, exactly at capacity) ⇒ no warning", () => {
+    expect(ok(analyze(queueModel(2))).warnings).toEqual([]);
+  });
+});
+

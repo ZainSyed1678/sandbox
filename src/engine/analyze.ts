@@ -1,5 +1,5 @@
 import { completenessNotices } from "./completeness";
-import { effectiveRatios } from "./effective";
+import { effectiveRatios, rolesOf } from "./effective";
 import { clientDemand } from "./demand";
 import { forwardPass } from "./forward";
 import { latencyPass } from "./latency";
@@ -7,7 +7,7 @@ import { topoOrder } from "./order";
 import { REGISTRY } from "./registry";
 import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
-import { lintWarnings } from "./warnings";
+import { backlogWarnings, lintWarnings } from "./warnings";
 import { successPass } from "./success";
 import type { AnalysisResult, ClientParams, Flow, Model, ModelNode, Outcome, PerClass, Result } from "./types";
 
@@ -43,10 +43,9 @@ function run(model: Model): AnalysisResult {
   const { order } = topoOrder(nodes.map((n) => n.id), edges);
   const ratios = effectiveRatios(nodes, edges);
   const forward = forwardPass(order, capacity, edges, ratios, demand);
-  const lbIds = new Set(nodes.filter((n) => n.type === "lb").map((n) => n.id));
-  const hitRates = new Map(nodes.flatMap((n) => (n.type === "cache" ? [[n.id, n.params.hitRate] as const] : [])));
-  const success = successPass(order, forward, edges, lbIds, hitRates);
-  const latency = latencyPass(order, forward, baseMs, edges, settings, lbIds, hitRates);
+  const roles = rolesOf(nodes);
+  const success = successPass(order, forward, edges, roles);
+  const latency = latencyPass(order, forward, baseMs, edges, settings, roles);
 
   const nodeResults: AnalysisResult["nodes"] = {};
   for (const id of order) {
@@ -64,7 +63,7 @@ function run(model: Model): AnalysisResult {
   return {
     status: notices.length > 0 ? "incomplete" : "ok",
     notices,
-    warnings: lintWarnings(model),
+    warnings: [...lintWarnings(model), ...backlogWarnings(roles.queueIds, edges, forward.nodes)],
     nodes: nodeResults,
     edges: forward.edges,
     clients: clientResults,
@@ -78,6 +77,8 @@ function capacityOf(node: ModelNode): number {
       return Infinity; // internal only: clients accept all their demand
     case "api":
     case "lb":
+    case "queue":
+    case "worker":
     case "cache":
       return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
     case "sql":

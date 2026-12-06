@@ -47,9 +47,12 @@ export function validateStructure(schema: SchemaResult): Issue[] {
     error("CYCLE", "Feedback loops aren't supported yet. Remove an edge in the highlighted loop to resume analysis.", cycle.nodeIds, cycle.edgeIds);
   }
 
-  // LB routing (D13): checked on the drawing alone, never on traffic, so errors don't flicker with the slider.
-  for (const [lbId, classes] of unroutableLbs(usable, graphEdges)) {
-    error("LB_ROUTING_INVALID", `${classes.join(" and ")} can reach load balancer "${lbId}", but none of its edges carry them`, [lbId]);
+  // Splitter routing (D13 LBs, D15 queues): checked on the drawing alone, never on traffic,
+  // so errors don't flicker with the slider.
+  for (const [id, type, classes] of unroutableSplitters(usable, graphEdges)) {
+    const what = classes.join(" and ");
+    if (type === "lb") error("LB_ROUTING_INVALID", `${what} can reach load balancer "${id}", but none of its edges carry them`, [id]);
+    else error("QUEUE_ROUTING_INVALID", `${what} can reach queue "${id}", but none of its consumers take them`, [id]);
   }
 
   // All shares zero (D3)
@@ -64,12 +67,12 @@ export function validateStructure(schema: SchemaResult): Issue[] {
 const CLASSES = ["reads", "writes"] as const;
 
 /**
- * D13: for each class, find every node the class can reach (clients whose readRatio allows it, then
- * along edges that carry it with ratio > 0; users, shares and capacity ignored). An LB that the class
- * reaches, that has outgoing edges, but none carrying the class, can't route it.
- * Returns LB id ⇒ classes it can't route, in ascending LB id order.
+ * D13/D15: for each class, find every node the class can reach (clients whose readRatio allows it, then
+ * along edges that carry it with ratio > 0; users, shares and capacity ignored). A splitter (LB or queue)
+ * that the class reaches, that has outgoing edges, but none carrying the class, can't route it.
+ * Returns [id, type, classes it can't route], in ascending id order.
  */
-function unroutableLbs(nodes: Map<string, ModelNode>, edges: Edge[]): [string, string[]][] {
+function unroutableSplitters(nodes: Map<string, ModelNode>, edges: Edge[]): [string, "lb" | "queue", string[]][] {
   const problems = new Map<string, string[]>();
   for (const k of CLASSES) {
     const starts = [...nodes.values()]
@@ -77,14 +80,16 @@ function unroutableLbs(nodes: Map<string, ModelNode>, edges: Edge[]): [string, s
       .map((n) => n.id);
     const reached = reachable(starts, edges, (edge) => routesClass(edge, k));
     for (const node of nodes.values()) {
-      if (node.type !== "lb" || !reached.has(node.id)) continue;
+      if ((node.type !== "lb" && node.type !== "queue") || !reached.has(node.id)) continue;
       const outgoing = edges.filter((e) => e.source === node.id);
       if (outgoing.length > 0 && !outgoing.some((e) => routesClass(e, k))) {
         problems.set(node.id, [...(problems.get(node.id) ?? []), k === "reads" ? "Reads" : "Writes"]);
       }
     }
   }
-  return [...problems].sort(([a], [b]) => byId(a, b));
+  return [...problems]
+    .sort(([a], [b]) => byId(a, b))
+    .map(([id, classes]) => [id, nodes.get(id)!.type === "lb" ? "lb" : "queue", classes]);
 }
 
 /** Ids that occur more than once, each reported once, ascending. */

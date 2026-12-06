@@ -1,17 +1,25 @@
 // Shared by unit tests that drive passes directly (not through analyze()).
-import { effectiveRatios } from "./effective";
+import { effectiveRatios, rolesOf } from "./effective";
 import type { Edge, ModelNode } from "./types";
 
-/** Builds stand-in nodes: ids in `lbIds` are load balancers, ids in `caches` are caches (id ⇒ hit rate), the rest fan out. */
-export function nodesFor(nodeIds: string[], lbIds: string[] = [], caches: Record<string, number> = {}): ModelNode[] {
+/** Which test ids get special roles; everything else is a plain fan-out node. */
+export interface RoleSpec {
+  lb?: string[];
+  queue?: string[];
+  /** id ⇒ hit rate */
+  cache?: Record<string, number>;
+}
+
+/** Builds stand-in nodes for a test graph. */
+export function nodesFor(nodeIds: string[], spec: RoleSpec = {}): ModelNode[] {
   return nodeIds.map((id): ModelNode => {
     const base = { instances: 1, size: "M" as const };
-    if (id in caches) return { id, type: "cache", params: { ...base, hitRate: caches[id]! } };
-    return { id, type: lbIds.includes(id) ? "lb" : "api", params: base };
+    if (spec.cache && id in spec.cache) return { id, type: "cache", params: { ...base, hitRate: spec.cache[id]! } };
+    if (spec.lb?.includes(id)) return { id, type: "lb", params: base };
+    if (spec.queue?.includes(id)) return { id, type: "queue", params: base };
+    return { id, type: "api", params: base };
   });
 }
 
-/** Effective ratios for a test graph (see nodesFor). */
-export function ratiosFor(nodeIds: string[], edges: Edge[], lbIds: string[] = [], caches: Record<string, number> = {}) {
-  return effectiveRatios(nodesFor(nodeIds, lbIds, caches), edges);
-}
+export const ratiosFor = (nodeIds: string[], edges: Edge[], spec: RoleSpec = {}) => effectiveRatios(nodesFor(nodeIds, spec), edges);
+export const rolesFor = (nodeIds: string[], spec: RoleSpec = {}) => rolesOf(nodesFor(nodeIds, spec));

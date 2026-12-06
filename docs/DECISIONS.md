@@ -634,3 +634,30 @@ Internally all traffic is one numeric flow (calls/sec). The unit **label** is ch
 - Read latency = W + 0.1 × fastFailMs.
 - A cache with a reads miss edge ⇒ no notice.
 - A cache with only a writes edge out ⇒ notice (misses still have nowhere to go).
+
+---
+
+## D15 — Queue semantics
+
+**Status:** Accepted (refines D2, D4 for queues)
+
+### (a) Competing consumers
+- A queue's outgoing edges **split** messages like an LB: effective ratio = `w_e / Σ w` over the queue's edges carrying that class (D1/D5 rules). Each message goes to exactly one consumer.
+- Pub/sub (every consumer gets every message) is deferred to a future "topic" component.
+- **Routing check (same rule as D13, own code):** a class that can reach a queue that has consumers, none of which carry that class, ⇒ error `QUEUE_ROUTING_INVALID`. Otherwise those messages would silently vanish.
+
+### (b) Worker overload is backlog, not failure
+- Consume edges are async (D2, D4): a worker's drops never reach the publisher's success or latency, and its saturation never flags the publisher as unreliable.
+- A worker with offered load > 1 produces warning **`QUEUE_BACKLOG`**: "backlog growing at X msg/s", where `X = offered − capacity`. Lag grows without bound in steady state.
+- The worker's own node results still show offered load, utilization and drop fraction (the rate the backlog grows).
+
+### (c) Queue with no consumers
+- Notice **`QUEUE_NO_CONSUMERS`** (status `incomplete`). Publishes still succeed (`s_queue = 1 − d_queue`), so user success is unaffected; the notice explains that the work is never processed.
+
+### Tests required
+- 3 workers behind a queue ⇒ each receives ⅓ (not 3×).
+- Queue publish rejected (queue d = 0.1) ⇒ upstream success 0.9 regardless of workers.
+- Worker at 200% ⇒ upstream success and latency unchanged, not unreliable; `QUEUE_BACKLOG` with X = offered − capacity.
+- Queue latency = W_queue only (worker latency changes don't affect upstream).
+- Queue with no consumers ⇒ notice; publisher success 1.
+- Queue whose consumers carry only reads, reached by writes ⇒ `QUEUE_ROUTING_INVALID`.

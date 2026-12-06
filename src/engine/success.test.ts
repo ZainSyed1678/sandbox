@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { forwardPass } from "./forward";
 import { topoOrder } from "./order";
-import { ratiosFor } from "./test-helpers";
+import { ratiosFor, rolesFor, type RoleSpec } from "./test-helpers";
 import { successPass } from "./success";
 import type { Carries, Edge, Flow } from "./types";
 
@@ -17,13 +17,12 @@ function run(
   capacity: Record<string, number>,
   edges: Edge[],
   demand: Record<string, Flow>,
-  lbIds: string[] = [],
-  caches: Record<string, number> = {},
+  spec: RoleSpec = {},
 ) {
   const ids = Object.keys(capacity);
   const { order } = topoOrder(ids, edges);
-  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, lbIds, caches), demand);
-  return successPass(order, fwd, edges, new Set(lbIds), new Map(Object.entries(caches)));
+  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, spec), demand);
+  return successPass(order, fwd, edges, rolesFor(ids, spec));
 }
 
 /** Client (100 rps, 80/20) → API → DB, with the given capacities and API → DB ratio. */
@@ -79,14 +78,14 @@ describe("D2 successPass: load balancer and carries", () => {
       { client: Infinity, lb: 1e9, a: 1e9, b: 30 },
       [e("client", "lb"), e("lb", "a"), e("lb", "b")],
       { client: { reads: 100, writes: 0 } },
-      ["lb"],
+      { lb: ["lb"] },
     );
     expect(s.b!.reads).toBeCloseTo(0.6);
     expect(s.lb!.reads).toBeCloseTo(0.8);
   });
 
   it("LB with no targets fails everything it accepts (D13)", () => {
-    const s = run({ client: Infinity, lb: 1e9 }, [e("client", "lb")], { client: { reads: 80, writes: 20 } }, ["lb"]);
+    const s = run({ client: Infinity, lb: 1e9 }, [e("client", "lb")], { client: { reads: 80, writes: 20 } }, { lb: ["lb"] });
     expect(s.lb).toEqual({ reads: 0, writes: 0 });
     expect(s.client).toEqual({ reads: 0, writes: 0 });
   });
@@ -110,8 +109,7 @@ describe("D2/D14 successPass: cache", () => {
       { client: Infinity, cache: 1e9, db: 14 },
       [e("client", "cache"), e("cache", "db")],
       { client: { reads: 80, writes: 20 } },
-      [],
-      { cache: 0.9 },
+      { cache: { cache: 0.9 } },
     );
     expect(s.db!.reads).toBeCloseTo(0.5);
     expect(s.cache!.reads).toBeCloseTo(0.95);
@@ -119,7 +117,7 @@ describe("D2/D14 successPass: cache", () => {
   });
 
   it("D14: cache with no origin ⇒ hits succeed, misses fail; writes end there (s = 1)", () => {
-    const s = run({ client: Infinity, cache: 1e9 }, [e("client", "cache")], { client: { reads: 80, writes: 20 } }, [], { cache: 0.9 });
+    const s = run({ client: Infinity, cache: 1e9 }, [e("client", "cache")], { client: { reads: 80, writes: 20 } }, { cache: { cache: 0.9 } });
     expect(s.cache!.reads).toBeCloseTo(0.9);
     expect(s.cache!.writes).toBe(1);
   });
@@ -129,10 +127,42 @@ describe("D2/D14 successPass: cache", () => {
       { client: Infinity, cache: 1e9, db: 1e9 },
       [e("client", "cache"), e("cache", "db", 1, "writes")],
       { client: { reads: 80, writes: 20 } },
-      [],
-      { cache: 0.9 },
+      { cache: { cache: 0.9 } },
     );
     expect(s.cache!.reads).toBeCloseTo(0.9);
     expect(s.cache!.writes).toBe(1);
+  });
+});
+
+describe("D2/D15 queue: publish is sync, consume is async", () => {
+  const q = { queue: ["queue"] };
+  const writes = (n: number) => ({ client: { reads: 0, writes: n } });
+
+  it("publish rejected (queue d = 0.1) ⇒ upstream success 0.9, whatever the worker does", () => {
+    const s = run({ client: Infinity, queue: 90, worker: 1 }, [e("client", "queue"), e("queue", "worker")], writes(100), q);
+    expect(s.queue!.writes).toBeCloseTo(0.9);
+    expect(s.client!.writes).toBeCloseTo(0.9);
+  });
+
+  it("async isolation: worker drops 50% behind a healthy queue ⇒ upstream success 1", () => {
+    const s = run({ client: Infinity, queue: 1e9, worker: 50 }, [e("client", "queue"), e("queue", "worker")], writes(100), q);
+    expect(s.worker!.writes).toBeCloseTo(0.5); // the worker's own result still shows the drop
+    expect(s.queue!.writes).toBe(1);
+    expect(s.client!.writes).toBe(1);
+  });
+
+  it("D15: queue with no consumers ⇒ publisher success 1", () => {
+    const s = run({ client: Infinity, queue: 1e9 }, [e("client", "queue")], writes(100), q);
+    expect(s.client!.writes).toBe(1);
+  });
+
+  it("fan-out API → DB + API → Queue (0.2): only the DB and the publish count", () => {
+    const s = run(
+      { client: Infinity, api: 1e9, db: 1e9, queue: 1e9, worker: 1 },
+      [e("client", "api"), e("api", "db"), e("api", "queue", 0.2), e("queue", "worker")],
+      writes(100),
+      q,
+    );
+    expect(s.api!.writes).toBe(1);
   });
 });

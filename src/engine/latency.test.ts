@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { forwardPass } from "./forward";
 import { latencyPass } from "./latency";
 import { topoOrder } from "./order";
-import { ratiosFor } from "./test-helpers";
+import { ratiosFor, rolesFor, type RoleSpec } from "./test-helpers";
 import type { Carries, Edge, Flow } from "./types";
 
 const e = (source: string, target: string, ratio = 1, carries: Carries = "both"): Edge => ({
@@ -19,13 +19,12 @@ function run(
   edges: Edge[],
   demand: Record<string, Flow>,
   settings = { hopMs: 1, fastFailMs: 1 },
-  lbIds: string[] = [],
-  caches: Record<string, number> = {},
+  spec: RoleSpec = {},
 ) {
   const ids = Object.keys(capacity);
   const { order } = topoOrder(ids, edges);
-  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, lbIds, caches), demand);
-  return latencyPass(order, fwd, baseMs, edges, settings, new Set(lbIds), new Map(Object.entries(caches)));
+  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, spec), demand);
+  return latencyPass(order, fwd, baseMs, edges, settings, rolesFor(ids, spec));
 }
 
 /** Client (100 rps, 80/20) → API (S = 5) → DB (S = dbMs). */
@@ -133,7 +132,7 @@ describe("D4 latency: load balancer and carries", () => {
       [e("client", "lb"), e("lb", "a"), e("lb", "b")],
       { client: { reads: 100, writes: 0 } },
       undefined,
-      ["lb"],
+      { lb: ["lb"] },
     );
     expect(l.lb!.endToEndMs.reads).toBeCloseTo(22, 3);
   });
@@ -145,7 +144,7 @@ describe("D4 latency: load balancer and carries", () => {
       [e("client", "lb")],
       { client: { reads: 100, writes: 0 } },
       { hopMs: 1, fastFailMs: 3 },
-      ["lb"],
+      { lb: ["lb"] },
     );
     expect(l.lb!.endToEndMs.reads).toBeCloseTo(4, 3);
   });
@@ -170,8 +169,7 @@ describe("D4/D14 latency: cache", () => {
       [e("client", "cache"), ...edges],
       { client: { reads: 80, writes: 20 } },
       settings,
-      [],
-      { cache: 0.9 },
+      { cache: { cache: 0.9 } },
     );
 
   it("reads: W = 1, hit 0.9, miss path L = 20, hop 1 ⇒ 1 + 0.1 × 21 = 3.1; writes ⇒ 1 + 21 = 22", () => {
@@ -184,5 +182,35 @@ describe("D4/D14 latency: cache", () => {
     const l = cacheGraph([], { hopMs: 1, fastFailMs: 3 });
     expect(l.cache!.endToEndMs.reads).toBeCloseTo(1.3, 3);
     expect(l.cache!.endToEndMs.writes).toBeCloseTo(1, 3);
+  });
+});
+
+describe("D4/D15 queue latency: publish ack only", () => {
+  const q = { queue: ["queue"] };
+  const graph = (workerCap: number, workerMs: number) =>
+    run(
+      { client: Infinity, queue: 1e9, worker: workerCap },
+      { client: 0, queue: 5, worker: workerMs },
+      [e("client", "queue"), e("queue", "worker")],
+      { client: { reads: 0, writes: 100 } },
+      { hopMs: 1, fastFailMs: 1 },
+      q,
+    );
+
+  it("L_queue = W_queue only; the client pays hop + publish = 1 + 5", () => {
+    const l = graph(1e9, 50);
+    expect(l.queue!.endToEndMs.writes).toBeCloseTo(5, 3);
+    expect(l.client!.endToEndMs.writes).toBeCloseTo(6, 3);
+  });
+
+  it("worker latency changes don't change upstream latency", () => {
+    expect(graph(1e9, 500).client!.endToEndMs.writes).toBeCloseTo(graph(1e9, 50).client!.endToEndMs.writes, 9);
+  });
+
+  it("worker at 200%: saturated itself, but the client is not unreliable and its latency is unchanged", () => {
+    const l = graph(50, 50);
+    expect(l.worker!.saturated).toBe(true);
+    expect(l.client!.unreliable.writes).toBe(false);
+    expect(l.client!.endToEndMs.writes).toBeCloseTo(6, 3);
   });
 });

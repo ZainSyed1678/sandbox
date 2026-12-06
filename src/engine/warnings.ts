@@ -1,6 +1,6 @@
 import { routesClass } from "./effective";
 import { byId } from "./order";
-import type { Issue, Model } from "./types";
+import type { Edge, Issue, Model, NodeFlow } from "./types";
 
 /**
  * Computable-but-suspicious designs (D11 warnings). Runs on valid models; never blocks analysis.
@@ -32,3 +32,30 @@ export function lintWarnings({ nodes, edges }: Model): Issue[] {
   }
   return warnings;
 }
+
+/**
+ * QUEUE_BACKLOG (D15): a queue consumer dropping messages isn't failing users (consume is async),
+ * but its backlog grows by the dropped rate, X = offered − capacity = offered × d, without bound.
+ * Needs traffic, so it runs after the forward pass. One warning per consumer, ascending id.
+ */
+export function backlogWarnings(queueIds: Set<string>, edges: Edge[], nodes: Record<string, NodeFlow>): Issue[] {
+  const consumeEdges = new Map<string, string[]>(); // consumer ⇒ its incoming queue edges
+  for (const edge of edges) {
+    if (queueIds.has(edge.source)) consumeEdges.set(edge.target, [...(consumeEdges.get(edge.target) ?? []), edge.id]);
+  }
+  const warnings: Issue[] = [];
+  for (const id of [...consumeEdges.keys()].sort(byId)) {
+    const node = nodes[id]!;
+    if (node.dropFraction === 0) continue;
+    const growth = (node.offered.reads + node.offered.writes) * node.dropFraction;
+    warnings.push({
+      code: "QUEUE_BACKLOG",
+      severity: "warning",
+      message: `"${id}" can't keep up: backlog growing at ${growth.toFixed(1)} msg/s. Add instances or a bigger size.`,
+      nodeIds: [id],
+      edgeIds: consumeEdges.get(id)!.sort(byId),
+    });
+  }
+  return warnings;
+}
+
