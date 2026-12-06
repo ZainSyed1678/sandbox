@@ -1,5 +1,6 @@
 import { findBottlenecks, hiddenBottleneckWarnings } from "./bottlenecks";
 import { completenessNotices } from "./completeness";
+import { nodeCost } from "./cost";
 import { effectiveRatios, rolesOf } from "./effective";
 import { clientDemand } from "./demand";
 import { forwardPass } from "./forward";
@@ -46,8 +47,9 @@ function run(model: Model): AnalysisResult {
     const { pools, ...flow } = forward.nodes[id]!;
     const { pools: poolLatency, ...nodeLatency } = latency[id]!;
     const { pools: poolPotential, ...nodePotential } = potential[id]!;
-    nodeResults[id] = { ...flow, success: success[id]!, latency: nodeLatency, potential: nodePotential };
-    const recommendation = recommendationFor(byNodeId.get(id)!, nodePotential, settings.targetUtilization);
+    const node = byNodeId.get(id)!;
+    nodeResults[id] = { ...flow, success: success[id]!, latency: nodeLatency, potential: nodePotential, monthlyCostUsd: nodeCost(node) };
+    const recommendation = recommendationFor(node, nodePotential, settings.targetUtilization);
     if (recommendation) nodeResults[id].recommendation = recommendation;
     if (pools && poolLatency && poolPotential) {
       nodeResults[id].pools = {
@@ -84,6 +86,7 @@ function run(model: Model): AnalysisResult {
     overall: outcome(everyone),
     bottlenecks,
     spofs,
+    cost: { monthlyUsd: Object.values(nodeResults).reduce((sum, n) => sum + n.monthlyCostUsd, 0) },
   };
 }
 

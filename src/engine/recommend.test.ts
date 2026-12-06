@@ -4,6 +4,7 @@ import { instancesNeeded, replicasNeeded, sqlRecommendation } from "./recommend"
 import type { AnalysisResult, Result } from "./types";
 
 // D10d / D19d. Registry: api M = 500 rps/instance; sql S = 500, M = 1,000, L = 2,000 ops/s.
+// D20 prices (USD/month): api M 100; sql S 100, M 200, L 400 per instance.
 
 function ok(r: Result): AnalysisResult {
   if (r.status === "invalid") throw new Error(JSON.stringify(r.errors));
@@ -34,6 +35,7 @@ describe("D19d SQL recommendation", () => {
       kind: "sql",
       size: { current: "S", needed: "L" },
       replicas: { current: 0, needed: 0 },
+      monthlyCostDeltaUsd: 300, // 400 − 100
     });
   });
 
@@ -43,6 +45,7 @@ describe("D19d SQL recommendation", () => {
       kind: "sql",
       size: { current: "M", needed: "S" },
       replicas: { current: 2, needed: 6 },
+      monthlyCostDeltaUsd: 100, // 7 × 100 − 3 × 200
     });
   });
 
@@ -51,6 +54,7 @@ describe("D19d SQL recommendation", () => {
       kind: "sql",
       size: { current: "M", needed: "L" },
       replicas: { current: 0, needed: 3 },
+      monthlyCostDeltaUsd: 1400, // 4 × 400 − 200
     });
   });
 
@@ -60,6 +64,17 @@ describe("D19d SQL recommendation", () => {
       kind: "sql",
       size: { current: "L", needed: null },
       replicas: { current: 2, needed: null },
+      monthlyCostDeltaUsd: null, // no design fixes it (D20e)
+    });
+  });
+
+  it("size fits but replicas can't keep up (replicationCost 2) ⇒ delta null", () => {
+    // 300 w: S (350) fits. Replicas at S: 350 − 300 × 2 < 0 ⇒ null.
+    expect(sqlRecommendation(100, 300, { size: "M", readReplicas: 1, replicationCost: 2 }, 0.7)).toEqual({
+      kind: "sql",
+      size: { current: "M", needed: "S" },
+      replicas: { current: 1, needed: null },
+      monthlyCostDeltaUsd: null,
     });
   });
 
@@ -84,12 +99,12 @@ describe("D10d/D19d recommendations in the result", () => {
   const bigDb = { params: { size: "L", readReplicas: 0 } };
 
   it("API: 1,000 rps on 1 × 500 ⇒ ⌈1000 / 350⌉ = 3 instances", () => {
-    expect(ok(analyze(model(10_000, 1, bigDb))).nodes.api!.recommendation).toEqual({ kind: "instances", current: 1, needed: 3, scaleDown: false });
+    expect(ok(analyze(model(10_000, 1, bigDb))).nodes.api!.recommendation).toEqual({ kind: "instances", current: 1, needed: 3, scaleDown: false, monthlyCostDeltaUsd: 200 }); // +2 × 100
   });
 
   it("scale-down: 6 instances where 2 are needed ⇒ a capacity recommendation (scaleDown)", () => {
     // 500 rps / 350 ⇒ 2.
-    expect(ok(analyze(model(5_000, 6, bigDb))).nodes.api!.recommendation).toEqual({ kind: "instances", current: 6, needed: 2, scaleDown: true });
+    expect(ok(analyze(model(5_000, 6, bigDb))).nodes.api!.recommendation).toEqual({ kind: "instances", current: 6, needed: 2, scaleDown: true, monthlyCostDeltaUsd: -400 }); // −4 × 100
   });
 
   it("τ override changes the recommendation: τ = 0.5 ⇒ ⌈1000 / 250⌉ = 4", () => {

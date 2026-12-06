@@ -6,6 +6,7 @@ import type { AnalysisResult, Carries, Edge, Model, ModelNode, Result } from "./
 // lb M = 10,000 rps/instance, 1 ms;  api M = 500 rps/instance, 5 ms;  sql M = 1,000 / L = 2,000 ops/s, 10 ms;
 // cache M = 50,000 ops/s, 0.5 ms;  queue M = 10,000 msg/s, 5 ms;  worker S = 50 jobs/s, 50 ms;
 // nosql L = 8,000 ops/s per instance, 5 ms;  dns: unlimited, W 0, free hop in.
+// D20 prices (USD/month per instance): lb M 40, api M 100, sql L 400.
 
 function ok(r: Result): AnalysisResult {
   if (r.status === "invalid") throw new Error(JSON.stringify(r.errors));
@@ -44,6 +45,18 @@ describe("scenario: classic 3-tier", () => {
     // L_lb = 1.4286 + ⅓·3·(1 + 271) = 273.4286;  client = 1 + 273.4286
     expect(r.overall.latencyCombinedMs).toBeCloseTo(274.4286, 3);
     expect(r.overall.unreliable).toBe(true);
+  });
+
+  it("D20 cost: $740/month as drawn; following every recommendation adds $1,800", () => {
+    const r = ok(analyze(threeTier(1)));
+    // lb 40 + 3 APIs × 100 + db L (R = 0) 400 = 740.
+    expect(r.cost.monthlyUsd).toBe(740);
+    // Each API: potential 1,000 rps ⇒ ⌈1000 / 350⌉ = 3 instances ⇒ +2 × 100.
+    expect(r.nodes.api1!.recommendation).toMatchObject({ needed: 3, monthlyCostDeltaUsd: 200 });
+    // DB: 2,400 r + 600 w fits no size (L × 0.7 = 1,400) ⇒ L + ⌈2400 / (1400 − 600)⌉ = 3 replicas ⇒ 4 × 400 − 400.
+    expect(r.nodes.db!.recommendation).toMatchObject({ replicas: { needed: 3 }, monthlyCostDeltaUsd: 1200 });
+    // LB: ⌈3000 / 7000⌉ = 1 ⇒ nothing to change.
+    expect(r.nodes.lb!.recommendation).toBeUndefined();
   });
 
   it("APIs scaled to 3 instances: the bottleneck moves to the database", () => {

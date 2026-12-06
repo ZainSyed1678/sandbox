@@ -1,6 +1,6 @@
 # Architecture
 
-Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D19). This page is the map; the decisions log is the law.
+Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D20). This page is the map; the decisions log is the law.
 
 ## Shape
 
@@ -51,7 +51,7 @@ Every rule applies to reads and writes separately unless a decision says otherwi
 
 ## Open decisions (resolve when they become relevant)
 
-- Cost model and price table (D12 draft: per-instance + per-usage, usage at sustained peak).
+- Real price table and sources (D20 prices are provisional); usage-based pricing (deferred by D20c).
 - Runtime validation library (Zod proposed).
 - Default capacity / latency numbers per component and size.
 - Rule-based review, LLM review, templates, UI details.
@@ -64,6 +64,9 @@ Every rule applies to reads and writes separately unless a decision says otherwi
 - **Unconstrained pass** (`potential.ts`): the same forward pass with unlimited capacities (kills stay) ⇒ `potential` demand and load per node and SQL pool.
 - **Bottlenecks** (`bottlenecks.ts`): highest current and potential load; `HIDDEN_BOTTLENECK` when they differ.
 - **SPOFs** (`spofs.ts`): kill each candidate, re-run `core` (traffic + success only, no recursion), list clients and classes that drop to 0.
-- **Recommendations** (`recommend.ts`): size each node from potential demand at τ (`settings.targetUtilization`, default 0.7).
+- **Recommendations** (`recommend.ts`): size each node from potential demand at τ (`settings.targetUtilization`, default 0.7), with `monthlyCostDeltaUsd` (D20e).
+
+## Cost (D20)
+- `cost.ts`: `nodeCost` = instances × price (SQL: (1 + R) × price; DNS flat; client 0). Depends only on the design, never on traffic or kill switches. `cost.monthlyUsd` sums every node.
 - **Performance:** passes index outgoing edges once; SPOF re-runs reuse the topological order. `npm run bench` guards the 100 ms target.
 

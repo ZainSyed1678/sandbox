@@ -179,6 +179,8 @@ export interface NodeResult extends Omit<NodeFlow, "pools"> {
   success: Success;
   latency: NodeLatency;
   potential: Potential;
+  /** D20b: USD/month. Unchanged when killed (D9). */
+  monthlyCostUsd: number;
   /** D19d: present only when something would change. */
   recommendation?: Recommendation;
   /** D16: SQL only. */
@@ -204,19 +206,23 @@ export interface AnalysisResult {
   bottlenecks: { current: Bottleneck | null; potential: Bottleneck | null };
   /** D10c: ascending node id. */
   spofs: Spof[];
+  /** D20e: sum of every node's monthlyCostUsd. */
+  cost: { monthlyUsd: number };
 }
 
 export type Result = InvalidResult | AnalysisResult;
 
 /** D10d/D19d: how many instances (or what SQL size and replica count) would run at τ. */
 export type Recommendation =
-  | { kind: "instances"; current: number; needed: number; scaleDown: boolean }
+  | { kind: "instances"; current: number; needed: number; scaleDown: boolean; /** D20e: negative when scaling down. */ monthlyCostDeltaUsd: number }
   | {
       kind: "sql";
       /** needed null ⇒ no size can take the writes ("needs write sharding, not modelled"). */
       size: { current: Size; needed: Size | null };
       /** needed null ⇒ replicas can't keep up with replication at that size. */
       replicas: { current: number; needed: number | null };
+      /** D20e: null when size or replicas needed is null (no design fixes it). */
+      monthlyCostDeltaUsd: number | null;
     };
 
 /** D10c/D19c: killing this node (or SQL primary) takes these clients' classes from > 0 to 0 success. */

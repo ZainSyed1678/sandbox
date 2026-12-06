@@ -581,7 +581,7 @@ Internally all traffic is one numeric flow (calls/sec). The unit **label** is ch
 
 ## D12a — Runtime validation library
 
-**Status:** Accepted (the cost-model half of D12 is still open)
+**Status:** Accepted (the cost-model half of D12 is resolved by D20)
 
 - **Zod** validates D11 stages 1–2 (shape, field types, ranges). The TypeScript types for the model are inferred from the schemas, so types and runtime checks cannot drift.
 - Each node and edge is validated **independently**, so one bad element never hides errors in others, and elements that pass go on to stage 3.
@@ -809,3 +809,47 @@ Top-level fields of a SQL node:
 - No recommendation for a node with zero potential demand.
 - R = 0 with no fitting size ⇒ size L plus replicas.
 - A worker behind a queue is never a SPOF.
+
+---
+
+## D20 — Cost model
+
+**Status:** Accepted (resolves the cost half of D12)
+
+### (a) Price table
+- Each registry entry gets `monthlyCostPerInstance: Record<Size, number>` (USD/month), next to capacity. PROVISIONAL round numbers; real prices and sources stay an open item.
+
+| type | S | M | L |
+|---|---|---|---|
+| api, worker | 50 | 100 | 200 |
+| lb | 20 | 40 | 80 |
+| queue | 30 | 60 | 120 |
+| cache | 40 | 80 | 160 |
+| sql | 100 | 200 | 400 |
+| nosql | 80 | 160 | 320 |
+
+- DNS: flat 5 per node. Client: 0.
+
+### (b) Per-node cost
+- `monthlyCostUsd = instances × price[size]`.
+- SQL: `(1 + readReplicas) × price[size]` (replicas are the primary's size).
+- USD/month (D11), never rounded inside the engine.
+
+### (c) No usage-based pricing (deferred)
+- The D12 draft's per-request pricing at sustained peak is deferred. Cost depends only on the design, never on traffic.
+
+### (d) Failures and status
+- A killed node or killed SQL primary costs the same (D9, D18e).
+- Cost is reported for `ok` and `incomplete` results. `invalid` has no analysis, so no cost.
+
+### (e) Outputs
+- Each node: `monthlyCostUsd`.
+- Result: `cost: { monthlyUsd }`, the sum over all nodes.
+- Each recommendation: `monthlyCostDeltaUsd` = cost at the recommended values − current cost (negative when scaling down).
+  - SQL: the recommended size and replicas, keeping current values for any field that recommends no change; `null` when `size.needed` or `replicas.needed` is `null` (no design fixes it).
+
+### Tests required
+- Golden: lb M ×1 ($40) + api M ×3 ($300) + sql M, R = 2 ($600) = **$940/month**.
+- Killing a node or a SQL primary leaves node and total cost unchanged.
+- DNS costs 5, client 0; an `incomplete` result still has cost.
+- Recommendation deltas: instances up, scale-down (negative), SQL size-only, SQL size + replicas, and `null` when no design fixes it.

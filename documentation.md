@@ -17,7 +17,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M7: NoSQL store and DNS resolver | ✅ Done |
 | M8: Failure injection | ✅ Done |
 | M9: Bottlenecks, SPOFs, scaling | ✅ Done |
-| M10: Cost | ⬜ Next |
+| M10: Cost | ✅ Done |
+| UI mockup (throwaway, before M12) | ⬜ Next |
 
 ---
 
@@ -679,3 +680,29 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 ### M9 result
 280 tests across 20 files, typecheck clean, benchmark ✓ (median ~83 ms for 200 nodes / 400 edges, including ~170 SPOF re-runs). Roadmap acceptance for M9 is covered. **The analytical engine (Phase 1a behaviours + failure injection + advice) is complete**; M10 adds cost.
 
+
+## M10: Cost
+
+### Step 1: D20 recorded
+- D20 resolves the cost half of D12: provisional monthly price per instance by size in the registry; node cost = instances × price (SQL: (1 + R) × price; DNS flat 5; client 0).
+- No usage-based pricing (deferred). Killed nodes still cost money (D9). Outputs: per-node `monthlyCostUsd`, `cost.monthlyUsd` total, `monthlyCostDeltaUsd` on recommendations.
+- ROADMAP M10 acceptance and the ARCHITECTURE open item updated.
+
+### Step 2: Prices, per-node cost, total
+- Tests first: `src/engine/cost.test.ts` (13 tests): price table per type and size, instances multiply, SQL (1 + R) × price, DNS 5 / client 0, golden $940, killed node and killed primary cost unchanged (D9), incomplete result still has cost.
+- `registry.ts`: `monthlyCostPerInstance` per entry (provisional, D20a).
+- `cost.ts`: `nodeCost(node)`; DNS flat fee kept there (DNS has no registry entry).
+- `analyze.ts`: `monthlyCostUsd` on every node result; `cost.monthlyUsd` = sum.
+- Result: 293 tests across 21 files, typecheck clean.
+
+### Step 3: Cost deltas on recommendations
+- Tests first: `recommend.test.ts` grew `monthlyCostDeltaUsd` on every recommendation (hand-calculated: +300, +100, +1,400, null for write sharding, null when replicas can't keep up, +200 scale-up, −400 scale-down). 7 failed before the code, all pass after.
+- `cost.ts`: `sqlCost(size, R)` shared by node cost and the SQL delta. `recommend.ts`: instances delta = (needed − current) × price; SQL delta = sqlCost(needed) − sqlCost(current), null when either needed value is null.
+- `scenarios.test.ts`: the undersized 3-tier costs $740/month; APIs +$200 each, DB +$1,200 (L + 3 replicas), LB unchanged.
+
+### M10 result
+295 tests across 21 files, typecheck clean, benchmark ✓ (median ~85 ms). Roadmap acceptance for M10 is covered: all D20 tests and D9 "cost unchanged while killed".
+
+### Direction change (agreed with the user)
+- Before more engine features, build a **throwaway UI mockup** (`mockups/ui-v1.html`) to see what the product will look like: undersized 3-tier, real engine numbers precomputed for a few user counts and kill scenarios, palette left / canvas centre / results right / users slider on top. No tests; reviewed visually, then committed. Full process resumes at M12.
+- **M11 (CDN, API Gateway, Object Storage) moves after Phase 2**: registry entries add nothing visible until there is a palette.

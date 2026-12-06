@@ -1,3 +1,4 @@
+import { sqlCost } from "./cost";
 import { REGISTRY } from "./registry";
 import type { ModelNode, Potential, Recommendation, Size } from "./types";
 
@@ -23,6 +24,7 @@ export function replicasNeeded(reads: number, writes: number, replicationCost: n
  *   R = 0: smallest size for reads + writes. None fits ⇒ L plus replicas.
  *   R > 0: smallest size for writes (none ⇒ null), then replicas at that size (L if none).
  * Returns null when nothing would change.
+ * D20e: monthlyCostDeltaUsd = cost at the needed size and replicas − current cost; null when either is null.
  */
 export function sqlRecommendation(
   reads: number,
@@ -42,7 +44,14 @@ export function sqlRecommendation(
     needed = { size: s, replicas: replicasNeeded(reads, writes, replicationCost, capacity(s ?? "L"), target) };
   }
   if (needed.size === size && needed.replicas === readReplicas) return null;
-  return { kind: "sql", size: { current: size, needed: needed.size }, replicas: { current: readReplicas, needed: needed.replicas } };
+  const monthlyCostDeltaUsd =
+    needed.size === null || needed.replicas === null ? null : sqlCost(needed.size, needed.replicas) - sqlCost(size, readReplicas);
+  return {
+    kind: "sql",
+    size: { current: size, needed: needed.size },
+    replicas: { current: readReplicas, needed: needed.replicas },
+    monthlyCostDeltaUsd,
+  };
 }
 
 /** D19d: a node's recommendation from its potential demand, or null (no demand, nothing to change, or not sizeable). */
@@ -57,8 +66,11 @@ export function recommendationFor(node: ModelNode, potential: Potential, target 
       return sqlRecommendation(reads, writes, node.params, target);
     default: {
       const current = node.params.instances;
-      const needed = instancesNeeded(reads + writes, REGISTRY[node.type].capacityPerInstance[node.params.size], target);
-      return needed === current ? null : { kind: "instances", current, needed, scaleDown: needed < current };
+      const { capacityPerInstance, monthlyCostPerInstance } = REGISTRY[node.type];
+      const needed = instancesNeeded(reads + writes, capacityPerInstance[node.params.size], target);
+      if (needed === current) return null;
+      const monthlyCostDeltaUsd = (needed - current) * monthlyCostPerInstance[node.params.size]; // D20e
+      return { kind: "instances", current, needed, scaleDown: needed < current, monthlyCostDeltaUsd };
     }
   }
 }
