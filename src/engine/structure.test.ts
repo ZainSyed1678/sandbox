@@ -9,6 +9,8 @@ const node = {
   worker: (id: string) => ({ id, type: "worker", params: { instances: 1, size: "M" } }),
   api: (id: string) => ({ id, type: "api", params: { instances: 1, size: "M" } }),
   sql: (id: string) => ({ id, type: "sql", params: { size: "M" } }),
+  dns: (id: string) => ({ id, type: "dns", params: {} }),
+  nosql: (id: string) => ({ id, type: "nosql", params: { instances: 3, size: "M" } }),
 };
 const edge = (source: string, target: string, id = `${source}->${target}`, ratio: unknown = 1, carries = "both") => ({
   id,
@@ -56,6 +58,11 @@ describe("D11 validateStructure (stage 3)", () => {
 
   it("edge into a client ⇒ EDGE_INTO_CLIENT", () => {
     expect(codes([...skeletonNodes(), node.client("c2")], [...skeletonEdges(), edge("api", "c2")])).toEqual(["EDGE_INTO_CLIENT"]);
+  });
+
+  it("D17: edge out of a NoSQL store ⇒ EDGE_OUT_OF_STORE", () => {
+    const nodes = [node.client("client"), node.api("api"), node.nosql("kv"), node.api("api2")];
+    expect(codes(nodes, [edge("client", "api"), edge("api", "kv"), edge("kv", "api2")])).toEqual(["EDGE_OUT_OF_STORE"]);
   });
 
   it("edge out of a SQL DB ⇒ EDGE_OUT_OF_STORE", () => {
@@ -144,3 +151,14 @@ describe("D15 queue routing validation (same rule as D13, own code)", () => {
   });
 });
 
+describe("D17b DNS routing validation (same rule as D13, own code)", () => {
+  it("writes reach a DNS whose only target edge carries reads ⇒ DNS_ROUTING_INVALID", () => {
+    expect(errors([node.client("c"), node.dns("dns"), node.lb("lb")], [edge("c", "dns"), edge("dns", "lb", undefined, 1, "reads")])).toMatchObject([
+      { code: "DNS_ROUTING_INVALID", severity: "error", nodeIds: ["dns"] },
+    ]);
+  });
+
+  it("DNS with no targets is not an error (it's a DNS_NO_TARGETS notice)", () => {
+    expect(errors([node.client("c"), node.dns("dns")], [edge("c", "dns")])).toEqual([]);
+  });
+});

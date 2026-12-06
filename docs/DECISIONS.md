@@ -701,3 +701,34 @@ Top-level fields of a SQL node:
 - Primary overloaded (accepts 500 of 1000 writes) ⇒ replication based on 500; write success 0.5, read success unaffected.
 - Replica pool saturated ⇒ reads and replication dropped proportionally; `REPLICATION_PRESSURE` with X; write success unchanged.
 - Top-level offeredLoad = the busier pool's.
+
+---
+
+## D17 — DNS output, DNS with several targets, NoSQL type
+
+**Status:** Accepted (refines D7, D5d)
+
+### (a) What a DNS node reports
+- Capacity is unlimited internally, exactly like a client: offered load 0, utilization 0, drop 0, W = 0. Never ∞ or NaN in output (D11).
+- "n/a, cached lookups" is a UI label chosen by node type. M9 excludes DNS from bottlenecks and scaling by type (D10).
+
+### (b) DNS with several targets splits like an LB
+- A DNS node's outgoing edges split traffic by weight, per class, using the LB rules (D1, D5, D13): `eff = w / Σ w` over edges carrying the class. One target ⇒ 100%, so D7's "passed through unchanged" holds.
+- Models DNS round-robin / multi-region DNS. No health checks (D9's LB health checks don't apply to DNS).
+- Same routing check as D13, own code: **`DNS_ROUTING_INVALID`** (error).
+- No outgoing edges: notice **`DNS_NO_TARGETS`**; requests sent to it fail fast (as D13's LB with no targets).
+
+### (c) The hop into DNS is free
+- Edges whose target is a DNS node cost 0 ms (no `hopMs`). The hop out of DNS costs `hopMs` as usual.
+
+### (d) Types
+- DNS: type **`dns`** (behaviour `resolver`).
+- NoSQL: type **`nosql`** (behaviour `store`): `capacity = instances × capacityPerInstance`, evenly sharded (D5d). A leaf: edges out of it ⇒ `EDGE_OUT_OF_STORE`. Provisional: 2,000 / 4,000 / 8,000 ops/s per instance, 5 ms.
+
+### Tests required
+- D7 goldens except kill / SPOF / bottleneck / scaling (M8, M9).
+- DNS → two LBs (weights 1, 1) ⇒ each receives 50%, not 100%.
+- DNS with writes reaching it and only a reads edge ⇒ `DNS_ROUTING_INVALID`.
+- DNS with no targets ⇒ `DNS_NO_TARGETS`; requests fail fast.
+- DNS reports load 0 and utilization 0, never ∞.
+- NoSQL: 3 instances ⇒ capacity 3 × per-instance; edge out of NoSQL ⇒ `EDGE_OUT_OF_STORE`.

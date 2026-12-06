@@ -18,13 +18,13 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 | Behaviour | Routing rule | Decision |
 |---|---|---|
 | `source` | generates demand from `totalUsers × share` | D3 |
-| `resolver` | transparent pass-through, unlimited capacity, free hop | D7 |
+| `resolver` (`dns`) | transparent: unlimited capacity, W 0, free hop in; several targets split like an LB | D7, D17 |
 | `loadBalancer` | per-class split over healthy carriers | D1, D5, D9 |
 | `compute` | independent fan-out, `out = accepted × ratio` | D1 |
 | `cache` | reads × (1 − hit) forwarded; writes forwarded; both consume capacity | D1, D5 |
 | `queue` | sync publish in; async consume out, split between competing consumers | D2, D4, D15 |
 | `sqlStore` | leaf with primary + replica pools; reads and writes fail and wait per pool | D5, D16 |
-| `store` | leaf, evenly sharded | D5 |
+| `store` (`nosql`) | leaf, evenly sharded: capacity = instances × per instance | D5, D17 |
 
 ## Pipeline inside `analyze`
 

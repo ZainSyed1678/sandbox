@@ -20,6 +20,10 @@ const NODE_SCHEMAS = {
   lb: z.object({ id, type: z.literal("lb"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   queue: z.object({ id, type: z.literal("queue"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   worker: z.object({ id, type: z.literal("worker"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  // D7/D17: transparent resolver, nothing to configure.
+  dns: z.object({ id, type: z.literal("dns"), params: z.object({}).default({}) }),
+  // D5d: evenly sharded, so instances add capacity.
+  nosql: z.object({ id, type: z.literal("nosql"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   cache: z.object({
     id,
     type: z.literal("cache"),
@@ -39,7 +43,9 @@ const NodeSchema = z.discriminatedUnion("type", [
   NODE_SCHEMAS.queue,
   NODE_SCHEMAS.worker,
   NODE_SCHEMAS.cache,
+  NODE_SCHEMAS.dns,
   NODE_SCHEMAS.sql,
+  NODE_SCHEMAS.nosql,
 ]);
 
 const CarriesSchema = z.enum(["both", "reads", "writes"]);

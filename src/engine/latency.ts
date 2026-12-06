@@ -13,6 +13,7 @@ const CLASSES = ["reads", "writes"] as const;
  *   LB only: the unrouted share (1 − Σ effRatio) fails fast: + (1 − Σ effRatio) × fastFailMs   (D13)
  *   Cache reads: (1 − hit) is already in effRatio. No read route ⇒ misses fail fast: + (1 − hit) × fastFailMs (D14)
  *   SQL (D16): W per pool. L_reads starts from the read pool's W (replicas if R > 0), L_writes from the primary's.
+ *   DNS (D7, D17): W = 0 and the hop into it costs 0.
  *   Queue: L = W (publish ack only). Consume edges are async: no latency, no unreliable flag upstream (D4, D15)
  *
  * Educational approximation: Poisson arrivals, exponential service, load spread evenly.
@@ -24,7 +25,7 @@ export function latencyPass(
   baseMs: Record<string, number>,
   edges: Edge[],
   settings: LatencySettings,
-  { lbIds, queueIds, hitRates }: Roles,
+  { lbIds, queueIds, dnsIds, hitRates }: Roles,
 ): Record<string, NodeLatency> {
   const result: Record<string, NodeLatency> = {};
 
@@ -50,9 +51,10 @@ export function latencyPass(
       const child = result[edge.target]!; // reverse order ⇒ already computed
       const d = forward.nodes[edge.target]!.classDrop;
       const ratio = forward.edges[edge.id]!.effectiveRatio;
+      const hopMs = dnsIds.has(edge.target) ? 0 : settings.hopMs; // D17c: the hop into DNS is free
       for (const k of CLASSES) {
         const callMs = (1 - d[k]) * child.endToEndMs[k] + d[k] * settings.fastFailMs;
-        endToEndMs[k] += ratio[k] * (settings.hopMs + callMs);
+        endToEndMs[k] += ratio[k] * (hopMs + callMs);
         routed[k] += ratio[k];
         if (forward.edges[edge.id]!.traffic[k] > 0 && child.unreliable[k]) unreliable[k] = true;
       }

@@ -4,7 +4,8 @@ import type { AnalysisResult, Carries, Edge, Model, ModelNode, Result } from "./
 
 // End-to-end golden scenarios through analyze(). Hand-calculated from the PROVISIONAL registry:
 // lb M = 10,000 rps/instance, 1 ms;  api M = 500 rps/instance, 5 ms;  sql M = 1,000 / L = 2,000 ops/s, 10 ms;
-// cache M = 50,000 ops/s, 0.5 ms;  queue M = 10,000 msg/s, 5 ms;  worker S = 50 jobs/s, 50 ms.
+// cache M = 50,000 ops/s, 0.5 ms;  queue M = 10,000 msg/s, 5 ms;  worker S = 50 jobs/s, 50 ms;
+// nosql L = 8,000 ops/s per instance, 5 ms;  dns: unlimited, W 0, free hop in.
 
 function ok(r: Result): AnalysisResult {
   if (r.status === "invalid") throw new Error(JSON.stringify(r.errors));
@@ -251,6 +252,60 @@ describe("scenario: queue and workers (D15)", () => {
     expect(r.notices.map((n) => n.code)).toEqual(["QUEUE_NO_CONSUMERS"]);
     expect(r.overall.successCombined).toBe(1);
     expect(r.overall.latencyMs.writes).toBeCloseTo(WRITES_MS, 3);
+  });
+});
+
+/**
+ * Multi-region (D7, D17, D5d). 60,000 users × 6 rpm = 6,000 rps (4,800 r / 1,200 w).
+ * client → dns → lb-east / lb-west (weights) → api-east / api-west (8 × M = 4,000 each) → kv (NoSQL 2 × L = 16,000).
+ */
+function multiRegion(eastWeight: number, westWeight: number): Model {
+  const w = (source: string, target: string, ratio: number): Edge => ({ ...e(source, target), ratio });
+  return {
+    settings: { totalUsers: 60_000, hopMs: 1, fastFailMs: 1 },
+    nodes: [
+      { id: "client", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } },
+      { id: "dns", type: "dns", params: {} },
+      { id: "lb-east", type: "lb", params: { instances: 1, size: "M" } },
+      { id: "lb-west", type: "lb", params: { instances: 1, size: "M" } },
+      api("api-east", 8),
+      api("api-west", 8),
+      { id: "kv", type: "nosql", params: { instances: 2, size: "L" } },
+    ],
+    edges: [
+      e("client", "dns"),
+      w("dns", "lb-east", eastWeight),
+      w("dns", "lb-west", westWeight),
+      e("lb-east", "api-east"),
+      e("lb-west", "api-west"),
+      e("api-east", "kv"),
+      e("api-west", "kv"),
+    ],
+  };
+}
+
+describe("scenario: multi-region DNS (D7, D17)", () => {
+  it("even weights: each region gets 3,000 rps; DNS adds nothing to latency", () => {
+    const r = ok(analyze(multiRegion(1, 1)));
+    // lb: 3,000 / 10,000 ⇒ W 1.4286.  api: 3,000 / 4,000 ⇒ W 20.  kv: 6,000 / 16,000 ⇒ W 8.
+    expect(r.nodes["lb-east"]!.offered.reads + r.nodes["lb-east"]!.offered.writes).toBeCloseTo(3000);
+    expect(r.nodes["api-west"]!.utilization).toBeCloseTo(0.75);
+    expect(r.nodes.kv!.utilization).toBeCloseTo(0.375);
+    expect(r.nodes.dns).toMatchObject({ offeredLoad: 0, utilization: 0 });
+    expect(r.overall.successCombined).toBe(1);
+    // 0 (free hop) + 0 (dns) + 1 + 1.4286 + 1 + 20 + 1 + 8 = 32.4286
+    expect(r.overall.latencyCombinedMs).toBeCloseTo(32.4286, 3);
+    expect(r.notices).toEqual([]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("uneven weights 3 : 1 overload the east region: success 0.75 × 8/9 + 0.25 = 0.9167", () => {
+    const r = ok(analyze(multiRegion(3, 1)));
+    // east: 4,500 offered vs 4,000 ⇒ d = 1/9.  west: 1,500, fine.
+    expect(r.nodes["api-east"]!.dropFraction).toBeCloseTo(1 / 9);
+    expect(r.nodes["api-west"]!.dropFraction).toBe(0);
+    expect(r.overall.successCombined).toBeCloseTo(0.9167, 4);
+    expect(r.overall.unreliable).toBe(true); // east is saturated
   });
 });
 

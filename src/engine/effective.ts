@@ -9,8 +9,9 @@ export const routesClass = (edge: Edge, k: "reads" | "writes") => (edge.carries 
 export function rolesOf(nodes: ModelNode[]): Roles {
   const ids = (type: ModelNode["type"]) => new Set(nodes.filter((n) => n.type === type).map((n) => n.id));
   return {
-    lbIds: ids("lb"),
+    lbIds: new Set([...ids("lb"), ...ids("dns")]), // D17b: DNS splits like an LB
     queueIds: ids("queue"),
+    dnsIds: ids("dns"),
     hitRates: new Map(nodes.flatMap((n) => (n.type === "cache" ? [[n.id, n.params.hitRate] as const] : []))),
   };
 }
@@ -19,7 +20,7 @@ export function rolesOf(nodes: ModelNode[]): Roles {
  * D1 + D5: effective ratio per edge, per class. Configured ratios are never changed.
  *
  *   carries excludes class k             ⇒ 0
- *   source is an LB or a queue (split)   ⇒ w_e / Σ w over its edges carrying k        (0 if that sum is 0; D1, D15)
+ *   source is an LB, DNS or queue (split) ⇒ w_e / Σ w over its edges carrying k       (0 if that sum is 0; D1, D15, D17)
  *   source is a cache, reads             ⇒ configured × (1 − hitRate)                (only misses go on)
  *   otherwise (independent fan-out)      ⇒ configured ratio
  *

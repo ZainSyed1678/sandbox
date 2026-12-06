@@ -215,3 +215,34 @@ describe("analyze: D16 SQL replicas wired through", () => {
     expect(r.pools!.replicas!.offered.writes).toBeCloseTo(40); // 20 accepted writes × 2 replicas
   });
 });
+
+describe("analyze: D5d NoSQL store", () => {
+  it("3 instances share load evenly: capacity = 3 × per instance (S = 2,000 ⇒ 6,000)", () => {
+    // 30,000 users × 6 rpm = 3,000 ops/s ⇒ offered load 0.5; W = 5 / 0.5 = 10.
+    const r = ok(
+      analyze({
+        settings: { totalUsers: 30_000, hopMs: 1, fastFailMs: 1 },
+        nodes: [client("client"), { id: "kv", type: "nosql", params: { instances: 3, size: "S" } }],
+        edges: [e("client", "kv")],
+      }),
+    );
+    expect(r.nodes.kv!.offeredLoad).toBeCloseTo(0.5);
+    expect(r.nodes.kv!.latency.meanMs).toBeCloseTo(10);
+    expect(r.nodes.kv!.pools).toBeUndefined(); // no SQL pools
+  });
+});
+
+describe("analyze: D7/D17 DNS resolver", () => {
+  it("Client (100 rps) → DNS → LB → API → DB: LB receives 80 r / 20 w unchanged; DNS shows load 0, W 0", () => {
+    const m = skeleton(1000); // 100 rps
+    m.nodes.push({ id: "dns", type: "dns", params: {} }, { id: "lb", type: "lb", params: { instances: 1, size: "M" } });
+    m.edges = [e("client", "dns"), e("dns", "lb"), e("lb", "api"), e("api", "db")];
+    const r = ok(analyze(m));
+    expect(r.nodes.lb!.offered.reads).toBeCloseTo(80);
+    expect(r.nodes.lb!.offered.writes).toBeCloseTo(20);
+    const dns = r.nodes.dns!;
+    expect(dns).toMatchObject({ offeredLoad: 0, utilization: 0, dropFraction: 0 });
+    expect(dns.latency.meanMs).toBe(0);
+  });
+});
+

@@ -41,7 +41,7 @@ function run(model: Model): AnalysisResult {
       const { readReplicas, replicationCost } = node.params;
       sql[node.id] = { readReplicas, replicationCost, capacity: capacity[node.id]! };
     }
-    baseMs[node.id] = node.type === "client" ? 0 : REGISTRY[node.type].baseLatencyMs;
+    baseMs[node.id] = node.type === "client" || node.type === "dns" ? 0 : REGISTRY[node.type].baseLatencyMs; // D7: no DNS wait
     if (node.type === "client") clients[node.id] = node.params;
   }
 
@@ -89,12 +89,14 @@ function run(model: Model): AnalysisResult {
 function capacityOf(node: ModelNode): number {
   switch (node.type) {
     case "client":
-      return Infinity; // internal only: clients accept all their demand
+    case "dns":
+      return Infinity; // internal only: clients accept all their demand; DNS lookups are cached (D7, D17a)
     case "api":
     case "lb":
     case "queue":
     case "worker":
     case "cache":
+    case "nosql":
       return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
     case "sql":
       return REGISTRY.sql.capacityPerInstance[node.params.size]; // one instance; replicas handled by sqlAccept (D16)

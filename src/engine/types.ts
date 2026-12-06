@@ -27,6 +27,8 @@ export interface Issue {
     | "UNREACHABLE_NODE"
     | "LB_ROUTING_INVALID"
     | "LB_NO_TARGETS"
+    | "DNS_ROUTING_INVALID"
+    | "DNS_NO_TARGETS"
     | "CACHE_NO_ORIGIN"
     | "QUEUE_ROUTING_INVALID"
     | "QUEUE_NO_CONSUMERS"
@@ -54,9 +56,12 @@ export interface Acceptance {
 
 /** Which nodes have special routing. Derived from the model once, used by every backward pass. */
 export interface Roles {
-  /** Splitters: load balancers (D1) and queues (D15) divide traffic by weight. */
+  /** LB-style splitters: load balancers (D1) and DNS (D17b). Weighted split, Σ success, unrouted share fails fast. */
   lbIds: Set<string>;
+  /** Queues also split by weight (D15), but consume asynchronously. */
   queueIds: Set<string>;
+  /** D7: resolvers. The hop into one is free (D17c). */
+  dnsIds: Set<string>;
   /** Caches by id ⇒ hit rate (D1, D5). */
   hitRates: Map<string, number>;
 }

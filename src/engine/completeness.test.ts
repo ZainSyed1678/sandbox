@@ -6,6 +6,7 @@ const client = (id: string): ModelNode => ({ id, type: "client", params: { userS
 const api = (id: string): ModelNode => ({ id, type: "api", params: { instances: 1, size: "M" } });
 const cache = (id: string): ModelNode => ({ id, type: "cache", params: { instances: 1, size: "M", hitRate: 0.9 } });
 const lb = (id: string): ModelNode => ({ id, type: "lb", params: { instances: 1, size: "M" } });
+const dns = (id: string): ModelNode => ({ id, type: "dns", params: {} });
 const queue = (id: string): ModelNode => ({ id, type: "queue", params: { instances: 1, size: "M" } });
 const worker = (id: string): ModelNode => ({ id, type: "worker", params: { instances: 1, size: "M" } });
 const sql = (id: string): ModelNode => ({ id, type: "sql", params: { size: "M", readReplicas: 0, replicationCost: 1 } });
@@ -71,5 +72,11 @@ describe("D11 completenessNotices", () => {
 
   it("D15: queue with a consumer ⇒ no notice", () => {
     expect(codes(model([client("c"), queue("q"), worker("w")], [e("c", "q"), e("q", "w")]))).toEqual([]);
+  });
+
+  it("D17b: DNS with no targets ⇒ DNS_NO_TARGETS", () => {
+    expect(completenessNotices(model([client("c"), dns("dns")], [e("c", "dns")]))).toMatchObject([
+      { code: "DNS_NO_TARGETS", severity: "notice", nodeIds: ["dns"] },
+    ]);
   });
 });

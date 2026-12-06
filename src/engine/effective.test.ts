@@ -13,7 +13,8 @@ const e = (source: string, target: string, ratio = 1, carries: Carries = "both")
 });
 const cache = (id: string, hitRate: number): ModelNode => ({ id, type: "cache", params: { instances: 1, size: "M", hitRate } });
 const queue: ModelNode = { id: "queue", type: "queue", params: { instances: 1, size: "M" } };
-const nodes = [queue, api("api"), lb("lb"), api("a"), api("b"), api("c"), api("db"), api("q"), cache("cache", 0.9), cache("full", 1)];
+const dns: ModelNode = { id: "dns", type: "dns", params: {} };
+const nodes = [dns, queue, api("api"), lb("lb"), api("a"), api("b"), api("c"), api("db"), api("q"), cache("cache", 0.9), cache("full", 1)];
 
 describe("D1/D5 effectiveRatios", () => {
   it("default: effective = configured, for both classes", () => {
@@ -81,5 +82,11 @@ describe("D1/D5 effectiveRatios", () => {
   it("D15: queue splits between competing consumers: 3 workers ⇒ ⅓ each, not 3×", () => {
     const r = effectiveRatios(nodes, [e("queue", "a"), e("queue", "b"), e("queue", "c")]);
     for (const id of ["queue->a", "queue->b", "queue->c"]) expect(r[id]!.writes).toBeCloseTo(1 / 3);
+  });
+
+  it("D17b: DNS with two targets splits like an LB (½ each, not 100% each)", () => {
+    const r = effectiveRatios(nodes, [e("dns", "a"), e("dns", "b")]);
+    expect(r["dns->a"]).toEqual({ reads: 0.5, writes: 0.5 });
+    expect(r["dns->b"]).toEqual({ reads: 0.5, writes: 0.5 });
   });
 });

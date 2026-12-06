@@ -214,3 +214,34 @@ describe("D4/D15 queue latency: publish ack only", () => {
     expect(l.client!.endToEndMs.writes).toBeCloseTo(6, 3);
   });
 });
+
+describe("D7/D17 DNS latency: free hop in, no wait", () => {
+  it("Client → DNS → API (W = 5), h = 1 ⇒ L = 6: one paid hop, DNS hop free, no DNS W", () => {
+    const l = run(
+      { client: Infinity, dns: Infinity, api: 1e9 },
+      { client: 0, dns: 0, api: 5 },
+      [e("client", "dns"), e("dns", "api")],
+      { client: { reads: 80, writes: 20 } },
+      { hopMs: 1, fastFailMs: 1 },
+      { dns: ["dns"] },
+    );
+    expect(l.dns!.meanMs).toBe(0);
+    expect(l.dns!.endToEndMs.reads).toBeCloseTo(6, 4); // 0 + (1 + 5): the hop out of DNS is paid
+    expect(l.client!.endToEndMs.reads).toBeCloseTo(6, 4); // 0 + (0 + 6): the hop into DNS is free
+    expect(l.client!.endToEndMs.writes).toBeCloseTo(6, 4);
+  });
+});
+
+describe("D17b DNS with no targets", () => {
+  it("requests fail fast: client L = 0 (free hop) + fastFail", () => {
+    const l = run(
+      { client: Infinity, dns: Infinity },
+      { client: 0, dns: 0 },
+      [e("client", "dns")],
+      { client: { reads: 80, writes: 20 } },
+      { hopMs: 1, fastFailMs: 3 },
+      { dns: ["dns"] },
+    );
+    expect(l.client!.endToEndMs.reads).toBeCloseTo(3);
+  });
+});

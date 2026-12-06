@@ -166,3 +166,21 @@ describe("D2/D15 queue: publish is sync, consume is async", () => {
     expect(s.api!.writes).toBe(1);
   });
 });
+
+describe("D17b DNS splits like an LB", () => {
+  it("DNS → a (healthy) + b (drops half) ⇒ ½ × 1 + ½ × 0.5 = 0.75", () => {
+    const s = run(
+      { client: Infinity, dns: Infinity, a: 1e9, b: 12.5 }, // each target gets 25 rps; b keeps 12.5 ⇒ d 0.5
+      [e("client", "dns"), e("dns", "a"), e("dns", "b")],
+      { client: { reads: 40, writes: 10 } },
+      { dns: ["dns"] },
+    );
+    expect(s.dns!.reads).toBeCloseTo(0.75);
+    expect(s.client!.writes).toBeCloseTo(0.75);
+  });
+
+  it("DNS with no targets fails everything (D17b, like D13)", () => {
+    const s = run({ client: Infinity, dns: Infinity }, [e("client", "dns")], { client: { reads: 40, writes: 10 } }, { dns: ["dns"] });
+    expect(s.client).toEqual({ reads: 0, writes: 0 });
+  });
+});

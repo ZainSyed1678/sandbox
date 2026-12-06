@@ -6,6 +6,7 @@ import type { Edge, ModelNode } from "./types";
 export interface RoleSpec {
   lb?: string[];
   queue?: string[];
+  dns?: string[];
   /** id ⇒ hit rate */
   cache?: Record<string, number>;
 }
@@ -17,6 +18,7 @@ export function nodesFor(nodeIds: string[], spec: RoleSpec = {}): ModelNode[] {
     if (spec.cache && id in spec.cache) return { id, type: "cache", params: { ...base, hitRate: spec.cache[id]! } };
     if (spec.lb?.includes(id)) return { id, type: "lb", params: base };
     if (spec.queue?.includes(id)) return { id, type: "queue", params: base };
+    if (spec.dns?.includes(id)) return { id, type: "dns", params: {} };
     return { id, type: "api", params: base };
   });
 }

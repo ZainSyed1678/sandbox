@@ -14,7 +14,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M4: Cache | ✅ Done (commit `653e473`) |
 | M5: Queue and worker | ✅ Done |
 | M6: SQL replicas | ✅ Done |
-| M7: NoSQL store and DNS resolver | ⬜ Next |
+| M7: NoSQL store and DNS resolver | ✅ Done |
+| M8: Failure injection | ⬜ Next |
 
 ---
 
@@ -450,4 +451,66 @@ Goal: a SQL node with a primary and an optional replica pool; replication from a
 
 ### M6 result
 206 tests across 15 files, typecheck clean. Roadmap acceptance for M6 is covered: D5 SQL goldens (two-pool model, replication from accepted writes, replica saturation) and all D16 tests (per-class drop, pool results, binding pool, `REPLICATION_PRESSURE`).
+
+---
+
+## M7: NoSQL store and DNS resolver
+
+Goal: an evenly sharded NoSQL store, and DNS as a transparent resolver (D5d, D7, D17).
+
+**Decision made at the start of M7 (recorded as D17):**
+- *DNS output:* unlimited capacity like a client: load 0, utilization 0, W = 0. "n/a" is a UI label by type.
+- *DNS with several targets splits like an LB* (DNS round-robin, multi-region). Own codes `DNS_ROUTING_INVALID` (error) and `DNS_NO_TARGETS` (notice).
+- *The hop into DNS is free;* the hop out costs `hopMs`.
+- *Types* `dns` and `nosql`; NoSQL is a leaf.
+
+**Planned steps**
+1. ✅ NoSQL component
+2. ✅ DNS pass-through (unlimited capacity, W = 0, free hop)
+3. ✅ DNS with several targets: split, `DNS_ROUTING_INVALID`, `DNS_NO_TARGETS`
+4. ✅ D5d / D7 goldens, docs, commit M7
+
+### Step 1: NoSQL store (D5d, D17d) ✅
+- **Files:** `schema.ts` (`nosql`: instances + size), `registry.ts` (provisional 2,000 / 4,000 / 8,000 ops/s per instance, 5 ms), `analyze.ts` (`capacityOf`), `structure.ts` (edges out of NoSQL ⇒ `EDGE_OUT_OF_STORE`). 2 new tests.
+- **What it does:** a NoSQL store with N instances has N × per-instance capacity: 3 × S = 6,000 ops/s, so 3,000 ops/s gives offered load 0.5 and W = 5 / 0.5 = 10 ms.
+- **Concepts**
+  - *Why NoSQL scales by instances but SQL doesn't:* SQL keeps one primary for writes (add replicas for reads, M6); a sharded NoSQL store spreads keys across instances, so every instance adds capacity for reads and writes alike.
+  - *Educational approximation (D5d):* keys spread evenly, no hot partitions, no replication cost. A real hot key would overload one shard while the others idle.
+  - *Leaf like SQL:* a database answers requests, it doesn't call other services.
+- **Result:** 208 tests, typecheck clean. Both tests red → green.
+
+### Step 2: DNS pass-through (D7, D17a, D17c) ✅
+- **Files:** `schema.ts` (`dns`, no params), `types.ts` + `effective.ts` (`Roles.dnsIds`), `analyze.ts` (capacity ∞ internally, W = 0), `latency.ts` (edges into DNS cost 0), `test-helpers.ts` (`dns` in `RoleSpec`). 2 new tests.
+- **What it does:** traffic passes through DNS unchanged, DNS never drops or waits, and only the hop *out* of DNS is paid: Client → DNS → API (W = 5) costs 1 + 5 = 6 ms, as D7 requires.
+- **Concepts**
+  - *Why DNS is "transparent":* a browser looks up the address once and caches it; the request then goes straight to the server. So DNS adds no per-request wait or capacity limit, but it's still on the path, which is why killing it (M8) breaks everything behind it.
+  - *Same trick as clients:* unlimited capacity inside the engine shows as load 0 and utilization 0, never ∞ (D11). "n/a" is for the UI to say.
+  - *Forwarded rps is app demand, not DNS queries* (D7): real lookup volume depends on TTL and caching.
+- **One test tolerance fix:** the API stand-in (capacity 10⁹, 100 rps) has W = 5.0000005, so a 6-decimal comparison was stricter than the setup; it now uses 4 decimals.
+- **Result:** 210 tests, typecheck clean. Both tests red → green.
+
+### Step 3: DNS with several targets (D17b) ✅
+- **Files:** `effective.ts` (`rolesOf` puts DNS in `lbIds`), `types.ts` (2 codes; `lbIds` documented as "LB-style splitters"), `structure.ts` (`unroutableSplitters` covers `lb`, `dns`, `queue`), `completeness.ts` (`DNS_NO_TARGETS`). 7 new tests.
+- **What it does:** DNS → LB-east + LB-west sends half to each, not all to both. Success is the weighted sum of its targets; a DNS with no targets fails everything fast; a class that reaches a DNS with no target carrying it is `DNS_ROUTING_INVALID`.
+- **Concepts**
+  - *Reuse by role, not by copy:* DNS behaves exactly like an LB for routing, success and latency, so it joins the LB role in `rolesOf`. Not one line of the forward, success or latency passes changed.
+  - *DNS round-robin in real life:* a DNS name with several A records hands out different addresses to different clients, which spreads load. Unlike an LB it doesn't notice a dead server (no health checks, D17b), which M8 will make visible.
+  - *One check, three codes:* the reachability rule now covers LBs, DNS and queues; each gets its own code so the UI can word it for that component.
+- **One test fix before implementing:** in the "0.75" test each target receives 25 rps, so a capacity of 25 dropped nothing; it's now 12.5 (d = 0.5). Caught by re-checking the hand calculation, not by changing an expected value.
+- **Note for M8:** `lbIds` now includes DNS. When health checks arrive they must apply to LBs only, so M8 needs an LB-only set.
+- **Result:** 217 tests, typecheck clean. 6 new tests red → green; the "no targets isn't an error" test passed from the start.
+
+### Step 4: Multi-region scenario (D7, D17, D5d) ✅
+- **File:** `scenarios.test.ts` (2 new scenarios). Expected values hand-derived and checked before running.
+- **Scenario:** 6,000 rps → DNS → LB-east / LB-west → API per region (8 × M = 4,000 rps) → one NoSQL store (2 × L = 16,000 ops/s).
+  | DNS weights | East API | West API | Success | Latency |
+  |---|---|---|---|---|
+  | 1 : 1 | 3,000 (75%) | 3,000 (75%) | 1 | 32.43 ms |
+  | 3 : 1 | 4,500 (112%, d = 1/9) | 1,500 (38%) | 0.9167 (unreliable) | — |
+- **What it teaches:** DNS adds no time (the 32.43 ms is LB + API + NoSQL + three paid hops), but its weights decide where load lands. Uneven weights overload one region while the other idles, and DNS, unlike an LB, has no health checks to react.
+- **Golden coverage:** D5d NoSQL capacity; D7 pass-through and latency; every D17 test. D7's kill, SPOF, bottleneck and scaling tests are in M8/M9.
+- **Note:** these scenarios passed on first run (they combine finished parts); hand calculations were done before running.
+
+### M7 result
+219 tests across 15 files, typecheck clean. Roadmap acceptance for M7 is covered: D5d NoSQL test, D7 tests within M7's scope, all D17 tests. All 8 Phase 1a behaviours now exist (source, resolver, loadBalancer, compute, cache, queue, sqlStore, store).
 

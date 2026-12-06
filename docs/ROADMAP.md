@@ -35,8 +35,8 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
 - Accept: D5 SQL tests except "primary down" (moved to M8); all D16 tests.
 
 **M7: NoSQL store and DNS resolver**
-- Scope: `store`, `resolver` (D5d, D7).
-- Accept: D5 NoSQL test; all D7 tests.
+- Scope: `store` (`nosql`), `resolver` (`dns`) (D5d, D7, D17).
+- Accept: D5 NoSQL test; D7 tests except kill/SPOF/bottleneck/scaling (M8, M9); all D17 tests.
 
 **M8: Failure injection**
 - Scope: kill flags, SQL primary kill, LB health checks (D9).
