@@ -1,0 +1,578 @@
+# Decisions Log
+
+Each entry is final unless superseded by a later entry. SPEC.md is updated once all review decisions are settled.
+
+---
+
+## D1 — Traffic propagation: weighted edges
+
+**Status:** Accepted
+
+**Rule:** Each edge `e` from node `n` carries traffic:
+
+```
+out_e = accepted_n × effectiveRatio_e
+```
+
+- `accepted_n` is the traffic node `n` actually accepts (after overload; see D2), **not** its total incoming traffic.
+- **Reads and writes are tracked separately** throughout: `accepted_n = { reads, writes }`, and every rule applies to each class independently unless stated otherwise.
+
+**Configured vs. effective ratios:**
+- `configuredRatio_e` is what the user sets (default `1.0`). It is stored in the graph.
+- `effectiveRatio_e` is what the engine derives from it. It is computed and never stored.
+
+**Automatic rules (the only two):**
+1. **Load balancer:** effective ratios are the configured weights normalised to sum to 1: `eff_e = w_e / Σw`. Applied to reads and writes alike.
+2. **Cache:** the hit rate applies **only to eligible reads**. Writes pass through untouched:
+   - reads out = `reads × (1 − hitRate) × configuredRatio`
+   - writes out = `writes × configuredRatio`
+3. **All other nodes:** `eff_e = configuredRatio_e`, so each edge is independent (fan-out / multiplier).
+
+**Validation (errors, the graph is not analysed):**
+- Every ratio must be finite and ≥ 0.
+- A load balancer's outgoing weights must have a total > 0.
+- `hitRate ∈ [0, 1]`.
+
+**Assumptions:**
+- A ratio is the *mean* number of downstream calls per accepted request; there is no variance.
+- Calls are independent; there is no batching or deduplication.
+- An LB distributes reads and writes in the same proportions.
+- Each cache entry is "eligible" by default; finer per-endpoint eligibility is out of scope.
+
+**Golden tests required (one per routing behaviour):**
+- Pass-through: chain A → B → C, ratio 1, in = out at every hop.
+- Fan-out multiplier: API → DB ratio 3 ⇒ DB receives 3× API accepted.
+- Independent fan-out: API → DB (1) + API → Queue (0.2) ⇒ both computed from the same accepted value.
+- LB even split: 3 targets, weights 1/1/1 ⇒ ⅓ each.
+- LB weighted split: weights 2/1/1 ⇒ ½, ¼, ¼.
+- Cache: 80% reads / 20% writes, hit rate 0.9 ⇒ downstream reads = 8%, writes = 20% of input.
+- Propagates accepted, not incoming: overloaded upstream node caps what downstream receives.
+- Validation: negative, NaN, Infinity ratio; LB total weight 0; hit rate > 1 ⇒ each rejected.
+
+---
+
+## D2 — Overload and success rates
+
+**Status:** Accepted
+
+### Acceptance (per node, per class `k ∈ {reads, writes}`)
+```
+capacity      = instances × capacityPerInstance[size]      // ops/s, reads + writes combined
+offered       = offered.reads + offered.writes
+accepted      = min(offered, capacity)
+dropFraction d = 1 − accepted / offered
+accepted_k    = offered_k × (1 − d)                         // proportional drop across classes
+```
+
+### Two separate labels
+- **Offered load** `= offered / capacity`. Can exceed 100%. It is the teaching number ("DB at 140%").
+- **Actual utilization** `= accepted / capacity`, always in `[0, 1]`. It is used by latency (D4).
+
+### Zero cases (explicit)
+| Case | d | Offered load | Actual utilization | Status |
+|---|---|---|---|---|
+| offered = 0, capacity > 0 | 0 | 0 | 0 | idle |
+| offered > 0, capacity = 0 | 1 | ∞ (shown as "no capacity") | 0 | down |
+| offered = 0, capacity = 0 | 1 | 0 | 0 | down |
+
+A killed node (failure injection) is modelled as capacity = 0.
+
+### Success rates (backward pass, from leaves to clients)
+`s_n^k` is the probability that a class-`k` request accepted into node `n`'s subtree succeeds. It is computed separately for reads and writes.
+
+```
+s_n^k = (1 − d_n) × route_n^k
+```
+
+| Node routing | route_n^k |
+|---|---|
+| Leaf / no sync outgoing edges | 1 |
+| Fan-out (default) | Π over sync edges e: (s_child^k) ^ effRatio_e |
+| Load balancer | Σ over edges e: effRatio_e × s_child^k |
+| Cache (reads) | hitRate + (1 − hitRate) × route through miss edges |
+| Cache (writes) | route through outgoing edges (fan-out rule) |
+
+**Sync vs. async:**
+- Publishing to a queue is a **sync** edge. The queue's own drop `d_queue` reaches upstream: a rejected publish fails the request.
+- A queue's outgoing edges (consume → worker) are **async**. They are excluded from `route_queue`, so `s_queue = 1 − d_queue`. Worker failures never propagate upstream. They are reported as the worker's own drop / backlog instead.
+
+**Per client:** `s_client^k` is computed from the client node using the rules above (the client itself has d = 0).
+
+**Overall success (demand-weighted):**
+```
+overall^k = Σ_c demand_c^k × s_c^k / Σ_c demand_c^k
+overall   = Σ_c demand_c × s_c / Σ_c demand_c             // combined over classes
+```
+If the total demand is 0, the overall success is **undefined (shown as "—")**, not 100%. Clients with zero demand are excluded from the weighting.
+
+### Documented assumptions
+- **Independence:** downstream call failures are independent, so fan-out success multiplies. Real failures are correlated (one overloaded DB fails all 3 queries together), so the model is *pessimistic* for correlated failures.
+- **Fractional-ratio approximation:** `s^r` for non-integer `r` treats a ratio as a continuous exponent. For `r < 1` the exact Bernoulli form is `1 − r(1 − s)`, and `s^r` slightly overestimates the failure rate. The error is negligible when `s` is close to 1 and grows as `s → 0`. It is accepted for simplicity and consistency.
+- Drops are uniform across requests (no priority or shedding policy).
+- No retries, timeouts or circuit breakers: **deferred to v2**.
+
+### Golden tests required
+- Under capacity: offered 800, capacity 1000 ⇒ d = 0, offered load 80%, actual 80%.
+- Over capacity: offered 1400, capacity 1000 ⇒ accepted 1000, d = 2/7, offered load 140%, actual 100%.
+- Proportional drop: 1400 (1120 r / 280 w), capacity 1000 ⇒ 800 r / 200 w accepted.
+- Zero cases: each row of the zero-case table.
+- Chain success: API (d = 0) → DB (d = 0.2) ⇒ s_API = 0.8.
+- Fan-out success: API → DB ratio 3, s_DB = 0.9 ⇒ route = 0.729.
+- LB success: weights ½ / ½, children s = 1.0 / 0.6 ⇒ 0.8.
+- Cache read success: hit 0.9, miss path s = 0.5 ⇒ reads 0.95; writes through s = 0.5 ⇒ 0.5.
+- Queue publish rejected: queue d = 0.1 ⇒ upstream s = 0.9 regardless of worker state.
+- Async isolation: worker d = 0.5 behind a healthy queue ⇒ upstream s unaffected.
+- Separate classes: read-only path failing does not change write success.
+- Demand-weighted overall: clients 900 rps @ 1.0 and 100 rps @ 0.5 ⇒ 0.95.
+- Zero total demand ⇒ overall undefined.
+
+---
+
+## D3 — Workload inputs
+
+**Status:** Accepted
+
+### Single source of truth
+- **Stored:** `totalUsers` (global) and, per client: `userShare`, `requestsPerUserPerMin`, `readRatio`.
+- **Derived, never stored:** `users_c = totalUsers × share_c / Σ share`. This means there is no conflicting per-client user state.
+- With one client, `users_c = totalUsers`.
+
+### Formulas (per client `c`, in rps)
+```
+demand_c        = users_c × requestsPerUserPerMin_c / 60
+demand_c.reads  = demand_c × readRatio_c
+demand_c.writes = demand_c × (1 − readRatio_c)
+```
+
+### Inputs
+| Input | Scope | Default | Valid |
+|---|---|---|---|
+| `totalUsers` | global | 1,000 | finite, ≥ 0 |
+| `userShare` | client | 1 | finite, ≥ 0 |
+| `requestsPerUserPerMin` | client | 6 | finite, ≥ 0 |
+| `readRatio` | client | 0.8 | finite, ∈ [0, 1] |
+
+- **UI:** a logarithmic slider (100 → 10M) **plus** a direct numeric input, both bound to `totalUsers`. Typed values outside the slider range are allowed as long as they are valid.
+
+### Edge cases
+- **Zero users** (`totalUsers = 0`): every demand is 0; nodes are idle (D2 zero cases); overall success is undefined (D2).
+- **No client nodes:** valid graph, zero demand, with the message "Add a client to generate traffic". It is not an error.
+- **All shares 0 while `totalUsers > 0`:** validation error ("at least one client needs a share > 0").
+- Any non-finite input (NaN, ±∞) is a validation error.
+
+### Precision
+- Full floating-point precision throughout the engine; **no intermediate rounding**.
+- Rounding happens only in the display layer.
+
+### Deferred
+- DAU (needs a peak-factor model) and payload size (needs bandwidth/cost modelling).
+
+### Golden tests required
+- Single client: 1,000 users × 6 rpm ⇒ 100 rps, 80 r / 20 w.
+- Share split: total 3,000, shares 2:1 ⇒ 2,000 / 1,000 users.
+- Unequal shares with fractional result: total 1,000, shares 1:1:1 ⇒ 333.33… each, unrounded; the sum equals 1,000 within float tolerance.
+- readRatio 0 and 1 ⇒ all writes / all reads.
+- Zero users ⇒ all demand 0, overall success undefined.
+- No clients ⇒ valid, zero demand.
+- All shares 0 with users > 0 ⇒ validation error.
+- NaN / Infinity / negative in each input ⇒ validation error; readRatio 1.01 ⇒ error.
+
+---
+
+## D4 — Latency
+
+**Status:** Accepted
+
+### Model and assumptions (educational approximation)
+Each instance is treated as an independent **M/M/1** queue:
+- load evenly distributed across instances,
+- Poisson arrivals,
+- exponentially distributed service times with mean `S = baseLatencyMs`.
+
+It is labelled in the UI as an approximation, not a prediction.
+
+### Per node
+```
+ρ  = actual utilization (D2), per instance
+ρc = min(ρ, 0.99)                       // display cap
+W  = S / (1 − ρc)                       // mean time in node
+```
+- **Saturated** ⇔ offered load ≥ 0.99. The node is flagged and its latency is marked **unreliable** (W is a display bound, not an estimate).
+- **Stable** ⇔ not saturated and not down. Only stable nodes show percentiles:
+  `p50 = W·ln 2`, `p95 = W·ln 20`. Unstable nodes show "—".
+
+### Fast failure
+- A dropped request costs `fastFailMs` (rejected immediately), which is configurable: a global default of 1 ms, overridable per node.
+- A down node (capacity 0) has d = 1, so every request costs `fastFailMs`.
+
+### End-to-end (backward pass, separately for reads and writes)
+Expected latency of a call into child `c`, including the chance it is dropped:
+```
+L'_c = (1 − d_c) × L_c + d_c × fastFailMs_c
+```
+| Routing | L_n^k |
+|---|---|
+| Leaf | W_n |
+| Fan-out | W_n + Σ effRatio_e × (h + L'_child) |
+| Load balancer | W_n + Σ effRatio_e × (h + L'_child) |
+| Cache (reads) | W_n + (1 − hit) × Σ effRatio_e × (h + L'_child) |
+| Queue | W_n (publish ack only; consume edges are async and excluded) |
+
+- `h` = network latency per sync hop, default **1 ms**, configurable globally.
+- **Sequential fan-out:** calls add up. Pessimistic for code that calls in parallel.
+- **Includes downstream failures:** a request that fails downstream contributes the latency it incurred up to the fast-fail point.
+- **Required queue publishing** latency is included; async worker processing is excluded.
+
+### Aggregates
+- **Per client, per class:** `L_client^k` (the client itself adds 0).
+- **Overall:** `Σ_c demand_c^k × L_c^k / Σ_c demand_c^k` per class, and combined using the total demand. The population is **all requests generated by clients**, including those that fail downstream.
+- **Label:** "Estimated mean latency (includes failed requests)". It is never shown as a measurement.
+- **Unreliable flag propagates:** if any node with nonzero traffic on a client's path is saturated, that client's (and the overall) latency is flagged unreliable.
+- Zero total demand ⇒ latency undefined ("—").
+
+### Golden tests required
+- Idle node: S = 10, ρ = 0 ⇒ W = 10, p50 = 6.93, p95 = 29.96.
+- Loaded node: S = 10, ρ = 0.5 ⇒ W = 20.
+- Cap: ρ = 1 ⇒ W = 1000, flagged saturated/unreliable, no percentiles.
+- Saturation threshold: offered load 0.99 ⇒ saturated; 0.98 ⇒ stable.
+- Chain: API (W = 5) → DB (W = 10), h = 1 ⇒ L = 16.
+- Fan-out: API (5) → DB (10) ratio 3, h = 1 ⇒ 5 + 3 × 11 = 38.
+- LB: W_LB = 1, ½ / ½ to children L = 10 / 30, h = 1 ⇒ 1 + 21 = 22.
+- Cache reads: W = 1, hit 0.9, miss path L = 20, h = 1 ⇒ 1 + 0.1 × 21 = 3.1.
+- Partial drop: child d = 0.5, L = 20, fastFail = 1 ⇒ L' = 10.5.
+- Down node: d = 1 ⇒ L' = fastFailMs; custom fastFailMs respected.
+- Queue: worker latency changes do not change upstream L.
+- Unreliable propagation: saturated DB flags the client latency; a saturated node on a zero-traffic branch does not.
+- Demand-weighted overall latency across two clients.
+- Zero demand ⇒ undefined.
+
+---
+
+## D5 — Read/write paths, caches, replicas
+
+**Status:** Accepted
+
+### (a) Edge class filter
+- Each edge has `carries ∈ {both, reads, writes}`, default `both`. For a filtered class, `effRatio = 0`.
+- **LB normalisation is per class**, over the edges that carry that class: `eff_e^k = w_e / Σ_{e carries k} w_e`.
+- **Validation error:** a class with nonzero traffic reaches an LB that has no outgoing edge carrying that class (or whose weights for that class total 0).
+
+### (b) Caches
+- **Inline cache:** reads *and* writes count against the cache's capacity (D2). Writes are forwarded unchanged (write-through); reads are forwarded as `(1 − hit)` misses (D1).
+- **Cache-aside** is modelled as:
+  `API → Cache (carries: reads)`, `Cache → DB (miss edge, carries: reads)`, `API → DB (carries: writes)`.
+  The miss edge represents "the app fetches from the DB on a miss". Load and latency are identical to the app making the second call: `h + W_cache + h + L_DB` in both cases. DB reads are therefore **conditional on misses**, and the DB sees each miss exactly once.
+- **Double-count warning (lint, not an error):** node `n` sends reads to cache `C` *and* directly to a node `X` that `C` also sends reads to. Message: "Reads may be double-counted: set n → X to carries: writes."
+
+### (c) SQL DB: two-pool model (documented exception to D2's one-capacity-per-node)
+Parameters: `readReplicas R ≥ 0` (integer), `replicationCost` (default 1.0), instance size.
+
+**Primary pool** (1 instance):
+- R = 0: serves all reads and writes (normal D2 rules, proportional drop).
+- R > 0: serves writes only.
+- **Write success and latency come from the primary only.**
+
+**Replica pool** (R instances, R > 0):
+```
+replicationOffered = acceptedPrimaryWrites × replicationCost × R     // only accepted writes replicate
+poolOffered        = reads + replicationOffered
+poolCapacity       = R × capacityPerInstance
+```
+- D2 acceptance is applied to the pool. Reads and replication are dropped proportionally.
+- **Async replication:** dropped replication traffic **never fails primary writes**. It is reported as **replication pressure** (replicas cannot keep up, so lag grows).
+- **Flags:** replica pool saturated; replication pressure (any replication dropped).
+- Read success and latency come from the replica pool.
+- Offered load and utilization are shown **per pool**.
+
+**Not modelled in v1 (documented):**
+- Replication lag and stale reads.
+- **Automatic replica promotion.** If the primary is down, writes fail (d = 1) and reads continue on the replicas. If R = 0, both fail.
+
+### (d) NoSQL DB
+- `instances` evenly sharded: `capacity = instances × capacityPerInstance`.
+- **Educational approximation:** assumes uniform key distribution (no hot keys or partitions) and no replication cost.
+
+### Golden tests required
+- `carries: reads` edge: writes on that edge = 0, reads unchanged.
+- Per-class LB: edges A (both), B (reads) ⇒ reads ½ / ½, writes 100% to A.
+- LB missing a carrier for writes while writes > 0 ⇒ validation error.
+- Inline cache: 800 r / 200 w, hit 0.9 ⇒ cache offered 1000; DB receives 80 r / 200 w.
+- Cache-aside: same workload ⇒ cache offered 800; DB receives 80 r (via miss edge) + 200 w (direct) = 280; cache-aside DB load equals inline DB load.
+- Cache-aside latency on a miss equals the inline-cache miss latency.
+- Double-count lint fires for API → Cache, Cache → DB, API → DB (both); not when API → DB carries writes.
+- SQL R = 0: reads and writes share the primary, proportional drop.
+- SQL R = 2: primary writes only; replica pool offered = reads + 2 × acceptedWrites.
+- Replication uses accepted writes: primary overloaded (accepts 500 of 1000 writes) ⇒ replication based on 500.
+- Replica saturation: replication dropped ⇒ pressure flag; primary write success unchanged.
+- Primary down, R = 2 ⇒ write success 0, reads still served.
+- Primary down, R = 0 ⇒ both 0.
+- NoSQL: 3 instances × 1000 ⇒ capacity 3000.
+
+---
+
+## D6 — Cycles
+
+**Status:** Accepted
+
+- **Any structural directed cycle is a validation error.** This includes self-loops and cycles made only of async edges or class-filtered edges. `carries` and sync/async are ignored for this check.
+- **Drawing is allowed:** users may draw a cyclic graph on the canvas. Analysis is **suspended** (no results shown, not stale results) until the cycle is removed.
+- **Ordering:** Kahn's algorithm produces the topological order for the forward pass (demand, acceptance). The **reverse** order is used for the backward passes (success D2, latency D4).
+- **Highlighting:** if Kahn leaves nodes unprocessed, run DFS on the unprocessed subgraph to extract **an actual cycle** (the node and edge sequence). Only the cycle's nodes and edges are highlighted, not every unprocessed node (downstream nodes are blocked, not cyclic).
+- If several cycles exist, report at least one; highlighting all distinct cycles is optional.
+- Message: "Feedback loops aren't supported yet. Remove an edge in the highlighted loop to resume analysis."
+- **Deferred to v2:** feedback-loop modelling (re-enqueueing workers, retry loops).
+
+### Tests required
+- Valid DAG (including diamond A → B, A → C, B → D, C → D) ⇒ a valid topological order; the reverse is used for backward passes.
+- Self-loop A → A ⇒ error; the cycle is [A].
+- Two-node cycle A → B → A ⇒ error; the cycle is [A, B].
+- Async-only cycle Queue → Worker → Queue ⇒ error.
+- Class-filtered cycle (all edges `carries: reads`) ⇒ error.
+- Disconnected cycle: a valid component plus a separate cycle ⇒ error; only the cycle is highlighted.
+- Downstream of a cycle: A → B → C → B, C → D ⇒ the cycle is [B, C]; D is **not** highlighted as cyclic.
+- Removing one cycle edge ⇒ analysis resumes.
+
+---
+
+## D7 — DNS: transparent resolver
+
+**Status:** Accepted
+
+New behaviour type **`resolver`** (used by DNS):
+
+| Aspect | Rule |
+|---|---|
+| Traffic (healthy) | passed through unchanged: `effRatio = 1` per class, d = 0 |
+| Capacity | unlimited; **excluded** from utilization, offered load, bottleneck ranking and scaling recommendations (shown as "n/a, cached lookups") |
+| Latency | W = 0; the hop into a resolver costs 0; no per-request DNS latency |
+| Killed | d = 1, so every client routed through it gets success 0 (D2 down-node rule) |
+| SPOF | counted as a SPOF under the **single-provider** assumption |
+
+**Documented approximations:**
+- Forwarded RPS through a resolver is **application demand, not DNS query volume**. Real lookup volume depends on TTL and resolver caching.
+- A killed DNS is modelled as **complete resolution failure in steady state, i.e. after cached records have expired**. Real outages degrade gradually as caches expire.
+- Per-session lookup latency is ignored.
+
+**Deferred to v2:** TTL modelling, resolver caching, multi-provider failover.
+
+### Golden tests required
+- Client (100 rps) → DNS → LB: LB receives 100 rps (80 r / 20 w), unchanged.
+- Latency: Client → DNS → API (W = 5), h = 1 ⇒ L = 6 (one hop, DNS hop free, no DNS W).
+- DNS is never reported as the bottleneck, even when it carries the most traffic.
+- DNS gets no scaling recommendation and no utilization value.
+- Killed DNS ⇒ success 0 for every client routed through it; a client not routed through it is unaffected.
+- Killed DNS latency: requests fail fast (fastFailMs).
+- A single DNS node is flagged as a SPOF.
+
+---
+
+## D8 — Component scope
+
+**Status:** Accepted
+
+### Phase 1a: 8 behaviours, 9 components
+| Behaviour | Component(s) | Defined by |
+|---|---|---|
+| `source` | Client | D3 |
+| `resolver` | DNS | D7 |
+| `loadBalancer` | Load Balancer | D1, D5 |
+| `compute` | API Service, Worker | D1 |
+| `cache` | Cache (Redis) | D1, D5 |
+| `queue` | Message Queue | D2, D4 |
+| `sqlStore` | SQL DB | D5 |
+| `store` | NoSQL DB | D5 |
+
+### Phase 1b: registry entries only (no new engine code)
+| Component | Behaviour | Assumptions / limitations |
+|---|---|---|
+| CDN | `cache` | **No geographic distribution:** one logical cache with a single hit rate; no edge locations, regional latency or per-POP capacity. Hit rate applies to reads only; writes pass through (rarely meaningful for a CDN, so templates route writes around it). |
+| API Gateway | `compute` | Modelled as a plain processing hop (latency + capacity). No auth, routing rules or built-in throttling. |
+| Object Storage | `store` | Effectively very high capacity, used as a leaf (e.g. CDN origin). No per-object throughput limits, no bandwidth/egress modelling. |
+
+### Deferred
+- **Rate Limiter:** needs a distinct "throttled" outcome, separate from "dropped/failed".
+- **Search:** low early teaching value.
+
+### Implementation order
+1. **Walking skeleton:** `Client → API Service → SQL DB` (source, compute, sqlStore with R = 0) end-to-end through demand, acceptance, success and latency.
+2. Add the remaining behaviours **one at a time**, each with its own independent golden tests passing before the next one starts.
+3. Phase 1b registry entries only after all 8 behaviours pass.
+
+### Constraints
+- **No premature abstraction.** Implement exactly the 8 behaviours. No plugin system, generic behaviour composition or extension points for hypothetical future components. Generalise only when a real second use appears.
+
+---
+
+## D9 — Failure injection and LB health checks
+
+**Status:** Accepted
+
+### (a) Kill state
+- Node flag `killed: boolean` (default false), stored separately from configuration. **Original `instances`, size and parameters are preserved**; the engine treats effective capacity as 0 while killed.
+- SQL DB has a separate `primaryKilled: boolean`:
+  - **Primary killed:** writes fail (d = 1 for writes). Replicas (R > 0) **keep serving reads, which may be stale**, flagged as "possibly stale reads". Replication traffic is 0 (no accepted primary writes). **No automatic promotion.**
+  - **Node killed:** both pools down.
+- **Controls:** restore an individual node, and **Restore All**.
+- **Cost is unchanged** while killed (you still pay for broken infrastructure).
+
+### (b) LB health checks
+- **Down** ⇔ killed or effective capacity 0. Health checks see **direct targets only** (a healthy API with a dead DB is still "healthy").
+- Per class `k`, renormalise over healthy direct targets that carry `k`:
+  ```
+  H_k   = { e : carries(e, k) ∧ ¬down(target(e)) }
+  W_k   = Σ_{e ∈ H_k} w_e
+  eff_e^k = (e ∈ H_k ∧ W_k > 0) ? w_e / W_k : 0
+  ```
+- **No healthy eligible weight** (`W_k = 0`) at runtime: no division. Class `k` fails at the LB, so `route_LB^k = 0` and latency is fast-fail. This is a **failure result, not a validation error**. (A *structural* lack of any carrier for a class is still a D5 validation error.)
+- **Overloaded but healthy targets keep their share.** Health checks don't detect overload, so cascades are visible.
+- Rerouting is instant (steady state).
+
+### (c) Scope / deferred to v2
+- Instance-level failure injection ("lose 1 of 3 instances").
+- Health-check detection delays.
+- Automatic failover / replica promotion.
+
+### Golden tests required
+- **Successful rerouting:** LB → API1, API2 (weights 1/1), kill API1 ⇒ API2 receives 100%, client success unchanged (if API2 has capacity).
+- **Surviving target overload:** same, API2 capacity 60% of demand ⇒ API2 offered load ≈ 167%, d = 0.4, client success 0.6.
+- **All targets down:** kill API1 and API2 ⇒ no division error, client success 0, latency = LB W + fast-fail.
+- **Per-class rerouting:** API1 carries both, API2 carries reads only; kill API1 ⇒ reads go to API2, writes fail at the LB.
+- **SQL primary failure (R = 2):** write success 0, read success unchanged, stale-read flag set, replication traffic 0.
+- **SQL primary failure (R = 0):** reads and writes fail.
+- **SQL node killed:** both pools down.
+- **Config preserved:** kill then restore ⇒ results identical to before the kill.
+- **Restore All** clears every kill flag.
+- **Cost unchanged** with killed nodes.
+
+---
+
+## D10 — Bottlenecks, SPOFs, scaling recommendations
+
+**Status:** Accepted
+
+### (a) Two demand passes
+- **Constrained pass:** D1/D2 (accepted traffic propagates). Produces current offered load and the results.
+- **Unconstrained pass:** the same forward pass with every capacity treated as unlimited, producing `potentialDemand` per node/pool.
+  - Kills and LB health-check routing (D9) **still apply**. Potential demand is **conditional on the current failure configuration**, and the UI says so ("…given the current failures").
+
+### (b) Bottlenecks
+- **Candidates:** capacity-bearing nodes and pools (SQL primary and replica pool rank separately). Excludes `source` and `resolver`.
+- **Current bottleneck:** the highest **current** offered load > 0.
+- **Potential bottleneck:** the highest **potential** offered load (`potentialDemand / capacity`) > 0.
+- Both are reported with their offered loads. If they differ, show a **hidden bottleneck** warning: "DB would be at 300% if API were scaled."
+- **Deterministic tie-breaking, independent of insertion order:**
+  1. Kahn's algorithm (D6) picks among ready nodes by **ascending node id** (string compare), so the topological order itself is deterministic.
+  2. On equal offered load: the earlier topological position wins (upstream masks downstream); then ascending node id; then pool order (primary before replicas).
+
+### (c) SPOFs (simulation-based)
+- **Candidates:** non-source nodes with `instances = 1`, every `resolver`, and every SQL primary (tested with a primary-only kill).
+- `n` is a SPOF ⇔ there is a client `c` and class `k` such that `s_c^k > 0` in the baseline and `s_c^k = 0` with `n` killed.
+- The baseline is the current configuration (existing kills included). Already-killed nodes are not candidates.
+- **No recursion:** SPOF simulations call the core analysis with SPOF detection disabled.
+- **Known limitation (documented):** dead caches fail reads rather than falling back (D5), so caches can appear as SPOFs. Cache fallback is v2.
+- **Performance:** benchmark the full analysis (including N SPOF re-runs) on a generated graph of **200 nodes / 400 edges**. Target: **≤ 100 ms** in Node on a typical laptop. The benchmark runs separately from the unit tests, so CI isn't flaky.
+
+### (d) Scaling recommendations (using potential demand `D`, target `τ`, default 0.7, configurable)
+- **Instance-based nodes:** `needed = max(1, ⌈D / (capPerInstance × τ)⌉)`, shown as a change from the current count.
+- **Scale-down suggestions** are labelled **capacity recommendations only**: "capacity allows N instances; keep ≥ 2 for availability". They never override SPOF advice.
+- **SQL primary:**
+  - R = 0: size for `D_reads + D_writes`. If no size fits, recommend replicas (below) or show "exceeds largest primary".
+  - R > 0: size for `D_writes`. If no size fits, show "needs write sharding (not modelled)".
+- **SQL replicas:** use the **unconstrained** primary writes `D_w`:
+  `R ≥ ⌈D_reads / (τ·cap − D_w·replicationCost)⌉`. If `τ·cap ≤ D_w·replicationCost`, show "replicas can't keep up with replication: use a larger size".
+- `resolver` and `source` get no recommendations.
+
+### Golden tests required
+- **Hidden bottleneck:** API at 200% masks DB; current = API (200%), potential = DB (e.g. 300%).
+- Current equals potential when nothing is masked ⇒ no hidden-bottleneck warning.
+- **Tie-break:** two nodes with equal offered load ⇒ the upstream one wins; with equal topological position ⇒ lower id; shuffled node/edge insertion order gives identical output.
+- Kahn order is deterministic under shuffled insertion.
+- **SPOF:** single API in a chain ⇒ SPOF; 2 APIs behind an LB ⇒ neither is a SPOF; the LB is a SPOF.
+- **SPOF zero-baseline:** a client whose class success is already 0 doesn't make any node a SPOF.
+- SQL primary is a SPOF for writes even with R = 2.
+- **Potential is conditional:** kill API1 of 2 ⇒ API2's potential demand doubles.
+- **Scaling:** D = 1000, cap 300, τ 0.7 ⇒ needed 5.
+- **Scale-down label:** current 6, needed 2 ⇒ capacity recommendation with an availability note.
+- SQL R = 0 sizing includes reads; R > 0 sizing uses writes only.
+- **Replicas:** reads 2000, D_w 200, cap 1000, τ 0.7, cost 1 ⇒ R = 4; D_w 800 ⇒ "can't keep up".
+- Replication sizing uses unconstrained writes even when the primary drops writes.
+- τ override changes the recommendation.
+
+---
+
+## D11 — Engine contract and validation
+
+**Status:** Accepted
+
+### (a) Signature
+`analyze(model) → Result`: pure, deterministic, no I/O, never mutates input, **never throws on user input** (it throws only on programmer errors / broken invariants). The registry is static data imported by the engine. No frontend dependency.
+
+### (b) Persisted document vs. analytical model
+```
+SavedDocument = {
+  version: 1,
+  model:  { settings, nodes, edges },          // the ONLY input to analyze()
+  layout: { positions: { [nodeId]: {x, y} }, viewport }   // visual state, never read by the engine
+}
+model.settings = { totalUsers, hopMs, fastFailMs, targetUtilization }
+model.nodes[]  = { id, type, params, killed, primaryKilled? }
+model.edges[]  = { id, source, target, ratio, carries }
+```
+They are persisted together, but analysis never sees layout, and layout changes never change results.
+
+### (c) Runtime validation (input is untrusted: imports, localStorage, URLs, LLM output)
+TypeScript types are not enough. The engine validates at runtime:
+- schema `version` is supported;
+- required fields are present, with correct types;
+- `type` exists in the registry; params match that component's parameter definitions (type, integer-ness, range);
+- every number is finite and in range (D1–D5, D9, D10 rules).
+
+### (d) Result: three statuses
+```
+{ status: "invalid",    errors: Issue[] }                          // analysis NOT run
+{ status: "incomplete", notices: Issue[], warnings: Issue[], ...results }  // analysis run
+{ status: "ok",         warnings: Issue[], ...results }
+results = { nodes, edges, clients, overall, bottlenecks, spofs }
+Issue   = { code, severity: "error" | "warning" | "notice", message, nodeIds, edgeIds }
+```
+- **Error (invalid):** cycle; schema/version/field/type/range failure; unknown component type; duplicate id; edge referencing a missing node; edge into a `source`; edge out of a `store`/`sqlStore`; **LB routing misconfiguration** (a class with traffic has no carrying edge, or zero total configured weight for that class).
+- **Notice (incomplete):** empty canvas; no clients; a client with no outgoing edges; nodes unreachable from any client. Empty canvases remain usable: status `incomplete` with zero results and a hint.
+- **Warning:** computable but unrealistic or suspicious, e.g. Client → DB directly, possible double count (D5), hidden bottleneck (D10), saturation (D4), replication pressure (D5), stale reads (D9).
+- **LB distinction:** misconfiguration ⇒ error (`LB_ROUTING_INVALID`). Valid configuration but all eligible targets down ⇒ an analysed failure (`LB_NO_HEALTHY_TARGET` warning, success 0 for that class).
+- **Collect all independently detectable errors.** Validation runs in stages: (1) document/schema; (2) per-node/per-edge fields and references; (3) graph structure (cycles, LB routing). A stage runs only on parts that passed the earlier stages (e.g. cycle detection skips edges with missing endpoints), so cascading duplicates are avoided. Analysis never runs if any error exists.
+- `code` values are stable strings; UI, rules and tests match on codes, never on messages.
+
+### (e) Per-element results
+- **Node:** offered and potential demand (per class), capacity, offered load, actual utilization, d, accepted (per class), s^r / s^w, W, p50 / p95, L^r / L^w, flags, scaling recommendation, monthly cost. SQL adds per-pool results.
+- **Edge:** traffic per class (constrained and potential), effective ratio per class, **routing status** ∈ `active` | `filtered` (carries excludes the class) | `targetDown` (health check removed it) | `idle` (zero traffic).
+- **Client / overall:** demand, success and latency per class + combined, unreliable flag.
+
+### (f) Units (explicit)
+| Quantity | Unit |
+|---|---|
+| Client demand, compute/LB traffic | requests/sec |
+| Cache, DB, store traffic and capacity | operations/sec |
+| Queue publish/consume traffic and capacity | messages/sec |
+| Latency, hop, fast-fail | milliseconds |
+| Cost | USD/month |
+Internally all traffic is one numeric flow (calls/sec). The unit **label** is chosen by the receiving node's behaviour.
+
+### (g) Output guarantees
+- Every numeric output is **finite** and the result is **JSON-serialisable** (round-trips through `JSON.stringify`/`parse` unchanged).
+- Unavailable or unbounded metrics are `null` **plus a status** explaining why (e.g. `offeredLoad: null, offeredLoadStatus: "noCapacity"`; `p95: null, percentileStatus: "unstable"`; `overallSuccess: null, status: "noDemand"`). Never `NaN` or `Infinity`.
+- No rounding (D3).
+
+### Contract & validation tests required
+- Purity: input deep-equal before/after; two calls give deep-equal results.
+- Determinism: shuffled node/edge order ⇒ identical result.
+- JSON round-trip of the result for: ok, incomplete, invalid, all-killed, zero-capacity, saturated graphs; a recursive scan finds no `NaN`/`Infinity`.
+- Layout independence: changing positions/viewport ⇒ identical result.
+- Schema: unsupported version, missing `model`, missing node field, wrong param type, non-integer `readReplicas`, unknown `type` ⇒ the specific error codes.
+- Collect-all: a graph with a bad ratio, a duplicate id and a dangling edge ⇒ all three errors reported, no analysis run.
+- No cascade: a dangling edge doesn't also produce a spurious cycle or LB error.
+- Edge into a client; edge out of a store ⇒ errors.
+- Empty canvas ⇒ `incomplete`, no errors, finite zero results.
+- No clients / client without edges / unreachable node ⇒ `incomplete` with the matching notices.
+- LB misconfigured ⇒ `invalid` (`LB_ROUTING_INVALID`); LB valid but all targets killed ⇒ analysed, `LB_NO_HEALTHY_TARGET` warning.
+- Edge routing statuses: one test each for active, filtered, targetDown, idle.
+- Null-with-status for: capacity 0, unstable percentiles, zero demand.

@@ -1,0 +1,57 @@
+# Architecture
+
+Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D11). This page is the map; the decisions log is the law.
+
+## Shape
+
+```
+SavedDocument ──► model ──► analyze(model) ──► Result ──► UI
+                 (layout is persisted alongside but never read by the engine)
+```
+
+- **Engine** (`src/engine/`): pure TypeScript. No React, DOM or I/O. Deterministic. Never throws on user input (D11).
+- **Registry** (`src/engine/registry.ts`): static data, one entry per component, each mapped to one of 8 behaviours (D8).
+- **UI** (later, Next.js + React Flow): renders the model and the Result. It holds no analytical logic.
+
+## Behaviours (D8)
+
+| Behaviour | Routing rule | Decision |
+|---|---|---|
+| `source` | generates demand from `totalUsers × share` | D3 |
+| `resolver` | transparent pass-through, unlimited capacity, free hop | D7 |
+| `loadBalancer` | per-class split over healthy carriers | D1, D5, D9 |
+| `compute` | independent fan-out, `out = accepted × ratio` | D1 |
+| `cache` | reads × (1 − hit) forwarded; writes forwarded; both consume capacity | D1, D5 |
+| `queue` | sync publish in; async consume out | D2, D4 |
+| `sqlStore` | leaf with primary + replica pools | D5 |
+| `store` | leaf, evenly sharded | D5 |
+
+## Pipeline inside `analyze`
+
+1. **Validate** (D11): schema → fields/references → structure (cycles via Kahn + DFS, LB routing). Any error ⇒ `invalid`, stop.
+2. **Order** (D6, D10): Kahn's algorithm with ready nodes taken by ascending id.
+3. **Demand** (D3): client demand per class.
+4. **Forward pass, constrained** (D1, D2, D5, D9): topological order; each node accepts `min(offered, capacity)` and pushes `accepted × effRatio` per class.
+5. **Forward pass, unconstrained** (D10): same, capacity = ∞ ⇒ potential demand.
+6. **Backward pass** (D2, D4): reverse order; success `s^k` and latency `L^k` per node per class.
+7. **Aggregate** (D2, D4): per client and demand-weighted overall.
+8. **Derive** (D10): bottlenecks, scaling recommendations, SPOFs (re-run steps 4–7 per candidate with SPOF detection off).
+9. **Assemble** the Result: finite, JSON-serialisable, `null` + status for unavailable values (D11).
+
+Every rule applies to reads and writes separately unless a decision says otherwise.
+
+## Invariants (test these)
+
+- Same input ⇒ deep-equal output, regardless of node/edge insertion order.
+- Input is never mutated.
+- No `NaN` / `Infinity` anywhere in the output.
+- Layout never affects results.
+- Accepted traffic ≤ capacity at every node and pool.
+- Traffic is conserved: what an edge carries out equals what its target receives on that edge.
+
+## Open decisions (resolve when they become relevant)
+
+- Cost model and price table (D12 draft: per-instance + per-usage, usage at sustained peak).
+- Runtime validation library (Zod proposed).
+- Default capacity / latency numbers per component and size.
+- Rule-based review, LLM review, templates, UI details.

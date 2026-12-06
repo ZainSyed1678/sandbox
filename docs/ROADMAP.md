@@ -1,0 +1,69 @@
+# Roadmap
+
+Each milestone ends with: tests green, typecheck clean, review, **one commit**. Do not start the next milestone until the previous one is committed.
+
+"Golden tests" means the per-decision test lists in [DECISIONS.md](DECISIONS.md).
+
+## Phase 0: Foundation
+**M0: Repo, docs, tooling**
+- Accept: `npm test` runs green (no tests yet); docs committed. Typecheck starts with M1 (tsc needs at least one source file).
+
+## Phase 1a: Analytical engine (headless, no UI)
+
+**M1: Walking skeleton: Client → API → SQL DB (R = 0)**
+- Scope: minimal types; demand (D3); Kahn order (D6, no cycle extraction yet); constrained forward pass (D1, D2); success (D2); latency (D4); hard-coded test registry entries for `source`, `compute`, `sqlStore` (R = 0).
+- Accept: D3 single-client test; D2 under/over capacity + proportional drop; D2 chain success; D4 idle/loaded/cap/chain latency; output is finite.
+
+**M2: Validation and contract**
+- Scope: runtime schema validation (D11 stages 1–2), cycle detection + DFS extraction (D6), `invalid` / `incomplete` / `ok` statuses, null-with-status, zero cases (D2, D3).
+- Accept: D6 tests; D11 contract & validation tests; D3 edge-case tests; D2 zero-case table.
+
+**M3: Fan-out and load balancer**
+- Scope: multiple outgoing edges, `ratio`, `carries`, per-class LB normalisation (D1, D5a).
+- Accept: D1 routing tests; D5 carries + per-class LB tests; D2 fan-out + LB success; D4 fan-out + LB latency.
+
+**M4: Cache**
+- Scope: hit rate on reads, write-through cost, cache-aside via miss edge, double-count lint (D1, D5b).
+- Accept: D1 cache test; D5 inline / cache-aside / lint tests; D2 + D4 cache tests.
+
+**M5: Queue and worker**
+- Scope: sync publish, async consume, isolation (D2, D4).
+- Accept: D2 queue-publish + async-isolation tests; D4 queue latency test.
+
+**M6: SQL replicas**
+- Scope: two-pool model, replication from accepted writes, pressure flag (D5c).
+- Accept: D5 SQL tests.
+
+**M7: NoSQL store and DNS resolver**
+- Scope: `store`, `resolver` (D5d, D7).
+- Accept: D5 NoSQL test; all D7 tests.
+
+**M8: Failure injection**
+- Scope: kill flags, SQL primary kill, LB health checks (D9).
+- Accept: all D9 tests.
+
+**M9: Bottlenecks, SPOFs, scaling**
+- Scope: unconstrained pass, current/potential bottlenecks, SPOF simulation, scaling recommendations, benchmark (D10).
+- Accept: all D10 tests; benchmark ≤ 100 ms for 200 nodes / 400 edges.
+
+**M10: Cost**
+- Scope: resolve D12, then implement it.
+- Accept: tests defined when D12 is accepted.
+
+**Phase 1a exit:** every invariant in ARCHITECTURE.md has a test; all golden tests pass.
+
+## Phase 1b: Registry expansion
+**M11: CDN, API Gateway, Object Storage** as registry entries only (D8).
+- Accept: no engine code changes; one template-style test per component; assumptions documented in the registry.
+
+## Phase 2: Frontend
+- **M12:** Next.js app, React Flow canvas, component palette, connect/edit nodes.
+- **M13:** Live results: node colouring, edge labels, results panel, users slider + numeric input.
+- **M14:** Persistence: localStorage autosave, JSON import/export (validated via the D11 schema).
+- **M15:** Failure-injection controls, read-only/annotation canvas mode.
+
+## Phase 3: Review and content
+- Rule-based review, 4 templates, URL share link.
+
+## Later
+- LLM review (rate-limited server route) → LLM advisor/generator → guided scenarios → Learn page → auth → v2 engine features (retries, time-based simulation, multi-region, TTL, failover).
