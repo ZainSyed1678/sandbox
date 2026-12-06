@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { completenessNotices } from "./completeness";
+import type { Edge, Model, ModelNode } from "./types";
+
+const client = (id: string): ModelNode => ({ id, type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } });
+const api = (id: string): ModelNode => ({ id, type: "api", params: { instances: 1, size: "M" } });
+const sql = (id: string): ModelNode => ({ id, type: "sql", params: { size: "M" } });
+const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1 });
+const model = (nodes: ModelNode[], edges: Edge[] = []): Model => ({ settings: { totalUsers: 1000, hopMs: 1, fastFailMs: 1 }, nodes, edges });
+
+const codes = (m: Model) => completenessNotices(m).map((n) => n.code);
+
+describe("D11 completenessNotices", () => {
+  it("complete skeleton ⇒ no notices", () => {
+    expect(codes(model([client("c"), api("api"), sql("db")], [e("c", "api"), e("api", "db")]))).toEqual([]);
+  });
+
+  it("empty canvas ⇒ EMPTY_CANVAS only", () => {
+    expect(completenessNotices(model([]))).toMatchObject([{ code: "EMPTY_CANVAS", severity: "notice" }]);
+  });
+
+  it("nodes but no client ⇒ NO_CLIENTS (unreachable nodes not repeated)", () => {
+    expect(codes(model([api("api"), sql("db")], [e("api", "db")]))).toEqual(["NO_CLIENTS"]);
+  });
+
+  it("client without outgoing edges ⇒ CLIENT_NOT_CONNECTED", () => {
+    expect(completenessNotices(model([client("c")]))).toMatchObject([{ code: "CLIENT_NOT_CONNECTED", nodeIds: ["c"] }]);
+  });
+
+  it("nodes no client can reach ⇒ one UNREACHABLE_NODE listing them, ascending", () => {
+    const m = model([client("c"), api("api"), sql("db"), sql("zz"), api("orphan")], [e("c", "api"), e("api", "db"), e("orphan", "zz")]);
+    expect(completenessNotices(m)).toMatchObject([{ code: "UNREACHABLE_NODE", nodeIds: ["orphan", "zz"] }]);
+  });
+
+  it("reachability follows chains of any length", () => {
+    const m = model([client("c"), api("a1"), api("a2"), api("a3"), sql("db")], [e("c", "a1"), e("a1", "a2"), e("a2", "a3"), e("a3", "db")]);
+    expect(codes(m)).toEqual([]);
+  });
+
+  it("unconnected client plus stranded nodes ⇒ both notices", () => {
+    expect(codes(model([client("c"), api("api")]))).toEqual(["CLIENT_NOT_CONNECTED", "UNREACHABLE_NODE"]);
+  });
+});

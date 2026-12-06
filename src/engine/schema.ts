@@ -1,0 +1,102 @@
+import { z } from "zod";
+import type { Issue } from "./types";
+
+// D11 stages 1–2 + D12a. The model's TypeScript types are inferred from these schemas.
+// z.number() rejects NaN and ±Infinity in Zod 4, so every number here is finite.
+
+const nonNegative = z.number().min(0);
+const id = z.string().min(1);
+const SizeSchema = z.enum(["S", "M", "L"]);
+
+const ClientParamsSchema = z.object({
+  userShare: nonNegative,
+  requestsPerUserPerMin: nonNegative,
+  readRatio: z.number().min(0).max(1),
+});
+
+const NODE_SCHEMAS = {
+  client: z.object({ id, type: z.literal("client"), params: ClientParamsSchema }),
+  api: z.object({ id, type: z.literal("api"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  sql: z.object({ id, type: z.literal("sql"), params: z.object({ size: SizeSchema }) }),
+};
+const NodeSchema = z.discriminatedUnion("type", [NODE_SCHEMAS.client, NODE_SCHEMAS.api, NODE_SCHEMAS.sql]);
+
+const EdgeSchema = z.object({ id, source: id, target: id, ratio: nonNegative });
+const SettingsSchema = z.object({ totalUsers: nonNegative, hopMs: nonNegative, fastFailMs: nonNegative });
+const ShapeSchema = z.object({ settings: z.unknown(), nodes: z.array(z.unknown()), edges: z.array(z.unknown()) });
+
+export type Size = z.infer<typeof SizeSchema>;
+export type ClientParams = z.infer<typeof ClientParamsSchema>;
+export type ModelNode = z.infer<typeof NodeSchema>;
+export type Edge = z.infer<typeof EdgeSchema>;
+export type Settings = z.infer<typeof SettingsSchema>;
+export interface Model {
+  settings: Settings;
+  nodes: ModelNode[];
+  edges: Edge[];
+}
+
+export interface SchemaResult {
+  /** Present only if settings passed. */
+  settings: Settings | null;
+  /** Every node id present in the input, valid or not, with repeats (stage 3: duplicates, dangling edges). */
+  knownNodeIds: string[];
+  /** The nodes and edges that passed, in input order; stage 3 checks only these. */
+  nodes: ModelNode[];
+  edges: Edge[];
+  errors: Issue[];
+}
+
+/** Validates each part independently so every detectable error is reported at once. */
+export function validateSchema(input: unknown): SchemaResult {
+  const result: SchemaResult = { settings: null, knownNodeIds: [], nodes: [], edges: [], errors: [] };
+
+  const shape = ShapeSchema.safeParse(input);
+  if (!shape.success) {
+    result.errors.push(...toIssues(shape.error, "model", [], []));
+    return result;
+  }
+
+  const settings = SettingsSchema.safeParse(shape.data.settings);
+  if (settings.success) result.settings = settings.data;
+  else result.errors.push(...toIssues(settings.error, "settings", [], []));
+
+  shape.data.nodes.forEach((raw, i) => {
+    const nodeId = idOf(raw);
+    if (nodeId) result.knownNodeIds.push(nodeId);
+    const where = nodeId ? `node "${nodeId}"` : `nodes[${i}]`;
+    const type = (raw as { type?: unknown } | null)?.type;
+    if (typeof type === "string" && !(type in NODE_SCHEMAS)) {
+      result.errors.push(issue("UNKNOWN_COMPONENT_TYPE", `${where}: unknown component type "${type}"`, nodeId ? [nodeId] : [], []));
+      return;
+    }
+    const parsed = NodeSchema.safeParse(raw);
+    if (parsed.success) result.nodes.push(parsed.data);
+    else result.errors.push(...toIssues(parsed.error, where, nodeId ? [nodeId] : [], []));
+  });
+
+  shape.data.edges.forEach((raw, i) => {
+    const edgeId = idOf(raw);
+    const parsed = EdgeSchema.safeParse(raw);
+    if (parsed.success) result.edges.push(parsed.data);
+    else result.errors.push(...toIssues(parsed.error, edgeId ? `edge "${edgeId}"` : `edges[${i}]`, [], edgeId ? [edgeId] : []));
+  });
+
+  return result;
+}
+
+function idOf(raw: unknown): string | null {
+  const value = (raw as { id?: unknown } | null)?.id;
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function toIssues(error: z.ZodError, where: string, nodeIds: string[], edgeIds: string[]): Issue[] {
+  return error.issues.map((i) => {
+    const path = i.path.length > 0 ? `.${i.path.join(".")}` : "";
+    return issue("INVALID_FIELD", `${where}${path}: ${i.message}`, nodeIds, edgeIds);
+  });
+}
+
+function issue(code: Issue["code"], message: string, nodeIds: string[], edgeIds: string[]): Issue {
+  return { code, severity: "error", message, nodeIds, edgeIds };
+}

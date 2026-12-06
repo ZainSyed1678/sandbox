@@ -48,6 +48,7 @@ describe("D4 per-node latency", () => {
     const n = single(50);
     expect(n.meanMs).toBeCloseTo(1000);
     expect(n.saturated).toBe(true);
+    expect(n.percentileStatus).toBe("saturated");
     expect(n.p50Ms).toBeNull();
     expect(n.p95Ms).toBeNull();
   });
@@ -77,6 +78,12 @@ describe("D4 end-to-end latency", () => {
     const l = skeleton(1e9, 50, 0.2);
     expect(l.db!.meanMs).toBeCloseTo(20);
     expect(l.api!.endToEndMs.reads).toBeCloseTo(16.5);
+  });
+
+  it("down node ⇒ no percentiles, percentileStatus 'down'", () => {
+    const db = skeleton(1e9, 0).db!;
+    expect(db.percentileStatus).toBe("down");
+    expect(db.p95Ms).toBeNull();
   });
 
   it("down DB ⇒ calls fail fast: L_API = 5 + 1 + fastFail", () => {

@@ -35,4 +35,4 @@ export function topoOrder(nodeIds: string[], edges: Edge[]): TopoResult {
 }
 
 /** Plain code-unit comparison: identical on every machine, unlike localeCompare. */
-const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+export const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

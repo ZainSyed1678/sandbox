@@ -18,15 +18,16 @@ export function accept(offered: Flow, capacity: number): Acceptance {
   const none = { reads: 0, writes: 0 };
 
   if (capacity === 0) {
-    return { accepted: none, dropFraction: 1, offeredLoad: total === 0 ? 0 : null, utilization: 0 };
+    return { status: "down", accepted: none, dropFraction: 1, offeredLoad: total === 0 ? 0 : null, utilization: 0 };
   }
   if (total === 0) {
-    return { accepted: none, dropFraction: 0, offeredLoad: 0, utilization: 0 };
+    return { status: "idle", accepted: none, dropFraction: 0, offeredLoad: 0, utilization: 0 };
   }
 
   const acceptedTotal = Math.min(total, capacity);
   const keep = acceptedTotal / total; // = 1 − d
   return {
+    status: "active",
     accepted: { reads: offered.reads * keep, writes: offered.writes * keep },
     dropFraction: 1 - keep,
     offeredLoad: total / capacity,

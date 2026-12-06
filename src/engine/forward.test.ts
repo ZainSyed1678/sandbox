@@ -65,6 +65,7 @@ describe("D1/D2 forwardPass", () => {
   it("zero demand ⇒ every node idle, no NaN", () => {
     const r = run({ client: Infinity, api: 1000 }, [e("client", "api")], { client: flow(0, 0) });
     expect(r.nodes.api).toEqual({
+      status: "idle",
       offered: flow(0, 0),
       accepted: flow(0, 0),
       dropFraction: 0,

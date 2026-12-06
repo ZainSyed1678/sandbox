@@ -1,0 +1,45 @@
+import { byId } from "./order";
+import type { Issue, Model } from "./types";
+
+/**
+ * D11: notices for a valid but unfinished architecture. Analysis still runs (status "incomplete");
+ * these explain why some numbers are zero. Runs only after validation passed.
+ */
+export function completenessNotices({ nodes, edges }: Model): Issue[] {
+  const notices: Issue[] = [];
+  const notice = (code: Issue["code"], message: string, nodeIds: string[] = []) =>
+    notices.push({ code, severity: "notice", message, nodeIds, edgeIds: [] });
+
+  if (nodes.length === 0) {
+    notice("EMPTY_CANVAS", "Drag a client and a service onto the canvas to start");
+    return notices;
+  }
+
+  const clients = nodes.filter((n) => n.type === "client").map((n) => n.id).sort(byId);
+  if (clients.length === 0) {
+    notice("NO_CLIENTS", "Add a client to generate traffic");
+    return notices; // every node is unreachable; saying so again adds nothing
+  }
+
+  const hasOutgoing = new Set(edges.map((e) => e.source));
+  for (const id of clients) {
+    if (!hasOutgoing.has(id)) notice("CLIENT_NOT_CONNECTED", `Client "${id}" isn't connected to anything`, [id]);
+  }
+
+  // Breadth-first search from every client at once.
+  const reached = new Set(clients);
+  const queue = [...clients];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const edge of edges) {
+      if (edge.source === id && !reached.has(edge.target)) {
+        reached.add(edge.target);
+        queue.push(edge.target);
+      }
+    }
+  }
+  const unreachable = nodes.map((n) => n.id).filter((id) => !reached.has(id)).sort(byId);
+  if (unreachable.length > 0) notice("UNREACHABLE_NODE", "No client sends traffic to these nodes", unreachable);
+
+  return notices;
+}

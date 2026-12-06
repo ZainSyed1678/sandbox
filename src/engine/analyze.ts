@@ -1,17 +1,32 @@
+import { completenessNotices } from "./completeness";
 import { clientDemand } from "./demand";
 import { forwardPass } from "./forward";
 import { latencyPass } from "./latency";
 import { topoOrder } from "./order";
 import { REGISTRY } from "./registry";
+import { validateSchema } from "./schema";
+import { validateStructure } from "./structure";
 import { successPass } from "./success";
-import type { ClientParams, Flow, Model, ModelNode, Outcome, PerClass, Result } from "./types";
+import type { AnalysisResult, ClientParams, Flow, Model, ModelNode, Outcome, PerClass, Result } from "./types";
 
 /**
- * D11: the engine's single entry point. Pure: no I/O, no mutation, deterministic.
- * M1 assumes a valid, acyclic model; validation and invalid/incomplete statuses arrive in M2.
+ * D11: the engine's single entry point. Pure: no I/O, no mutation, deterministic,
+ * never throws on user input. Input is untrusted, so it's validated first:
+ * any error ⇒ "invalid" with every detectable error and no analysis.
  */
-export function analyze(model: Model): Result {
+export function analyze(input: unknown): Result {
+  const schema = validateSchema(input);
+  const errors = [...schema.errors, ...validateStructure(schema)];
+  if (errors.length > 0) return { status: "invalid", errors };
+
+  // No errors ⇒ settings is present and every node and edge passed.
+  return run({ settings: schema.settings!, nodes: schema.nodes, edges: schema.edges });
+}
+
+/** The analysis itself. The model is valid and acyclic here. */
+function run(model: Model): AnalysisResult {
   const { settings, nodes, edges } = model;
+  const notices = completenessNotices(model);
 
   const capacity: Record<string, number> = {};
   const baseMs: Record<string, number> = {};
@@ -28,12 +43,12 @@ export function analyze(model: Model): Result {
   const success = successPass(order, forward.nodes, edges);
   const latency = latencyPass(order, forward, baseMs, edges, settings);
 
-  const nodeResults: Result["nodes"] = {};
+  const nodeResults: AnalysisResult["nodes"] = {};
   for (const id of order) {
     nodeResults[id] = { ...forward.nodes[id]!, success: success[id]!, latency: latency[id]! };
   }
 
-  const clientResults: Result["clients"] = {};
+  const clientResults: AnalysisResult["clients"] = {};
   const everyone: Population[] = [];
   for (const id of Object.keys(clients)) {
     const pop = { demand: demand[id]!, success: success[id]!, latency: latency[id]!.endToEndMs, unreliable: latency[id]!.unreliable };
@@ -41,7 +56,15 @@ export function analyze(model: Model): Result {
     everyone.push(pop);
   }
 
-  return { status: "ok", nodes: nodeResults, edges: forward.edges, clients: clientResults, overall: outcome(everyone) };
+  return {
+    status: notices.length > 0 ? "incomplete" : "ok",
+    notices,
+    warnings: [],
+    nodes: nodeResults,
+    edges: forward.edges,
+    clients: clientResults,
+    overall: outcome(everyone),
+  };
 }
 
 function capacityOf(node: ModelNode): number {
@@ -67,6 +90,7 @@ interface Population {
  * The population is all generated requests (failures included). No demand ⇒ null.
  */
 function outcome(pops: Population[]): Outcome {
+  const totalDemand = pops.reduce((sum, p) => sum + p.demand.reads + p.demand.writes, 0);
   const mean = (pick: (p: Population) => [weight: number, value: number][]) => {
     let weight = 0;
     let total = 0;
@@ -79,6 +103,7 @@ function outcome(pops: Population[]): Outcome {
     return weight > 0 ? total / weight : null;
   };
   return {
+    status: totalDemand > 0 ? "ok" : "noDemand",
     success: {
       reads: mean((p) => [[p.demand.reads, p.success.reads]]),
       writes: mean((p) => [[p.demand.writes, p.success.writes]]),

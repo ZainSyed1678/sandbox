@@ -9,7 +9,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 |---|---|
 | M0: Repo, docs, tooling | ✅ Done (commit `f3507e4`) |
 | M1: Walking skeleton (Client → API → SQL DB) | ✅ Done |
-| M2: Validation and contract | ⬜ Next |
+| M2: Validation and contract | ✅ Done |
+| M3: Fan-out and load balancer | ⬜ Next |
 
 ---
 
@@ -114,3 +115,69 @@ Goal: analyse `Client → API → SQL DB` end-to-end before adding other behavio
 ### M1 result
 58 tests across 7 files, typecheck clean. The engine analyses `Client → API → SQL DB` end-to-end: demand, overload, success, latency and aggregates.
 **Known gaps (by design, M2):** no input validation; cycles silently skipped; all shares = 0 gives `NaN`; only `ok` status.
+
+---
+
+## M2: Validation and contract
+
+Goal: `analyze()` accepts untrusted input safely and returns `invalid` / `incomplete` / `ok` (D6, D11).
+
+**Planned steps**
+1. ✅ Cycle extraction with DFS (D6)
+2. ✅ Schema and field validation, stages 1–2 (D11), using Zod (D12a)
+3. ✅ Structural validation, stage 3: references, duplicates, cycles, edge-direction rules, all-shares-zero
+4. ✅ Incomplete notices: empty canvas, no clients, client without edges, unreachable nodes
+5. ✅ Wire statuses into `analyze()` + null-with-status outputs, then commit M2
+
+### Step 1: Cycle extraction (D6) ✅
+- **File:** `src/engine/cycle.ts`, tests in `cycle.test.ts` (8 passing). `byId` is now exported from `order.ts` and reused.
+- **What it does:** given the nodes Kahn's algorithm couldn't process, finds one real loop (its nodes and edges, in order) for the canvas to highlight.
+- **Concepts**
+  - *Why Kahn alone isn't enough:* Kahn's leftovers mix loop members with nodes merely stuck behind the loop. Highlighting all of them would point students at the wrong edges.
+  - *Three-colour DFS:* each node is unvisited, "visiting" (on the current path), or "done". Following an edge into a "visiting" node means the path has looped back on itself; the stretch of the path from that node onward is the cycle.
+  - *Why "done" matters:* a node fully explored without finding a loop is never explored again. That keeps the search linear and stops downstream nodes (like D behind B ⇄ C) from being misreported.
+  - *Determinism:* start nodes and outgoing edges are tried in ascending id order, so the same loop is always reported, whatever the drawing order.
+
+### Step 2: Schema validation with Zod (D11, D12a) ✅
+- **Files:** `src/engine/schema.ts`, tests in `schema.test.ts` (19 passing). Decision recorded as D12a in `docs/DECISIONS.md`. New dependency: `zod` 4.
+- **What it does:** checks untrusted input (imports, localStorage, later LLM output) at runtime: shape, field types and ranges. It returns the elements that passed plus a list of errors with stable codes (`INVALID_FIELD`, `UNKNOWN_COMPONENT_TYPE`).
+- **Concepts**
+  - *Why TypeScript isn't enough:* types vanish when the code runs. A JSON file can contain `"readRatio": "0.8"` and TypeScript never sees it. Runtime validation is the trust boundary.
+  - *Schema as the single source:* `ModelNode`, `Edge`, `Settings` and so on are now *inferred* from the Zod schemas (`z.infer`), so a type and its runtime check can never disagree.
+  - *Collect all, independently:* settings, each node and each edge are validated separately. One broken node doesn't hide errors elsewhere, and valid elements continue to stage 3.
+  - *Finite numbers for free:* in Zod 4, `z.number()` rejects `NaN` and `±Infinity`, which closes the M1 "NaN" gap at the boundary.
+  - *Own codes, not Zod's:* Zod's messages are kept for humans, but codes are the engine's own, so upgrading Zod can't break the UI or tests.
+  - *Unknown keys are stripped,* so UI-only fields never break analysis.
+
+### Step 3: Structural validation (D11 stage 3) ✅
+- **File:** `src/engine/structure.ts`, tests in `structure.test.ts` (11 passing). `SchemaResult` gained `knownNodeIds`; `Issue.code` gained six codes.
+- **What it does:** graph-level rules that need several elements at once: `DUPLICATE_ID`, `DANGLING_EDGE`, `EDGE_INTO_CLIENT`, `EDGE_OUT_OF_STORE`, `CYCLE` (via steps 3 of M1 and 1 of M2), `ALL_SHARES_ZERO`.
+- **Concepts**
+  - *No cascades:* an edge to a node that *exists but failed* the schema is skipped silently; only an edge to a node that doesn't exist at all is "dangling". `knownNodeIds` (every id seen, valid or not) makes that distinction possible. One mistake ⇒ one error.
+  - *Duplicates are excluded:* nodes with a duplicated id can't be trusted in a graph (which one does an edge mean?), so they sit out the graph checks after being reported.
+  - *Errors vs. warnings:* edge-into-client and edge-out-of-DB are **errors** because the engine has no rule for them (D11). "Unrealistic but computable" connections (like Client → DB) will be **warnings** later.
+  - *ALL_SHARES_ZERO closes the M1 `NaN` gap:* with users > 0 and every share 0, there's no way to split users, so it's rejected before demand is computed. With 0 users it's fine (nothing to split).
+
+### Step 4: Completeness notices (D11) ✅
+- **File:** `src/engine/completeness.ts`, tests in `completeness.test.ts` (7 passing). Four new codes: `EMPTY_CANVAS`, `NO_CLIENTS`, `CLIENT_NOT_CONNECTED`, `UNREACHABLE_NODE`.
+- **What it does:** for a *valid* model, explains why parts of the design receive no traffic. These are notices, not errors: analysis still runs and the status will be `incomplete`.
+- **Concepts**
+  - *Incomplete ≠ invalid:* a half-built canvas is the normal state while a student works. Blocking analysis would make the tool useless mid-design; explaining the gaps keeps it helpful.
+  - *Breadth-first search (BFS):* start from all clients at once, follow edges outward, and mark every node reached. Whatever is never marked is unreachable. One search handles any number of clients.
+  - *No noise:* an empty canvas gets one notice, not three. With no clients, "unreachable" isn't repeated for every node, because the "add a client" notice already says it. Unreachable nodes are grouped into one notice.
+
+### Step 5: Statuses wired into `analyze()` (D11) ✅
+- **Files:** `analyze.ts` (now takes `unknown`), `types.ts`, plus status fields in `accept.ts` and `latency.ts`. 12 new contract tests in `analyze.test.ts`.
+- **What it does:** `analyze()` validates first (stages 1–3). Any error ⇒ `{ status: "invalid", errors }` and no analysis. Otherwise it runs, attaches completeness notices, and returns `incomplete` (notices present) or `ok`.
+- **Null with a reason (D11):**
+  - node `status: "idle" | "active" | "down"` explains `offeredLoad: null` (down with traffic);
+  - latency `percentileStatus: "stable" | "saturated" | "down"` explains `p50Ms`/`p95Ms: null`;
+  - outcome `status: "ok" | "noDemand"` explains null success/latency.
+- **Concepts**
+  - *Discriminated union result:* `Result = InvalidResult | AnalysisResult`. Code must check `status` before touching `nodes`, so the UI can't accidentally render results for an invalid graph.
+  - *Trust boundary in one place:* `analyze(input: unknown)` is the only door. Inside, `run()` can assume a valid, acyclic model, which keeps the maths code free of defensive checks.
+  - *Contract tests:* garbage input never throws; shuffled input gives identical output; layout fields never change results; invalid results contain no partial analysis.
+
+### M2 result
+116 tests across 11 files, typecheck clean. The engine now accepts untrusted input safely: every detectable error is reported once, half-built canvases still analyse, and every `null` carries a reason.
+**Deferred to later milestones (by design):** LB routing errors and edge routing statuses (M3), warnings list stays empty until features produce warnings (saturation, double-count, hidden bottleneck), `SavedDocument.version` check (M14).

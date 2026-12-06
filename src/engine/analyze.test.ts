@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { analyze } from "./analyze";
-import type { Edge, Model, ModelNode } from "./types";
+import type { AnalysisResult, Edge, Model, ModelNode, Result } from "./types";
+
+/** Narrows to an analysed result, failing the test if validation rejected the model. */
+function ok(r: Result): AnalysisResult {
+  if (r.status === "invalid") throw new Error(`expected analysis, got errors: ${JSON.stringify(r.errors)}`);
+  return r;
+}
 
 // Numbers below are hand-calculated from the PROVISIONAL registry:
 // api: M = 500 rps/instance, S = 250, base 5 ms;  sql: M = 1000 ops/s, L = 2000, base 10 ms.
@@ -22,10 +28,13 @@ function skeleton(totalUsers: number): Model {
 
 describe("analyze: Client → API → SQL DB", () => {
   it("healthy: 1,000 users ⇒ 100 rps, everything succeeds, L = 19.36 ms", () => {
-    const r = analyze(skeleton(1000));
+    const r = ok(analyze(skeleton(1000)));
     // api ρ = 100/500 = 0.2 ⇒ W = 5/0.8 = 6.25; db ρ = 0.1 ⇒ W = 10/0.9 = 11.11
     // L_api = 6.25 + 1 + 11.11 = 18.36; client adds one hop ⇒ 19.36
     expect(r.status).toBe("ok");
+    expect(r.notices).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    expect(r.overall.status).toBe("ok");
     expect(r.clients.client!.demand.reads).toBeCloseTo(80);
     expect(r.clients.client!.demand.writes).toBeCloseTo(20); // 100 × (1 − 0.8) = 19.999…96 in floating point
     expect(r.nodes.api!.utilization).toBeCloseTo(0.2);
@@ -36,7 +45,7 @@ describe("analyze: Client → API → SQL DB", () => {
   });
 
   it("overloaded API: 10,000 users ⇒ half the requests fail, latency flagged unreliable", () => {
-    const r = analyze(skeleton(10_000));
+    const r = ok(analyze(skeleton(10_000)));
     // 1000 rps into a 500 rps API ⇒ d = 0.5, saturated ⇒ W = 5/0.01 = 500
     // db receives 500 ⇒ ρ 0.5 ⇒ W = 20;  L_api = 500 + 1 + 20 = 521
     // client: half its requests are dropped at the API and fail fast (1 ms):
@@ -46,6 +55,7 @@ describe("analyze: Client → API → SQL DB", () => {
     expect(r.overall.successCombined).toBeCloseTo(0.5);
     expect(r.overall.latencyCombinedMs).toBeCloseTo(262);
     expect(r.overall.unreliable).toBe(true);
+    expect(r.nodes.api!.latency.percentileStatus).toBe("saturated");
   });
 
   it("overall success is weighted by demand, separately per class", () => {
@@ -63,7 +73,7 @@ describe("analyze: Client → API → SQL DB", () => {
       ],
       edges: [e("a", "api1"), e("api1", "db1"), e("b", "api2"), e("api2", "db2")],
     };
-    const r = analyze(model);
+    const r = ok(analyze(model));
     expect(r.overall.success.reads).toBe(1);
     expect(r.overall.success.writes).toBeCloseTo(0.5);
     expect(r.overall.successCombined).toBeCloseTo((900 * 1 + 500 * 0.5) / 1400); // 0.8214
@@ -71,8 +81,9 @@ describe("analyze: Client → API → SQL DB", () => {
   });
 
   it("zero users ⇒ success and latency are null (not 100%), nodes idle", () => {
-    const r = analyze(skeleton(0));
+    const r = ok(analyze(skeleton(0)));
     expect(r.overall).toEqual({
+      status: "noDemand",
       success: { reads: null, writes: null },
       successCombined: null,
       latencyMs: { reads: null, writes: null },
@@ -92,5 +103,61 @@ describe("analyze: Client → API → SQL DB", () => {
   it.each([0, 1000, 10_000])("output is finite and JSON-serialisable (%i users)", (users) => {
     const r = analyze(skeleton(users));
     expect(JSON.parse(JSON.stringify(r))).toEqual(r); // Infinity/NaN would become null and fail
+  });
+});
+
+describe("analyze: D11 contract", () => {
+  it("invalid input ⇒ status invalid with every error, and no analysis", () => {
+    const m = skeleton(1000);
+    m.edges[0]!.ratio = -1; // schema
+    m.edges.push(e("api", "ghost")); // dangling
+    m.nodes.push({ id: "db", type: "sql", params: { size: "S" } }); // duplicate
+    const r = analyze(m);
+    expect(r.status).toBe("invalid");
+    if (r.status !== "invalid") return;
+    expect(r.errors.map((x) => x.code).sort()).toEqual(["DANGLING_EDGE", "DUPLICATE_ID", "INVALID_FIELD"]);
+    expect(r).not.toHaveProperty("nodes");
+  });
+
+  it("cycle ⇒ invalid with CYCLE (analysis suspended, not partial)", () => {
+    const m = skeleton(1000);
+    m.nodes.push({ id: "api2", type: "api", params: { instances: 1, size: "M" } });
+    m.edges.push(e("api", "api2"), e("api2", "api"));
+    const r = analyze(m);
+    expect(r).toMatchObject({ status: "invalid", errors: [{ code: "CYCLE", nodeIds: ["api", "api2"] }] });
+  });
+
+  it.each([null, undefined, "graph", 7, [], { nodes: 3 }])("garbage input (%j) ⇒ invalid, never throws", (input) => {
+    expect(analyze(input).status).toBe("invalid");
+  });
+
+  it("empty canvas ⇒ incomplete, usable, finite zero results", () => {
+    const r = ok(analyze({ settings: { totalUsers: 1000, hopMs: 1, fastFailMs: 1 }, nodes: [], edges: [] }));
+    expect(r.status).toBe("incomplete");
+    expect(r.notices.map((n) => n.code)).toEqual(["EMPTY_CANVAS"]);
+    expect(r.nodes).toEqual({});
+    expect(r.overall.status).toBe("noDemand");
+    expect(JSON.parse(JSON.stringify(r))).toEqual(r);
+  });
+
+  it("unreachable node ⇒ incomplete, but the reachable part is analysed", () => {
+    const m = skeleton(1000);
+    m.nodes.push({ id: "orphan", type: "api", params: { instances: 1, size: "M" } });
+    const r = ok(analyze(m));
+    expect(r.status).toBe("incomplete");
+    expect(r.notices).toMatchObject([{ code: "UNREACHABLE_NODE", nodeIds: ["orphan"] }]);
+    expect(r.overall.successCombined).toBe(1);
+    expect(r.nodes.orphan!.status).toBe("idle");
+  });
+
+  it("deterministic: shuffled nodes and edges ⇒ identical result", () => {
+    const m = skeleton(10_000);
+    const shuffled = { ...m, nodes: [...m.nodes].reverse(), edges: [...m.edges].reverse() };
+    expect(analyze(shuffled)).toEqual(analyze(m));
+  });
+
+  it("layout and unknown extra fields never change results", () => {
+    const withLayout = { ...skeleton(1000), layout: { positions: { api: { x: 5, y: 9 } } } };
+    expect(analyze(withLayout)).toEqual(analyze(skeleton(1000)));
   });
 });

@@ -576,3 +576,16 @@ Internally all traffic is one numeric flow (calls/sec). The unit **label** is ch
 - LB misconfigured ⇒ `invalid` (`LB_ROUTING_INVALID`); LB valid but all targets killed ⇒ analysed, `LB_NO_HEALTHY_TARGET` warning.
 - Edge routing statuses: one test each for active, filtered, targetDown, idle.
 - Null-with-status for: capacity 0, unstable percentiles, zero demand.
+
+---
+
+## D12a — Runtime validation library
+
+**Status:** Accepted (the cost-model half of D12 is still open)
+
+- **Zod** validates D11 stages 1–2 (shape, field types, ranges). The TypeScript types for the model are inferred from the schemas, so types and runtime checks cannot drift.
+- Each node and edge is validated **independently**, so one bad element never hides errors in others, and elements that pass go on to stage 3.
+- Stage 3 (references, duplicates, cycles, edge-direction rules, LB routing) stays **hand-written** in the engine.
+- Zod issues are mapped to the engine's own stable `Issue` codes; Zod messages never leak into codes.
+- Unknown keys are stripped (not errors), so extra UI fields never break analysis.
+- The `version` check belongs to `SavedDocument` and is implemented with persistence (M14); `analyze()` validates the model only.

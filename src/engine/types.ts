@@ -1,4 +1,5 @@
-// Minimal types for M1 (walking skeleton). Grows one milestone at a time.
+// Engine types. Grows one milestone at a time.
+import type { Edge } from "./schema";
 
 /** Traffic split by class. Units: requests/sec (or ops/sec at storage). D1, D11. */
 export interface Flow {
@@ -6,31 +7,41 @@ export interface Flow {
   writes: number;
 }
 
-/** Per-client workload inputs (D3). Per-client users are derived, never stored. */
-export interface ClientParams {
-  userShare: number;
-  requestsPerUserPerMin: number;
-  readRatio: number;
+// Model types are inferred from the Zod schemas (D12a).
+export type { ClientParams, Edge, Model, ModelNode, Settings, Size } from "./schema";
+
+/** D11: a validation error, warning or notice. UI, rules and tests match on `code`, never on `message`. */
+export interface Issue {
+  code:
+    | "INVALID_FIELD"
+    | "UNKNOWN_COMPONENT_TYPE"
+    | "DUPLICATE_ID"
+    | "DANGLING_EDGE"
+    | "EDGE_INTO_CLIENT"
+    | "EDGE_OUT_OF_STORE"
+    | "CYCLE"
+    | "ALL_SHARES_ZERO"
+    | "EMPTY_CANVAS"
+    | "NO_CLIENTS"
+    | "CLIENT_NOT_CONNECTED"
+    | "UNREACHABLE_NODE";
+  severity: "error" | "warning" | "notice";
+  message: string;
+  nodeIds: string[];
+  edgeIds: string[];
 }
 
 /** D2: what one node does with the traffic offered to it. */
 export interface Acceptance {
+  /** D2 table. "down" = capacity 0; explains offeredLoad === null. */
+  status: "idle" | "active" | "down";
   accepted: Flow;
   /** Share of offered traffic dropped, 0..1. */
   dropFraction: number;
-  /** offered / capacity. Can exceed 1. null when capacity is 0 but traffic arrives ("no capacity"). */
+  /** offered / capacity. Can exceed 1. null when status is "down" and traffic arrives ("no capacity"). */
   offeredLoad: number | null;
   /** accepted / capacity, always 0..1. */
   utilization: number;
-}
-
-/** A directed connection. `carries` arrives in M3. */
-export interface Edge {
-  id: string;
-  source: string;
-  target: string;
-  /** D1: mean downstream calls per accepted request. */
-  ratio: number;
 }
 
 /** D6: topological order, plus nodes Kahn could not reach (in or downstream of a cycle). */
@@ -72,9 +83,10 @@ export interface LatencySettings {
 export interface NodeLatency {
   /** W: mean time spent in this node (M/M/1, utilization capped at 0.99). */
   meanMs: number;
-  /** Only when stable (not saturated, not down); otherwise null. */
+  /** Only when stable; otherwise null, explained by percentileStatus. */
   p50Ms: number | null;
   p95Ms: number | null;
+  percentileStatus: "stable" | "saturated" | "down";
   /** offeredLoad ≥ 0.99: meanMs is a display bound, not an estimate. */
   saturated: boolean;
   /** L: estimated mean latency of a request entering this node, including downstream calls and failures. */
@@ -83,29 +95,14 @@ export interface NodeLatency {
   unreliable: PerClass<boolean>;
 }
 
-// ---- Model: the engine's only input (D11). Runtime validation arrives in M2. ----
-
-export type Size = "S" | "M" | "L";
-
-export type ModelNode =
-  | { id: string; type: "client"; params: ClientParams }
-  | { id: string; type: "api"; params: { instances: number; size: Size } }
-  | { id: string; type: "sql"; params: { size: Size } }; // readReplicas arrives in M6
-
-export interface Settings extends LatencySettings {
-  totalUsers: number;
-}
-
-export interface Model {
-  settings: Settings;
-  nodes: ModelNode[];
-  edges: Edge[];
-}
-
 // ---- Result ----
 
-/** Success and latency seen by a request population. null = no demand to measure. */
+/**
+ * Success and latency seen by a request population.
+ * status "noDemand" ⇒ every value is null. A single class with no requests is also null.
+ */
 export interface Outcome {
+  status: "ok" | "noDemand";
   success: PerClass<number | null>;
   successCombined: number | null;
   latencyMs: PerClass<number | null>;
@@ -119,10 +116,27 @@ export interface NodeResult extends NodeFlow {
   latency: NodeLatency;
 }
 
-export interface Result {
-  status: "ok"; // "invalid" | "incomplete" arrive in M2
+/** D11: analysis was not run; every independently detectable error is listed. */
+export interface InvalidResult {
+  status: "invalid";
+  errors: Issue[];
+}
+
+/** D11: analysis ran. "incomplete" ⇔ notices is non-empty. */
+export interface AnalysisResult {
+  status: "ok" | "incomplete";
+  notices: Issue[];
+  warnings: Issue[];
   nodes: Record<string, NodeResult>;
   edges: Record<string, Flow>;
   clients: Record<string, Outcome & { demand: Flow }>;
   overall: Outcome;
+}
+
+export type Result = InvalidResult | AnalysisResult;
+
+/** D6: one directed cycle, in traversal order (edgeIds[i] goes from nodeIds[i] to the next node). */
+export interface Cycle {
+  nodeIds: string[];
+  edgeIds: string[];
 }

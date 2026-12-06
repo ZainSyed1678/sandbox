@@ -25,9 +25,9 @@ export function latencyPass(
   for (const id of [...order].reverse()) {
     const node = forward.nodes[id]!;
     const meanMs = baseMs[id]! / (1 - Math.min(node.utilization, RHO_CAP));
-    const down = node.dropFraction === 1; // only possible with capacity 0
     const saturated = node.offeredLoad !== null && node.offeredLoad >= RHO_CAP;
-    const stable = !saturated && !down;
+    const percentileStatus = node.status === "down" ? "down" : saturated ? "saturated" : "stable";
+    const stable = percentileStatus === "stable";
 
     const endToEndMs: PerClass<number> = { reads: meanMs, writes: meanMs };
     const unreliable: PerClass<boolean> = { reads: saturated, writes: saturated };
@@ -47,6 +47,7 @@ export function latencyPass(
       meanMs,
       p50Ms: stable ? meanMs * Math.LN2 : null,
       p95Ms: stable ? meanMs * Math.log(20) : null,
+      percentileStatus,
       saturated,
       endToEndMs,
       unreliable,

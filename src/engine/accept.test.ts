@@ -6,6 +6,7 @@ const flow = (reads: number, writes: number) => ({ reads, writes });
 describe("D2 accept", () => {
   it("under capacity: 800 offered, capacity 1000 ⇒ nothing dropped", () => {
     const a = accept(flow(640, 160), 1000);
+    expect(a.status).toBe("active");
     expect(a.accepted).toEqual(flow(640, 160));
     expect(a.dropFraction).toBe(0);
     expect(a.offeredLoad).toBeCloseTo(0.8);
@@ -34,6 +35,7 @@ describe("D2 accept", () => {
 
   it("zero case: no traffic, has capacity ⇒ idle", () => {
     expect(accept(flow(0, 0), 1000)).toEqual({
+      status: "idle",
       accepted: flow(0, 0),
       dropFraction: 0,
       offeredLoad: 0,
@@ -43,6 +45,7 @@ describe("D2 accept", () => {
 
   it("zero case: traffic but no capacity ⇒ down, everything dropped, load null", () => {
     expect(accept(flow(80, 20), 0)).toEqual({
+      status: "down",
       accepted: flow(0, 0),
       dropFraction: 1,
       offeredLoad: null,
@@ -52,6 +55,7 @@ describe("D2 accept", () => {
 
   it("zero case: no traffic, no capacity ⇒ down", () => {
     expect(accept(flow(0, 0), 0)).toEqual({
+      status: "down",
       accepted: flow(0, 0),
       dropFraction: 1,
       offeredLoad: 0,
