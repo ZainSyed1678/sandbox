@@ -1,6 +1,6 @@
 # Architecture
 
-Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D11). This page is the map; the decisions log is the law.
+Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D18). This page is the map; the decisions log is the law.
 
 ## Shape
 
@@ -19,10 +19,10 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 |---|---|---|
 | `source` | generates demand from `totalUsers × share` | D3 |
 | `resolver` (`dns`) | transparent: unlimited capacity, W 0, free hop in; several targets split like an LB | D7, D17 |
-| `loadBalancer` | per-class split over healthy carriers | D1, D5, D9 |
+| `loadBalancer` | per-class split over healthy carriers (health checks: killed targets removed) | D1, D5, D9, D18 |
 | `compute` | independent fan-out, `out = accepted × ratio` | D1 |
 | `cache` | reads × (1 − hit) forwarded; writes forwarded; both consume capacity | D1, D5 |
-| `queue` | sync publish in; async consume out, split between competing consumers | D2, D4, D15 |
+| `queue` | sync publish in; async consume out, split between live competing consumers | D2, D4, D15, D18 |
 | `sqlStore` | leaf with primary + replica pools; reads and writes fail and wait per pool | D5, D16 |
 | `store` (`nosql`) | leaf, evenly sharded: capacity = instances × per instance | D5, D17 |
 
@@ -55,3 +55,8 @@ Every rule applies to reads and writes separately unless a decision says otherwi
 - Runtime validation library (Zod proposed).
 - Default capacity / latency numbers per component and size.
 - Rule-based review, LLM review, templates, UI details.
+
+## Failure injection (D9, D18)
+- `killed` (any non-client node) and `primaryKilled` (SQL) sit beside `params`; killed ⇒ capacity 0, so D2's down rules do the rest.
+- Health checks happen inside `effectiveRatios`: LBs and queues renormalise over live targets; DNS does not.
+

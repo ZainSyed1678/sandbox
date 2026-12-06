@@ -6,7 +6,7 @@ import type { AnalysisResult, Size } from "./types";
 
 // D5c / D16 two-pool model. capacity = capacity per instance (provisional sql M = 1000, S = 500 ops/s).
 const pools = (reads: number, writes: number, readReplicas: number, capacity = 1000, replicationCost = 1) =>
-  sqlAccept({ reads, writes }, { readReplicas, replicationCost, capacity });
+  sqlAccept({ reads, writes }, { readReplicas, replicationCost, capacity, primaryKilled: false });
 
 describe("D5c/D16 sqlAccept: R = 0 (primary only)", () => {
   it("identical to an ordinary node; no replica pool", () => {
@@ -94,6 +94,15 @@ function direct(totalUsers: number, readRatio: number, db: { readReplicas: numbe
   if (r.status === "invalid") throw new Error(JSON.stringify(r.errors));
   return r;
 }
+
+describe("D18 sqlAccept: primary killed", () => {
+  it("R = 2: primary has no capacity; replicas serve all reads; replication 0", () => {
+    const r = sqlAccept({ reads: 800, writes: 200 }, { readReplicas: 2, replicationCost: 1, capacity: 1000, primaryKilled: true });
+    expect(r.classDrop).toEqual({ reads: 0, writes: 1 });
+    expect(r.pools.replicas!.offered).toEqual({ reads: 800, writes: 0 });
+    expect(r.offeredLoad).toBeNull(); // binding pool = the primary, down with traffic ("no capacity")
+  });
+});
 
 describe("D16 SQL pools end to end (latency, success, results)", () => {
   it("healthy, R = 2: reads wait in the replica pool, writes at the primary", () => {

@@ -33,7 +33,11 @@ export function forwardPass(
       if (edge.source !== id) continue;
       const ratio = ratios[edge.id]!;
       const traffic = { reads: node.accepted.reads * ratio.reads, writes: node.accepted.writes * ratio.writes };
-      const status = { reads: statusOf(edge, "reads", traffic.reads), writes: statusOf(edge, "writes", traffic.writes) };
+      const removed = capacity[edge.target] === 0 && edge.ratio > 0; // down target with no share ⇒ health check took it out
+      const status = {
+        reads: statusOf(edge, "reads", traffic.reads, removed && ratio.reads === 0),
+        writes: statusOf(edge, "writes", traffic.writes, removed && ratio.writes === 0),
+      };
       result.edges[edge.id] = { traffic, effectiveRatio: ratio, status };
       for (const k of CLASSES) offered[edge.target]![k] += traffic[k];
     }
@@ -48,7 +52,8 @@ function ordinary(offered: Flow, capacity: number): NodeFlow {
   return { offered, ...acceptance, classDrop: { reads: d, writes: d } };
 }
 
-function statusOf(edge: Edge, k: (typeof CLASSES)[number], traffic: number) {
+function statusOf(edge: Edge, k: (typeof CLASSES)[number], traffic: number, targetDown: boolean) {
   if (edge.carries !== "both" && edge.carries !== k) return "filtered" as const;
+  if (targetDown) return "targetDown" as const;
   return traffic > 0 ? ("active" as const) : ("idle" as const);
 }

@@ -15,7 +15,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M5: Queue and worker | ✅ Done |
 | M6: SQL replicas | ✅ Done |
 | M7: NoSQL store and DNS resolver | ✅ Done |
-| M8: Failure injection | ⬜ Next |
+| M8: Failure injection | ✅ Done |
+| M9: Bottlenecks, SPOFs, scaling | ⬜ Next |
 
 ---
 
@@ -513,4 +514,80 @@ Goal: an evenly sharded NoSQL store, and DNS as a transparent resolver (D5d, D7,
 
 ### M7 result
 219 tests across 15 files, typecheck clean. Roadmap acceptance for M7 is covered: D5d NoSQL test, D7 tests within M7's scope, all D17 tests. All 8 Phase 1a behaviours now exist (source, resolver, loadBalancer, compute, cache, queue, sqlStore, store).
+
+---
+
+## M8: Failure injection
+
+Goal: break things on purpose and see what survives: kill nodes, kill a SQL primary, LB health checks (D9, D18).
+
+**Decision made at the start of M8 (recorded as D18):**
+- *Kill switches:* `killed` on every non-client node, `primaryKilled` on SQL; killed ⇒ capacity 0, parameters untouched.
+- *Health checks for LBs only:* DNS keeps sending to dead targets (D17b), so the difference is visible.
+- *Queues skip dead consumers* (workers pull); all dead ⇒ each reports its share as backlog.
+- *`STALE_READS` warning* when a primary is killed and replicas keep serving reads.
+- *Restore All* moves to the frontend (M12+), *cost unchanged* to M10.
+
+**Planned steps**
+1. ✅ Kill flags; killed ⇒ capacity 0 (incl. killed-DNS tests from M7)
+2. ✅ SQL `primaryKilled` and `STALE_READS` (incl. primary-down tests from M6)
+3. ✅ LB health checks (LBs only) and queues skipping dead consumers
+4. ✅ D9 goldens, scenarios, docs, commit M8
+
+### Step 1: Kill switches (D9a, D18a, D7) ✅
+- **Files:** `schema.ts` (optional `killed` on every non-client node), `analyze.ts` (killed ⇒ capacity 0), new `failure.test.ts`. 7 new tests.
+- **What it does:** a killed node keeps its settings but has capacity 0, so D2's "down" rules apply: d = 1, every request through it fails fast, offered load is `null` ("no capacity").
+- **Covered here:** killed API; killed SQL node (both pools down, via per-instance capacity 0); killed DNS (clients behind it fail, a client calling the API directly is unaffected; latency = free hop + fastFail); kill then restore gives an identical result; `killed` on a client is ignored; a non-boolean `killed` is invalid.
+- **Concepts**
+  - *Failure is just capacity 0:* no new failure machinery. Everything downstream of "capacity 0" (drop 1, success 0, fast-fail latency, `down` status) was built in M1–M2 and simply applies.
+  - *State next to config, not inside it:* `killed` sits beside `params`, so restoring is flipping one flag, never re-entering instances or sizes.
+  - *Guard tests:* "killed: false" and "killed on a client" passed before the change (the key was stripped as unknown); they exist to stay green after it.
+- **Result:** 226 tests, typecheck clean. 5 new tests red → green.
+
+### Step 2: SQL primary killed and stale reads (D9a, D18a, D18d) ✅
+- **Files:** `schema.ts` (optional `primaryKilled` on SQL), `sql.ts` (primary capacity 0 when killed), `analyze.ts` (passes the flag), `warnings.ts` (`replicationWarnings` → `replicaWarnings`, now also `STALE_READS`), `types.ts`. 5 new tests.
+- **What it does**
+  | Case | Write success | Read success | Replication | Warning |
+  |---|---|---|---|---|
+  | Primary killed, R = 2 | 0 | 1 | 0 | `STALE_READS` |
+  | Primary killed, R = 0 | 0 | 0 | — | — |
+  | Node killed (+ primaryKilled) | 0 | 0 | — | — |
+- **Concepts**
+  - *No automatic promotion (D5c, D9c):* real databases can promote a replica to primary after a failover delay. The model shows the moment before that: writes fail, reads continue on old data.
+  - *Stale, not wrong:* replicas still answer, so read success stays 1; the warning says the answers stop changing. Success measures "got a response", not "got fresh data".
+  - *Top level shows the broken pool:* the primary, down with writes arriving, has offered load `null` ("no capacity"), which counts as the most loaded, so the node's headline status is `down` even though reads succeed. `pools` shows which half is broken.
+- **Result:** 231 tests, typecheck clean. 3 new tests red → green; the "node killed dominates" and "ignored on non-SQL" guards passed from the start.
+
+### Step 3: LB health checks and dead consumers (D9b, D18b, D18c) ✅
+- **Files:** `effective.ts` (`effectiveRatios` takes the set of down nodes), `analyze.ts` (down ⇔ capacity 0), `forward.ts` + `types.ts` (edge status `targetDown`), `warnings.ts` (backlog fix). 7 new tests.
+- **What it does**
+  | Splitter | Target killed | All targets killed |
+  |---|---|---|
+  | LB | its share goes to the live targets (per class) | everything fails fast at the LB |
+  | Queue | live workers take its share (they pull) | configured split kept: each dead worker shows its share as backlog |
+  | DNS | keeps its share; those requests fail | everything fails |
+- **D9 goldens covered:** rerouting (API2 gets 100%, success 1); surviving target overload (167%, d 0.4, success 0.6); all targets down (success 0, latency = hop + LB W + fast-fail, no division by zero); per-class rerouting (reads move to the reads-only API, writes fail at the LB).
+- **Concepts**
+  - *Health checks only see direct targets* (D9b) and only "dead or alive": an overloaded API is still healthy and keeps its share, so cascades stay visible.
+  - *LB vs DNS, side by side:* the same dead API costs nothing behind an LB (rerouted) and half the requests behind DNS. That's why real systems put LBs behind DNS.
+  - *`targetDown` on edges:* the UI can draw an edge the health check removed differently from one carrying traffic or filtered by `carries`.
+- **Bug found and fixed:** a dead worker that receives no messages still has drop fraction 1 (D2: 0 offered, 0 capacity), so the backlog warning said "growing at 0.0 msg/s". The warning now depends on the growth rate itself, not on the drop fraction. Found by the "one worker killed" test.
+- **Test text fixes (no expected value changed):** a comment said 20 msg/s instead of 100, and a title said "no backlog" while the test (correctly) expects one.
+- **Result:** 238 tests, typecheck clean. 5 tests red → green; the DNS and "all workers killed" tests describe behaviour that already held and passed from the start.
+
+### Step 4: Failure scenarios (D9, D18) ✅
+- **Files:** `scenarios.test.ts` (4 scenarios), `failure.test.ts` (1 guard: no reads ⇒ no `STALE_READS`).
+- **Scenario:** the healthy 3-tier from M6 (3 APIs × 3 instances, SQL L + 3 replicas, everything succeeds), broken on purpose.
+  | Failure | What happens | Success |
+  |---|---|---|
+  | Kill 1 API | LB reroutes; survivors at exactly 100% (saturated, unreliable) | 1 |
+  | Kill 2 APIs | last API gets 3,000 rps vs 1,500 ⇒ d 0.5; the DB is relieved (replicas 35%) | 0.5 |
+  | Kill DB primary | writes fail, reads keep working; `STALE_READS` | reads 1, writes 0 (0.8 overall) |
+  | Restore all | identical to the baseline | 1 |
+- **What it teaches:** "survives one failure" isn't the same as "has headroom": with one API down the system still succeeds but has no margin left. And a failure upstream can *relieve* what's downstream (fewer requests reach the DB).
+- **D9 golden coverage:** all tests except Restore All (frontend, M12+) and cost unchanged (M10), as D18e decided. D7 killed-DNS tests and every D18 test are covered.
+- **Note:** these scenarios passed on first run (they combine finished parts); hand calculations were done before running.
+
+### M8 result
+243 tests across 16 files, typecheck clean. Roadmap acceptance for M8 is covered: D9 goldens within scope, all D18 tests, D7 killed-DNS tests. One real bug found and fixed along the way (backlog warning at 0.0 msg/s for a dead, idle worker).
 

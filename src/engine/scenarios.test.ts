@@ -309,3 +309,47 @@ describe("scenario: multi-region DNS (D7, D17)", () => {
   });
 });
 
+
+/** Same model with the given nodes killed (D9a). */
+const kill = (m: Model, ...ids: string[]): Model => ({
+  ...m,
+  nodes: m.nodes.map((n) => (ids.includes(n.id) && n.type !== "client" ? { ...n, killed: true } : n)),
+});
+
+describe("scenario: breaking the healthy 3-tier on purpose (D9, D18)", () => {
+  // Baseline: 3 APIs × 3 instances (1,500 rps each), SQL L with 3 replicas: everything succeeds (M6).
+  const healthy = () => threeTier(3, 3);
+
+  it("kill one API: the LB reroutes, the two survivors sit exactly at capacity: no failures, but saturated", () => {
+    const r = ok(analyze(kill(healthy(), "api1")));
+    // 3,000 rps over api2 + api3 ⇒ 1,500 each vs 1,500 ⇒ offered load 1.0 (≥ 0.99 ⇒ saturated), d = 0.
+    expect(r.nodes.api2!.offeredLoad).toBeCloseTo(1);
+    expect(r.nodes.api2!.dropFraction).toBeCloseTo(0);
+    expect(r.overall.successCombined).toBeCloseTo(1);
+    expect(r.overall.unreliable).toBe(true); // survives, with no headroom left
+    expect(r.edges["lb->api1"]!.status.reads).toBe("targetDown");
+  });
+
+  it("kill two APIs: api3 receives all 3,000 rps ⇒ d 0.5, half the requests fail", () => {
+    const r = ok(analyze(kill(healthy(), "api1", "api2")));
+    expect(r.nodes.api3!.offeredLoad).toBeCloseTo(2);
+    expect(r.overall.successCombined).toBeCloseTo(0.5);
+    // The DB is relieved: replicas see 1,200 r + 3 × 300 replication = 2,100 of 6,000.
+    expect(r.nodes.db!.pools!.replicas!.utilization).toBeCloseTo(0.35);
+  });
+
+  it("kill the DB primary: every write fails, reads still succeed from replicas (possibly stale)", () => {
+    const m = healthy();
+    m.nodes = m.nodes.map((n) => (n.type === "sql" ? { ...n, primaryKilled: true } : n));
+    const r = ok(analyze(m));
+    expect(r.overall.success).toEqual({ reads: 1, writes: 0 });
+    expect(r.overall.successCombined).toBeCloseTo(0.8); // 80% of requests are reads
+    expect(r.warnings.map((w) => w.code)).toEqual(["STALE_READS"]);
+  });
+
+  it("restore everything: identical to the healthy baseline", () => {
+    const m = kill(healthy(), "api1", "api2");
+    m.nodes = m.nodes.map((n) => (n.type !== "client" ? { ...n, killed: false } : n));
+    expect(analyze(m)).toEqual(analyze(healthy()));
+  });
+});

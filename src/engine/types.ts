@@ -34,6 +34,7 @@ export interface Issue {
     | "QUEUE_NO_CONSUMERS"
     | "QUEUE_BACKLOG"
     | "REPLICATION_PRESSURE"
+    | "STALE_READS"
     | "DOUBLE_COUNT_READS";
   severity: "error" | "warning" | "notice";
   message: string;
@@ -92,8 +93,8 @@ export interface SqlPools {
   replicas: PoolFlow | null;
 }
 
-/** D11: why a class does or doesn't flow on an edge. "targetDown" arrives with health checks (M8). */
-export type EdgeStatus = "active" | "filtered" | "idle";
+/** D11: why a class does or doesn't flow on an edge. "targetDown": a health check (LB or queue) took it out (D9b, D18). */
+export type EdgeStatus = "active" | "filtered" | "idle" | "targetDown";
 
 /** D11: per-edge result. */
 export interface EdgeResult {

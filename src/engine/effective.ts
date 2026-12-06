@@ -19,35 +19,50 @@ export function rolesOf(nodes: ModelNode[]): Roles {
 /**
  * D1 + D5: effective ratio per edge, per class. Configured ratios are never changed.
  *
- *   carries excludes class k             ⇒ 0
- *   source is an LB, DNS or queue (split) ⇒ w_e / Σ w over its edges carrying k       (0 if that sum is 0; D1, D15, D17)
- *   source is a cache, reads             ⇒ configured × (1 − hitRate)                (only misses go on)
- *   otherwise (independent fan-out)      ⇒ configured ratio
+ *   carries excludes class k               ⇒ 0
+ *   source is an LB, DNS or queue (split)  ⇒ w_e / Σ w over its edges carrying k      (0 if that sum is 0; D1, D15, D17)
+ *   source is a cache, reads               ⇒ configured × (1 − hitRate)              (only misses go on)
+ *   otherwise (independent fan-out)        ⇒ configured ratio
  *
- * LB health checks (M8) will add to this function.
+ * Health checks (D9b, D18b, D18c): `down` = nodes with capacity 0.
+ *   LB:    the sum skips down targets; their edges get 0. No live weight ⇒ every edge 0 (fails at the LB).
+ *   queue: same (consumers pull), but no live weight ⇒ the configured split stays (dead consumers back up).
+ *   DNS:   no health checks.
  */
-export function effectiveRatios(nodes: ModelNode[], edges: Edge[]): Record<string, PerClass<number>> {
+export function effectiveRatios(nodes: ModelNode[], edges: Edge[], down: Set<string> = new Set()): Record<string, PerClass<number>> {
   const { lbIds, queueIds, hitRates } = rolesOf(nodes);
+  const checked = new Set(nodes.filter((n) => n.type === "lb").map((n) => n.id));
   const splits = (id: string) => lbIds.has(id) || queueIds.has(id);
   const carried = (edge: Edge, k: (typeof CLASSES)[number]) => (edge.carries === "both" || edge.carries === k ? edge.ratio : 0);
 
-  // Per-splitter, per-class total weight.
-  const splitTotal = new Map<string, PerClass<number>>();
+  // Per-splitter, per-class weight: over all edges, and over edges to live targets.
+  const all = new Map<string, PerClass<number>>();
+  const live = new Map<string, PerClass<number>>();
   for (const edge of edges) {
     if (!splits(edge.source)) continue;
-    const total = splitTotal.get(edge.source) ?? { reads: 0, writes: 0 };
-    for (const k of CLASSES) total[k] += carried(edge, k);
-    splitTotal.set(edge.source, total);
+    const a = all.get(edge.source) ?? { reads: 0, writes: 0 };
+    const l = live.get(edge.source) ?? { reads: 0, writes: 0 };
+    for (const k of CLASSES) {
+      a[k] += carried(edge, k);
+      if (!down.has(edge.target)) l[k] += carried(edge, k);
+    }
+    all.set(edge.source, a);
+    live.set(edge.source, l);
   }
+  // Does this splitter skip down targets for class k?
+  const skipsDown = (id: string, k: (typeof CLASSES)[number]) =>
+    checked.has(id) || (queueIds.has(id) && live.get(id)![k] > 0);
 
   const result: Record<string, PerClass<number>> = {};
   for (const edge of edges) {
-    const total = splitTotal.get(edge.source);
     const ratio = { reads: 0, writes: 0 };
     for (const k of CLASSES) {
       const w = carried(edge, k);
-      if (total !== undefined) ratio[k] = total[k] > 0 ? w / total[k] : 0;
-      else if (k === "reads" && hitRates.has(edge.source)) ratio[k] = w * (1 - hitRates.get(edge.source)!);
+      if (splits(edge.source)) {
+        const skip = skipsDown(edge.source, k);
+        const total = (skip ? live : all).get(edge.source)![k];
+        ratio[k] = skip && down.has(edge.target) ? 0 : total > 0 ? w / total : 0;
+      } else if (k === "reads" && hitRates.has(edge.source)) ratio[k] = w * (1 - hitRates.get(edge.source)!);
       else ratio[k] = w;
     }
     result[edge.id] = ratio;

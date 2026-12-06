@@ -732,3 +732,39 @@ Top-level fields of a SQL node:
 - DNS with no targets ⇒ `DNS_NO_TARGETS`; requests fail fast.
 - DNS reports load 0 and utilization 0, never ∞.
 - NoSQL: 3 instances ⇒ capacity 3 × per-instance; edge out of NoSQL ⇒ `EDGE_OUT_OF_STORE`.
+
+---
+
+## D18 — Failure injection details
+
+**Status:** Accepted (refines D9; interacts with D15, D17)
+
+### (a) Kill switches in the input
+- Every non-client node may carry `killed: boolean` (absent ⇒ false); SQL nodes may also carry `primaryKilled: boolean` (absent ⇒ false). Node-level, next to `params` (D11 contract).
+- Killed ⇒ effective capacity 0 (D2 down rules). Parameters are untouched, so kill then restore gives identical results.
+- Clients have no kill switch. A `killed` key on a client is an unknown key and is ignored (D12a).
+- SQL node killed ⇒ both pools down (dominates `primaryKilled`).
+
+### (b) Health checks: load balancers only
+- D9b's renormalisation applies to `lb` nodes only. DNS (D17b) has no health checks: a down target behind DNS keeps its share, and those requests fail.
+- A target is **down** ⇔ its capacity is 0 (killed). For SQL: node killed (a killed primary alone still serves reads).
+
+### (c) Queues skip dead consumers
+- Consumers pull, so a queue renormalises per class over consumers that are not down (same formula as D9b).
+- All consumers down for a class ⇒ the configured split is kept, so each dead consumer reports its share as `QUEUE_BACKLOG` (total = full publish rate). Publishing still succeeds (D15).
+
+### (d) Stale reads
+- Warning **`STALE_READS`** when a SQL primary is killed (node not killed), R > 0 and reads arrive: "reads from replicas may be stale: no writes are replicating".
+
+### (e) Scope
+- "Restore All clears every kill flag" is UI state: tested with the frontend store (M12+). The engine test is "kill then restore ⇒ identical results".
+- "Cost unchanged with killed nodes" is tested with the cost model (M10).
+
+### Tests required
+- All D9 golden tests except (e).
+- Killed DNS ⇒ success 0 for clients routed through it, others unaffected; latency fast-fail (D7).
+- DNS → two APIs, one killed ⇒ that half fails (no health checks); LB in the same setup ⇒ reroutes.
+- Queue with 2 workers, one killed ⇒ the live worker receives 100%.
+- Queue with all workers killed ⇒ `QUEUE_BACKLOG` totalling the publish rate; publisher success unchanged.
+- `STALE_READS` only when primary killed, R > 0, reads > 0.
+- `killed` on a client is ignored.

@@ -39,8 +39,8 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
 - Accept: D5 NoSQL test; D7 tests except kill/SPOF/bottleneck/scaling (M8, M9); all D17 tests.
 
 **M8: Failure injection**
-- Scope: kill flags, SQL primary kill, LB health checks (D9).
-- Accept: all D9 tests.
+- Scope: kill flags, SQL primary kill, LB health checks, queues skipping dead consumers, stale-read warning (D9, D18).
+- Accept: all D9 tests except Restore All (frontend, M12+) and cost (M10); all D18 tests; D7 killed-DNS tests.
 
 **M9: Bottlenecks, SPOFs, scaling**
 - Scope: unconstrained pass, current/potential bottlenecks, SPOF simulation, scaling recommendations, benchmark (D10).

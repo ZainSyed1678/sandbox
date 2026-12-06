@@ -46,8 +46,8 @@ export function backlogWarnings(queueIds: Set<string>, edges: Edge[], nodes: Rec
   const warnings: Issue[] = [];
   for (const id of [...consumeEdges.keys()].sort(byId)) {
     const node = nodes[id]!;
-    if (node.dropFraction === 0) continue;
     const growth = (node.offered.reads + node.offered.writes) * node.dropFraction;
+    if (growth === 0) continue; // nothing dropped (a dead consumer that receives nothing has d = 1 but no backlog)
     warnings.push({
       code: "QUEUE_BACKLOG",
       severity: "warning",
@@ -60,14 +60,27 @@ export function backlogWarnings(queueIds: Set<string>, edges: Edge[], nodes: Rec
 }
 
 /**
+ * SQL replica warnings, ascending node id.
+ * STALE_READS (D18d): the primary is down but replicas still serve reads, which nothing updates.
  * REPLICATION_PRESSURE (D16c): the replica pool drops replication traffic, so replicas fall further
  * behind the primary every second. Async: no write fails. X = dropped replication = replication × d.
  */
-export function replicationWarnings(nodes: Record<string, NodeFlow>): Issue[] {
+export function replicaWarnings(nodes: Record<string, NodeFlow>): Issue[] {
   const warnings: Issue[] = [];
   for (const id of Object.keys(nodes).sort(byId)) {
-    const replicas = nodes[id]!.pools?.replicas;
-    if (!replicas || replicas.dropFraction === 0 || replicas.offered.writes === 0) continue;
+    const pools = nodes[id]!.pools;
+    const replicas = pools?.replicas;
+    if (!pools || !replicas) continue;
+    if (pools.primary.status === "down" && replicas.status !== "down" && replicas.offered.reads > 0) {
+      warnings.push({
+        code: "STALE_READS",
+        severity: "warning",
+        message: `The primary of "${id}" is down: replicas still answer reads, but nothing is replicating, so reads may be stale.`,
+        nodeIds: [id],
+        edgeIds: [],
+      });
+    }
+    if (replicas.dropFraction === 0 || replicas.offered.writes === 0) continue;
     const behind = replicas.offered.writes * replicas.dropFraction;
     warnings.push({
       code: "REPLICATION_PRESSURE",

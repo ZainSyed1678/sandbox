@@ -6,6 +6,8 @@ export interface SqlParams {
   replicationCost: number;
   /** Capacity of one instance (ops/s). */
   capacity: number;
+  /** D9a/D18: the primary has no capacity; replicas keep their own. No automatic promotion. */
+  primaryKilled: boolean;
 }
 
 /**
@@ -15,17 +17,22 @@ export interface SqlParams {
  *   R > 0:  primary  offered = writes                                       capacity = 1 instance
  *           replicas offered = reads + acceptedPrimaryWrites × cost × R     capacity = R instances
  *
+ * Primary killed (D9a): primary capacity 0, so nothing is accepted and nothing replicates.
  * Only accepted writes replicate. Replication dropped by the replica pool never fails a write (async).
  * Top level: user traffic (replication excluded); load figures from the binding pool (busier; tie ⇒ primary).
  */
-export function sqlAccept(offered: Flow, { readReplicas: R, replicationCost, capacity }: SqlParams): NodeFlow & { pools: SqlPools } {
+export function sqlAccept(
+  offered: Flow,
+  { readReplicas: R, replicationCost, capacity, primaryKilled }: SqlParams,
+): NodeFlow & { pools: SqlPools } {
+  const primaryCapacity = primaryKilled ? 0 : capacity;
   if (R === 0) {
-    const primary = pool(offered, capacity);
+    const primary = pool(offered, primaryCapacity);
     const d = primary.dropFraction;
     return { ...primary, classDrop: { reads: d, writes: d }, pools: { primary, replicas: null } };
   }
 
-  const primary = pool({ reads: 0, writes: offered.writes }, capacity);
+  const primary = pool({ reads: 0, writes: offered.writes }, primaryCapacity);
   const replicas = pool({ reads: offered.reads, writes: primary.accepted.writes * replicationCost * R }, R * capacity);
   const binding = load(replicas) > load(primary) ? replicas : primary;
 

@@ -14,24 +14,30 @@ const ClientParamsSchema = z.object({
   readRatio: z.number().min(0).max(1),
 });
 
+// D9a/D18a: kill switch on every non-client node; absent ⇒ false. Parameters stay untouched.
+const killed = z.boolean().optional();
+
 const NODE_SCHEMAS = {
   client: z.object({ id, type: z.literal("client"), params: ClientParamsSchema }),
-  api: z.object({ id, type: z.literal("api"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
-  lb: z.object({ id, type: z.literal("lb"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
-  queue: z.object({ id, type: z.literal("queue"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
-  worker: z.object({ id, type: z.literal("worker"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  api: z.object({ id, type: z.literal("api"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  lb: z.object({ id, type: z.literal("lb"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  queue: z.object({ id, type: z.literal("queue"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  worker: z.object({ id, type: z.literal("worker"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   // D7/D17: transparent resolver, nothing to configure.
-  dns: z.object({ id, type: z.literal("dns"), params: z.object({}).default({}) }),
+  dns: z.object({ id, type: z.literal("dns"), killed, params: z.object({}).default({}) }),
   // D5d: evenly sharded, so instances add capacity.
-  nosql: z.object({ id, type: z.literal("nosql"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  nosql: z.object({ id, type: z.literal("nosql"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   cache: z.object({
     id,
     type: z.literal("cache"),
+    killed,
     params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1) }),
   }),
   sql: z.object({
     id,
     type: z.literal("sql"),
+    killed,
+    primaryKilled: z.boolean().optional(), // D9a: writes fail, replicas keep serving reads
     // D5c: R = 0 ⇒ primary only. replicationCost: replica work per replicated write (1 = same as the write).
     params: z.object({ size: SizeSchema, readReplicas: z.number().int().min(0).default(0), replicationCost: z.number().min(0).default(1) }),
   }),

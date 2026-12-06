@@ -7,7 +7,7 @@ import { topoOrder } from "./order";
 import { REGISTRY } from "./registry";
 import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
-import { backlogWarnings, lintWarnings, replicationWarnings } from "./warnings";
+import { backlogWarnings, lintWarnings, replicaWarnings } from "./warnings";
 import { type SqlParams } from "./sql";
 import { successPass } from "./success";
 import type { AnalysisResult, ClientParams, Flow, Model, ModelNode, Outcome, PerClass, Result } from "./types";
@@ -36,10 +36,10 @@ function run(model: Model): AnalysisResult {
   const clients: Record<string, ClientParams> = {};
   const sql: Record<string, SqlParams> = {};
   for (const node of nodes) {
-    capacity[node.id] = capacityOf(node);
+    capacity[node.id] = node.type !== "client" && node.killed ? 0 : capacityOf(node); // D9a: killed ⇒ capacity 0
     if (node.type === "sql") {
       const { readReplicas, replicationCost } = node.params;
-      sql[node.id] = { readReplicas, replicationCost, capacity: capacity[node.id]! };
+      sql[node.id] = { readReplicas, replicationCost, capacity: capacity[node.id]!, primaryKilled: node.primaryKilled === true };
     }
     baseMs[node.id] = node.type === "client" || node.type === "dns" ? 0 : REGISTRY[node.type].baseLatencyMs; // D7: no DNS wait
     if (node.type === "client") clients[node.id] = node.params;
@@ -47,7 +47,8 @@ function run(model: Model): AnalysisResult {
 
   const demand = clientDemand(settings.totalUsers, clients);
   const { order } = topoOrder(nodes.map((n) => n.id), edges);
-  const ratios = effectiveRatios(nodes, edges);
+  const down = new Set(nodes.filter((n) => capacity[n.id] === 0).map((n) => n.id)); // D18b: down ⇔ capacity 0
+  const ratios = effectiveRatios(nodes, edges, down);
   const forward = forwardPass(order, capacity, edges, ratios, demand, sql);
   const roles = rolesOf(nodes);
   const success = successPass(order, forward, edges, roles);
@@ -78,7 +79,7 @@ function run(model: Model): AnalysisResult {
   return {
     status: notices.length > 0 ? "incomplete" : "ok",
     notices,
-    warnings: [...lintWarnings(model), ...backlogWarnings(roles.queueIds, edges, forward.nodes), ...replicationWarnings(forward.nodes)],
+    warnings: [...lintWarnings(model), ...backlogWarnings(roles.queueIds, edges, forward.nodes), ...replicaWarnings(forward.nodes)],
     nodes: nodeResults,
     edges: forward.edges,
     clients: clientResults,
