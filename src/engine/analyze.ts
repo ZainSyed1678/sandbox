@@ -7,6 +7,7 @@ import { topoOrder } from "./order";
 import { REGISTRY } from "./registry";
 import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
+import { lintWarnings } from "./warnings";
 import { successPass } from "./success";
 import type { AnalysisResult, ClientParams, Flow, Model, ModelNode, Outcome, PerClass, Result } from "./types";
 
@@ -43,8 +44,9 @@ function run(model: Model): AnalysisResult {
   const ratios = effectiveRatios(nodes, edges);
   const forward = forwardPass(order, capacity, edges, ratios, demand);
   const lbIds = new Set(nodes.filter((n) => n.type === "lb").map((n) => n.id));
-  const success = successPass(order, forward, edges, lbIds);
-  const latency = latencyPass(order, forward, baseMs, edges, settings, lbIds);
+  const hitRates = new Map(nodes.flatMap((n) => (n.type === "cache" ? [[n.id, n.params.hitRate] as const] : [])));
+  const success = successPass(order, forward, edges, lbIds, hitRates);
+  const latency = latencyPass(order, forward, baseMs, edges, settings, lbIds, hitRates);
 
   const nodeResults: AnalysisResult["nodes"] = {};
   for (const id of order) {
@@ -62,7 +64,7 @@ function run(model: Model): AnalysisResult {
   return {
     status: notices.length > 0 ? "incomplete" : "ok",
     notices,
-    warnings: [],
+    warnings: lintWarnings(model),
     nodes: nodeResults,
     edges: forward.edges,
     clients: clientResults,
@@ -76,6 +78,7 @@ function capacityOf(node: ModelNode): number {
       return Infinity; // internal only: clients accept all their demand
     case "api":
     case "lb":
+    case "cache":
       return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
     case "sql":
       return REGISTRY.sql.capacityPerInstance[node.params.size];

@@ -4,6 +4,7 @@ import type { Edge, Model, ModelNode } from "./types";
 
 const client = (id: string): ModelNode => ({ id, type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } });
 const api = (id: string): ModelNode => ({ id, type: "api", params: { instances: 1, size: "M" } });
+const cache = (id: string): ModelNode => ({ id, type: "cache", params: { instances: 1, size: "M", hitRate: 0.9 } });
 const lb = (id: string): ModelNode => ({ id, type: "lb", params: { instances: 1, size: "M" } });
 const sql = (id: string): ModelNode => ({ id, type: "sql", params: { size: "M" } });
 const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1, carries: "both" });
@@ -46,5 +47,17 @@ describe("D11 completenessNotices", () => {
     expect(completenessNotices(model([client("c"), lb("lb")], [e("c", "lb")]))).toMatchObject([
       { code: "LB_NO_TARGETS", nodeIds: ["lb"] },
     ]);
+  });
+
+  it("D14: cache with no read route ⇒ CACHE_NO_ORIGIN", () => {
+    expect(completenessNotices(model([client("c"), cache("cache")], [e("c", "cache")]))).toMatchObject([
+      { code: "CACHE_NO_ORIGIN", nodeIds: ["cache"] },
+    ]);
+    const writesOnly: Edge = { ...e("cache", "db"), carries: "writes" };
+    expect(codes(model([client("c"), cache("cache"), sql("db")], [e("c", "cache"), writesOnly]))).toEqual(["CACHE_NO_ORIGIN"]);
+  });
+
+  it("D14: cache with a miss edge ⇒ no notice", () => {
+    expect(codes(model([client("c"), cache("cache"), sql("db")], [e("c", "cache"), e("cache", "db")]))).toEqual([]);
   });
 });

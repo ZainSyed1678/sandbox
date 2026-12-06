@@ -11,7 +11,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M1: Walking skeleton (Client → API → SQL DB) | ✅ Done |
 | M2: Validation and contract | ✅ Done |
 | M3: Fan-out and load balancer | ✅ Done |
-| M4: Cache | ⬜ Next |
+| M4: Cache | ✅ Done |
+| M5: Queue and worker | ⬜ Next |
 
 ---
 
@@ -246,3 +247,61 @@ Goal: multiple outgoing edges, the `carries` filter and per-class LB splitting (
 
 ### M3 result
 146 tests across 13 files, typecheck clean. Roadmap acceptance for M3 is covered: D1 routing (pass-through, multiplier, independent fan-out, even/weighted LB, accepted-not-offered, ratio validation), D5 `carries` + per-class LB + missing-carrier error, D2 fan-out and LB success, D4 fan-out and LB latency. The cache routing test from D1 moves to M4 with the cache itself.
+
+---
+
+## M4: Cache
+
+Goal: hit rate on reads, write-through cost, cache-aside via a miss edge, double-count warning (D1, D5, D14).
+
+**Decision made at the start of M4 (recorded as D14):** a cache with no read route behind it gets a notice (`CACHE_NO_ORIGIN`) and its misses fail; hits still succeed. Mirrors D13 for LBs.
+
+**Planned steps**
+1. ✅ Cache component + miss ratios
+2. ✅ Cache success and latency rules (incl. D14)
+3. ✅ `CACHE_NO_ORIGIN` notice + double-count warning
+4. ✅ Inline vs cache-aside goldens, docs, commit M4
+
+### Step 1: Cache component and miss ratios (D1, D5) ✅
+- **Files:** `schema.ts` (`cache` type with `hitRate ∈ [0, 1]`), `registry.ts` (provisional 25k/50k/100k ops/s per instance, 0.5 ms), `effective.ts`, `analyze.ts`, `test-helpers.ts` (`nodesFor`). 4 new tests.
+- **What it does:** a cache's outgoing edges carry reads × (1 − hitRate) (only misses continue) and writes unchanged.
+- **Concepts**
+  - *Hit rate lives in the effective ratio:* the forward pass, which already multiplies by effective ratios, needs no change to model caching.
+  - *Writes still cost the cache:* everything that arrives (reads + writes) counts against cache capacity (write-through, D5). In the D1 example the cache handles all 100 ops/s while the DB sees only 8 reads + 20 writes.
+
+### Test fix: `it.each` with an empty array
+- **Found in:** the watch output listed "garbage input (undefined)" twice.
+- **Cause:** `it.each([..., [], ...])` spreads each *array* entry into arguments, so `[]` became "no argument" and silently re-tested `undefined`. The empty-array case was never actually tested. Same bug in `schema.test.ts`.
+- **Fix:** every case wrapped in its own array (`[[null], [undefined], [[]], ...]`), with a comment explaining why. Verified with the verbose reporter: titles now show `([])`.
+- **Lesson:** a test whose title prints a different value than intended is a test of something else. Duplicate titles are worth investigating.
+
+### Step 2: Cache success and latency (D2, D4, D14) ✅
+- **Files:** `success.ts` (`missRoute`), `latency.ts`, `analyze.ts` (passes hit rates), `effective.ts` (new shared `routesClass`). 5 new tests.
+- **What it does:** read success through a cache is `hit + (1 − hit) × miss-path success`; a cache with no read route (D14) makes that miss term 0. Latency already got `(1 − hit)` from the effective ratio; D14 adds `(1 − hit) × fastFailMs` for caches with no origin.
+- **Concepts**
+  - *Why not reuse the fan-out formula:* fan-out with ratio 0.1 would give `0.5^0.1 ≈ 0.93`, as if every read made a tenth of a DB call. Reality is a mixture: 90% of reads never touch the DB (always succeed), 10% do (succeed with 0.5). Mixture ⇒ `0.9 + 0.1 × 0.5 = 0.95`.
+  - *Configured ratio on the miss path:* once a read misses, it makes its calls in full, so the miss route uses the configured ratio, not the (1 − hit)-scaled one.
+  - *Shared definition:* "an edge that can move class k" (carries it, ratio > 0) was written three times (LB validation, cache success, cache latency), so it became one exported `routesClass`.
+
+### Step 3: Cache notice and first warning (D5, D14) ✅
+- **Files:** `completeness.ts` (`CACHE_NO_ORIGIN`), new `warnings.ts` (`DOUBLE_COUNT_READS`), `analyze.ts` (fills `warnings`). 5 new tests.
+- **What it does:** flags caches with no origin (a notice, so the status is `incomplete`), and warns when reads reach a database both directly and through a cache in front of it.
+- **Concepts**
+  - *Three severities, three meanings:* **error** = can't compute (analysis blocked); **notice** = unfinished design (analysis runs, status `incomplete`); **warning** = finished but probably wrong (analysis runs, status unaffected).
+  - *The double-count trap:* drawing API → Cache, Cache → DB and API → DB (carrying both) sends every read to the DB directly **and** each miss again: the DB sees 110% of reads. The fix the warning suggests (`carries: writes` on the direct edge) is exactly the cache-aside pattern.
+  - *It's a hint, not a rule:* some designs genuinely read both (e.g. bypassing the cache for strongly consistent reads), so it can't be an error.
+
+### Step 4: Caching scenarios (D5) ✅
+- **File:** `scenarios.test.ts` (5 new scenarios). Expected values hand-derived and arithmetic double-checked before running.
+- **Scenarios** (1,000 rps, 80% reads, cache hit rate 90%):
+  | Design | Cache load | DB load | Read latency | Write latency |
+  |---|---|---|---|---|
+  | No cache | — | 1,000 (100%, saturated) | unreliable | unreliable |
+  | Inline cache | 1,000 | 280 (28%) | 18.999 ms | 32.399 ms |
+  | Cache-aside | 800 | 280 (28%) | 18.997 ms | 30.889 ms |
+  | Direct edge drawn as "both" | 1,000 | 1,080 (reads double-counted) | — | — + `DOUBLE_COUNT_READS` |
+- **What it teaches:** the cache takes the DB from saturated to 28%. Inline and cache-aside put the same load on the DB; cache-aside spares the cache the writes and saves writes a hop (~1.5 ms).
+- **One test correction:** `1000 × (1 − 0.8)` is `199.999…` in floating point; an exact `toEqual(200)` was replaced by `toBeCloseTo`. Same lesson as M1 step 7: never compare computed floats exactly.
+
+### M4 result
+165 tests across 14 files, typecheck clean. Roadmap acceptance for M4 is covered: D1 cache routing, D5 inline / cache-aside / double-count lint, D2 and D4 cache rules, and D14's no-origin behaviour.

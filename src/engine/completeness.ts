@@ -1,3 +1,4 @@
+import { routesClass } from "./effective";
 import { byId, reachable } from "./order";
 import type { Issue, Model } from "./types";
 
@@ -28,6 +29,11 @@ export function completenessNotices({ nodes, edges }: Model): Issue[] {
   // D13: an LB with nowhere to send traffic fails what it receives.
   for (const id of nodes.filter((n) => n.type === "lb").map((n) => n.id).sort(byId)) {
     if (!hasOutgoing.has(id)) notice("LB_NO_TARGETS", `Load balancer "${id}" has no targets, so requests sent to it fail`, [id]);
+  }
+  // D14: cache misses with nowhere to go fail.
+  const hasReadRoute = new Set(edges.filter((e) => routesClass(e, "reads")).map((e) => e.source));
+  for (const id of nodes.filter((n) => n.type === "cache").map((n) => n.id).sort(byId)) {
+    if (!hasReadRoute.has(id)) notice("CACHE_NO_ORIGIN", `Cache "${id}" has no origin behind it, so cache misses fail`, [id]);
   }
 
   // Breadth-first search from every client at once.

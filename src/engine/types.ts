@@ -26,7 +26,9 @@ export interface Issue {
     | "CLIENT_NOT_CONNECTED"
     | "UNREACHABLE_NODE"
     | "LB_ROUTING_INVALID"
-    | "LB_NO_TARGETS";
+    | "LB_NO_TARGETS"
+    | "CACHE_NO_ORIGIN"
+    | "DOUBLE_COUNT_READS";
   severity: "error" | "warning" | "notice";
   message: string;
   nodeIds: string[];

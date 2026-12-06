@@ -11,7 +11,8 @@ const e = (source: string, target: string, ratio = 1, carries: Carries = "both")
   ratio,
   carries,
 });
-const nodes = [api("api"), lb("lb"), api("a"), api("b"), api("c"), api("db"), api("q")];
+const cache = (id: string, hitRate: number): ModelNode => ({ id, type: "cache", params: { instances: 1, size: "M", hitRate } });
+const nodes = [api("api"), lb("lb"), api("a"), api("b"), api("c"), api("db"), api("q"), cache("cache", 0.9), cache("full", 1)];
 
 describe("D1/D5 effectiveRatios", () => {
   it("default: effective = configured, for both classes", () => {
@@ -58,5 +59,21 @@ describe("D1/D5 effectiveRatios", () => {
     const edges = [e("lb", "a", 2), e("lb", "b", 2)];
     effectiveRatios(nodes, edges);
     expect(edges.map((x) => x.ratio)).toEqual([2, 2]);
+  });
+
+  it("cache: reads forwarded as misses (1 − hit), writes unchanged", () => {
+    const r = effectiveRatios(nodes, [e("cache", "db")]);
+    expect(r["cache->db"]!.reads).toBeCloseTo(0.1);
+    expect(r["cache->db"]!.writes).toBe(1);
+  });
+
+  it("cache miss ratio multiplies the configured ratio; carries still applies", () => {
+    const r = effectiveRatios(nodes, [e("cache", "db", 2, "reads")]);
+    expect(r["cache->db"]!.reads).toBeCloseTo(0.2);
+    expect(r["cache->db"]!.writes).toBe(0);
+  });
+
+  it("cache with hit rate 1 forwards no reads", () => {
+    expect(effectiveRatios(nodes, [e("full", "db")])["full->db"]).toEqual({ reads: 0, writes: 1 });
   });
 });

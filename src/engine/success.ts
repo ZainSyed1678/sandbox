@@ -1,3 +1,4 @@
+import { routesClass } from "./effective";
 import type { Edge, ForwardResult, Success } from "./types";
 
 const CLASSES = ["reads", "writes"] as const;
@@ -8,16 +9,20 @@ const CLASSES = ["reads", "writes"] as const;
  *   s_n^k = (1 − d_n) × route_n^k
  *   fan-out:        route = Π over outgoing edges: (s_child^k) ^ effRatio      (empty product = 1: leaf)
  *   load balancer:  route = Σ over outgoing edges: effRatio × s_child^k       (empty sum = 0: D13 no targets)
+ *   cache, reads:   route = hit + (1 − hit) × Π over read edges: s_child ^ configuredRatio
+ *                   (no read edge ⇒ the product is 0, not 1: misses with no origin fail, D14)
+ *   cache, writes:  fan-out rule (writes pass straight through)
  *
  * Effective ratios come from the forward pass, so carries filters (ratio 0 ⇒ s^0 = 1) and
  * LB shares are already applied. Assumptions (D2): independent failures; s^r for fractional r
- * is an approximation. Cache and async (queue) routing arrive in M4–M5.
+ * is an approximation. Async (queue) routing arrives in M5.
  */
 export function successPass(
   order: string[],
   forward: ForwardResult,
   edges: Edge[],
   lbIds: Set<string>,
+  hitRates: Map<string, number>,
 ): Record<string, Success> {
   const success: Record<string, Success> = {};
 
@@ -33,8 +38,18 @@ export function successPass(
         else route[k] *= child[k] ** ratio[k];
       }
     }
+    const hit = hitRates.get(id);
+    if (hit !== undefined) route.reads = hit + (1 - hit) * missRoute(id, edges, success);
+
     const keep = 1 - forward.nodes[id]!.dropFraction;
     success[id] = { reads: keep * route.reads, writes: keep * route.writes };
   }
   return success;
+}
+
+/** D2/D14: success of a cache miss: every read edge's call must succeed; no read edge ⇒ 0. */
+function missRoute(cacheId: string, edges: Edge[], success: Record<string, Success>): number {
+  const readEdges = edges.filter((e) => e.source === cacheId && routesClass(e, "reads"));
+  if (readEdges.length === 0) return 0;
+  return readEdges.reduce((product, e) => product * success[e.target]!.reads ** e.ratio, 1);
 }

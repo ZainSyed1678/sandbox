@@ -614,3 +614,23 @@ Internally all traffic is one numeric flow (calls/sec). The unit **label** is ch
 - Writes can reach an LB that has no write carrier ⇒ `LB_ROUTING_INVALID`, even with `totalUsers = 0`.
 - All weights 0 for a reachable class ⇒ `LB_ROUTING_INVALID`.
 - LB with no outgoing edges ⇒ `LB_NO_TARGETS` notice, analysis runs, success through it 0, latency fast-fail.
+
+---
+
+## D14 — Cache without an origin
+
+**Status:** Accepted (refines D1, D2, D4, D5 for caches; mirrors D13)
+
+- A cache's **read route** is its outgoing edges that carry reads with `ratio > 0` (its miss edges).
+- **No read route ⇒ notice `CACHE_NO_ORIGIN`** (status `incomplete`). The analysis still runs.
+- **Misses fail; hits succeed:**
+  - success (reads) = `(1 − d) × (hitRate + (1 − hitRate) × route_miss)`, where `route_miss = 0` when there is no read route (instead of the leaf's empty product 1);
+  - latency (reads) = `W + (1 − hitRate) × fastFailMs` when there is no read route.
+- **Writes are unaffected:** writes that reach a cache with no write-carrying edge end there, like any leaf (success 1, latency W).
+- Rationale: reporting 100% success for misses with nowhere to go would be false. Using Redis as a primary store is modelled with the NoSQL node (M7).
+
+### Tests required
+- Cache, hit 0.9, no outgoing edges ⇒ notice; read success 0.9; write success 1.
+- Read latency = W + 0.1 × fastFailMs.
+- A cache with a reads miss edge ⇒ no notice.
+- A cache with only a writes edge out ⇒ notice (misses still have nowhere to go).

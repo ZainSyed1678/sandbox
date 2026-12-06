@@ -127,7 +127,8 @@ describe("analyze: D11 contract", () => {
     expect(r).toMatchObject({ status: "invalid", errors: [{ code: "CYCLE", nodeIds: ["api", "api2"] }] });
   });
 
-  it.each([null, undefined, "graph", 7, [], { nodes: 3 }])("garbage input (%j) ⇒ invalid, never throws", (input) => {
+  // Each case is wrapped in [ ]: it.each spreads array entries as arguments, so a bare [] would test `undefined`.
+  it.each([[null], [undefined], ["graph"], [7], [[]], [{ nodes: 3 }]])("garbage input (%j) ⇒ invalid, never throws", (input) => {
     expect(analyze(input).status).toBe("invalid");
   });
 

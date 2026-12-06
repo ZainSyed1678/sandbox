@@ -20,11 +20,12 @@ function run(
   demand: Record<string, Flow>,
   settings = { hopMs: 1, fastFailMs: 1 },
   lbIds: string[] = [],
+  caches: Record<string, number> = {},
 ) {
   const ids = Object.keys(capacity);
   const { order } = topoOrder(ids, edges);
-  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, lbIds), demand);
-  return latencyPass(order, fwd, baseMs, edges, settings, new Set(lbIds));
+  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, lbIds, caches), demand);
+  return latencyPass(order, fwd, baseMs, edges, settings, new Set(lbIds), new Map(Object.entries(caches)));
 }
 
 /** Client (100 rps, 80/20) → API (S = 5) → DB (S = dbMs). */
@@ -158,5 +159,30 @@ describe("D4 latency: load balancer and carries", () => {
     );
     expect(l.api!.endToEndMs.reads).toBeCloseTo(16, 3);
     expect(l.api!.endToEndMs.writes).toBeCloseTo(5, 3);
+  });
+});
+
+describe("D4/D14 latency: cache", () => {
+  const cacheGraph = (edges: Edge[], settings = { hopMs: 1, fastFailMs: 1 }) =>
+    run(
+      { client: Infinity, cache: 1e9, db: 1e9 },
+      { client: 0, cache: 1, db: 20 },
+      [e("client", "cache"), ...edges],
+      { client: { reads: 80, writes: 20 } },
+      settings,
+      [],
+      { cache: 0.9 },
+    );
+
+  it("reads: W = 1, hit 0.9, miss path L = 20, hop 1 ⇒ 1 + 0.1 × 21 = 3.1; writes ⇒ 1 + 21 = 22", () => {
+    const l = cacheGraph([e("cache", "db")]);
+    expect(l.cache!.endToEndMs.reads).toBeCloseTo(3.1, 3);
+    expect(l.cache!.endToEndMs.writes).toBeCloseTo(22, 3);
+  });
+
+  it("D14: no origin ⇒ reads W + 0.1 × fastFail; writes just W", () => {
+    const l = cacheGraph([], { hopMs: 1, fastFailMs: 3 });
+    expect(l.cache!.endToEndMs.reads).toBeCloseTo(1.3, 3);
+    expect(l.cache!.endToEndMs.writes).toBeCloseTo(1, 3);
   });
 });

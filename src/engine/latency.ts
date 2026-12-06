@@ -1,3 +1,4 @@
+import { routesClass } from "./effective";
 import type { Edge, ForwardResult, LatencySettings, NodeLatency, PerClass } from "./types";
 
 const RHO_CAP = 0.99; // D4 display cap: W ≤ 100 × S
@@ -10,6 +11,7 @@ const CLASSES = ["reads", "writes"] as const;
  *   L'c = (1 − d_c) × L_c + d_c × fastFailMs          a dropped call fails fast
  *   L_n = W_n + Σ over outgoing edges: effRatio × (hopMs + L'_child)
  *   LB only: the unrouted share (1 − Σ effRatio) fails fast: + (1 − Σ effRatio) × fastFailMs   (D13)
+ *   Cache reads: (1 − hit) is already in effRatio. No read route ⇒ misses fail fast: + (1 − hit) × fastFailMs (D14)
  *
  * Educational approximation: Poisson arrivals, exponential service, load spread evenly.
  * Fan-out calls are sequential. ponytail: fastFailMs is global; per-node override comes with params (M2).
@@ -21,6 +23,7 @@ export function latencyPass(
   edges: Edge[],
   settings: LatencySettings,
   lbIds: Set<string>,
+  hitRates: Map<string, number>,
 ): Record<string, NodeLatency> {
   const result: Record<string, NodeLatency> = {};
 
@@ -48,6 +51,9 @@ export function latencyPass(
       }
     }
     if (lbIds.has(id)) for (const k of CLASSES) endToEndMs[k] += (1 - routed[k]) * settings.fastFailMs;
+    const hit = hitRates.get(id);
+    const hasReadRoute = edges.some((e) => e.source === id && routesClass(e, "reads"));
+    if (hit !== undefined && !hasReadRoute) endToEndMs.reads += (1 - hit) * settings.fastFailMs;
 
     result[id] = {
       meanMs,

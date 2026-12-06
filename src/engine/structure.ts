@@ -1,4 +1,5 @@
 import { findCycle } from "./cycle";
+import { routesClass } from "./effective";
 import { byId, reachable, topoOrder } from "./order";
 import type { SchemaResult } from "./schema";
 import type { Edge, Issue, ModelNode } from "./types";
@@ -61,7 +62,6 @@ export function validateStructure(schema: SchemaResult): Issue[] {
 }
 
 const CLASSES = ["reads", "writes"] as const;
-const carries = (edge: Edge, k: (typeof CLASSES)[number]) => (edge.carries === "both" || edge.carries === k) && edge.ratio > 0;
 
 /**
  * D13: for each class, find every node the class can reach (clients whose readRatio allows it, then
@@ -75,11 +75,11 @@ function unroutableLbs(nodes: Map<string, ModelNode>, edges: Edge[]): [string, s
     const starts = [...nodes.values()]
       .filter((n) => n.type === "client" && (k === "reads" ? n.params.readRatio > 0 : n.params.readRatio < 1))
       .map((n) => n.id);
-    const reached = reachable(starts, edges, (edge) => carries(edge, k));
+    const reached = reachable(starts, edges, (edge) => routesClass(edge, k));
     for (const node of nodes.values()) {
       if (node.type !== "lb" || !reached.has(node.id)) continue;
       const outgoing = edges.filter((e) => e.source === node.id);
-      if (outgoing.length > 0 && !outgoing.some((e) => carries(e, k))) {
+      if (outgoing.length > 0 && !outgoing.some((e) => routesClass(e, k))) {
         problems.set(node.id, [...(problems.get(node.id) ?? []), k === "reads" ? "Reads" : "Writes"]);
       }
     }

@@ -23,7 +23,8 @@ describe("D11 validateSchema (stages 1–2)", () => {
     expect(r.edges).toHaveLength(2);
   });
 
-  it.each([null, "model", 42, []])("not an object (%j) ⇒ INVALID_FIELD", (input) => {
+  // Wrapped in [ ]: it.each spreads array entries as arguments, so a bare [] would test `undefined`.
+  it.each([[null], ["model"], [42], [[]]])("not an object (%j) ⇒ INVALID_FIELD", (input) => {
     expect(codes(input)).toEqual(["INVALID_FIELD"]);
   });
 

@@ -3,7 +3,8 @@ import { analyze } from "./analyze";
 import type { AnalysisResult, Carries, Edge, Model, ModelNode, Result } from "./types";
 
 // End-to-end golden scenarios through analyze(). Hand-calculated from the PROVISIONAL registry:
-// lb M = 10,000 rps/instance, 1 ms;  api M = 500 rps/instance, 5 ms;  sql L = 2,000 ops/s, 10 ms.
+// lb M = 10,000 rps/instance, 1 ms;  api M = 500 rps/instance, 5 ms;  sql M = 1,000 / L = 2,000 ops/s, 10 ms;
+// cache M = 50,000 ops/s, 0.5 ms.
 
 function ok(r: Result): AnalysisResult {
   if (r.status === "invalid") throw new Error(JSON.stringify(r.errors));
@@ -92,5 +93,75 @@ describe("scenario: per-class routing", () => {
     const model = threeTier(1);
     model.edges = model.edges.map((edge) => (edge.source === "lb" ? { ...edge, carries: "reads" } : edge));
     expect(analyze(model)).toMatchObject({ status: "invalid", errors: [{ code: "LB_ROUTING_INVALID", nodeIds: ["lb"] }] });
+  });
+});
+
+describe("scenario: caching (D5)", () => {
+  // 10,000 users × 6 rpm = 1,000 rps (800 r / 200 w). API: 3 × 500 = 1,500 ⇒ ρ ⅔ ⇒ W = 15.
+  function cached(edges: Edge[], withCache = true): Model {
+    return {
+      settings: { totalUsers: 10_000, hopMs: 1, fastFailMs: 1 },
+      nodes: [
+        { id: "client", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } },
+        api("api", 3),
+        ...(withCache ? [{ id: "cache", type: "cache", params: { instances: 1, size: "M", hitRate: 0.9 } } as ModelNode] : []),
+        { id: "db", type: "sql", params: { size: "M" } },
+      ],
+      edges: [e("client", "api"), ...edges],
+    };
+  }
+  const inline = () => cached([e("api", "cache"), e("cache", "db")]);
+  const cacheAside = () => cached([e("api", "cache", "reads"), e("cache", "db", "reads"), e("api", "db", "writes")]);
+
+  it("no cache: 1,000 ops/s into a 1,000 ops/s DB ⇒ saturated, latency unreliable", () => {
+    const r = ok(analyze(cached([e("api", "db")], false)));
+    expect(r.nodes.db!.offeredLoad).toBeCloseTo(1);
+    expect(r.nodes.db!.latency.saturated).toBe(true);
+    expect(r.overall.unreliable).toBe(true);
+  });
+
+  it("inline cache: cache handles all 1,000; DB sees 80 r + 200 w = 28%", () => {
+    const r = ok(analyze(inline()));
+    expect(r.status).toBe("ok");
+    expect(r.nodes.cache!.offered.reads).toBeCloseTo(800);
+    expect(r.nodes.cache!.offered.writes).toBeCloseTo(200); // 1000 × (1 − 0.8) is 199.999… in floating point
+    expect(r.nodes.db!.offered.reads).toBeCloseTo(80);
+    expect(r.nodes.db!.offered.writes).toBeCloseTo(200);
+    expect(r.nodes.db!.utilization).toBeCloseTo(0.28);
+    // cache W = 0.5/0.98 = 0.5102; db W = 10/0.72 = 13.889
+    // reads:  1 + 15 + 1 + (0.5102 + 0.1 × (1 + 13.889)) = 18.9991
+    // writes: 1 + 15 + 1 + (0.5102 + 1 + 13.889)           = 32.3991
+    expect(r.overall.latencyMs.reads).toBeCloseTo(18.9991, 3);
+    expect(r.overall.latencyMs.writes).toBeCloseTo(32.3991, 3);
+  });
+
+  it("cache-aside: cache handles only reads (800); DB load identical to inline (280)", () => {
+    const r = ok(analyze(cacheAside()));
+    const dbLoad = (m: Model) => {
+      const db = ok(analyze(m)).nodes.db!.offered;
+      return db.reads + db.writes;
+    };
+    expect(r.nodes.cache!.offered).toEqual({ reads: 800, writes: 0 });
+    expect(dbLoad(cacheAside())).toBeCloseTo(280);
+    expect(dbLoad(cacheAside())).toBeCloseTo(dbLoad(inline()));
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("cache-aside: writes skip the cache hop; read (miss) latency differs only by the cache's own W", () => {
+    const aside = ok(analyze(cacheAside()));
+    const inl = ok(analyze(inline()));
+    // writes: 1 + 15 + 1 + 13.889 = 30.8889 (vs 32.3991 inline: no cache hop, no cache W)
+    expect(aside.overall.latencyMs.writes).toBeCloseTo(30.8889, 3);
+    // reads: cache W = 0.5/0.984 = 0.50813 (lighter load) ⇒ 18.9970
+    expect(aside.overall.latencyMs.reads).toBeCloseTo(18.997, 3);
+    const cacheW = (r: AnalysisResult) => r.nodes.cache!.latency.meanMs;
+    expect(inl.overall.latencyMs.reads! - aside.overall.latencyMs.reads!).toBeCloseTo(cacheW(inl) - cacheW(aside), 10);
+  });
+
+  it("drawing the direct edge as 'both' double-counts reads and says so", () => {
+    const m = cached([e("api", "cache"), e("cache", "db"), e("api", "db")]);
+    const r = ok(analyze(m));
+    expect(r.nodes.db!.offered.reads).toBeCloseTo(880); // 800 direct + 80 misses
+    expect(r.warnings.map((w) => w.code)).toEqual(["DOUBLE_COUNT_READS"]);
   });
 });

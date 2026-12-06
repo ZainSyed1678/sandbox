@@ -14,9 +14,15 @@ const e = (source: string, target: string, ratio = 1, carries: Carries = "both")
 });
 
 /** Runs Kahn + forward pass. Clients have unlimited capacity. */
-function run(capacity: Record<string, number>, edges: Edge[], demand: Record<string, Flow>, lbIds: string[] = []) {
+function run(
+  capacity: Record<string, number>,
+  edges: Edge[],
+  demand: Record<string, Flow>,
+  lbIds: string[] = [],
+  caches: Record<string, number> = {},
+) {
   const { order } = topoOrder(Object.keys(capacity), edges);
-  return forwardPass(order, capacity, edges, ratiosFor(Object.keys(capacity), edges, lbIds), demand);
+  return forwardPass(order, capacity, edges, ratiosFor(Object.keys(capacity), edges, lbIds, caches), demand);
 }
 
 const skeleton = (apiCap: number, dbCap: number, ratio = 1) =>
@@ -127,5 +133,18 @@ describe("D1/D5 forwardPass with effective ratios", () => {
   it("status idle: class is carried but no traffic flows", () => {
     const r = run({ client: Infinity, api: 1e9 }, [e("client", "api")], { client: flow(0, 0) });
     expect(r.edges["client->api"]!.status).toEqual({ reads: "idle", writes: "idle" });
+  });
+
+  it("D1 cache: 80 r / 20 w, hit 0.9 ⇒ cache takes all 100; downstream gets 8 r / 20 w", () => {
+    const r = run(
+      { client: Infinity, cache: 1e9, db: 1e9 },
+      [e("client", "cache"), e("cache", "db")],
+      { client: flow(80, 20) },
+      [],
+      { cache: 0.9 },
+    );
+    expect(r.nodes.cache!.offered).toEqual(flow(80, 20)); // writes count against cache capacity too
+    expect(r.nodes.db!.offered.reads).toBeCloseTo(8);
+    expect(r.nodes.db!.offered.writes).toBeCloseTo(20);
   });
 });

@@ -18,9 +18,20 @@ const NODE_SCHEMAS = {
   client: z.object({ id, type: z.literal("client"), params: ClientParamsSchema }),
   api: z.object({ id, type: z.literal("api"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   lb: z.object({ id, type: z.literal("lb"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  cache: z.object({
+    id,
+    type: z.literal("cache"),
+    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1) }),
+  }),
   sql: z.object({ id, type: z.literal("sql"), params: z.object({ size: SizeSchema }) }),
 };
-const NodeSchema = z.discriminatedUnion("type", [NODE_SCHEMAS.client, NODE_SCHEMAS.api, NODE_SCHEMAS.lb, NODE_SCHEMAS.sql]);
+const NodeSchema = z.discriminatedUnion("type", [
+  NODE_SCHEMAS.client,
+  NODE_SCHEMAS.api,
+  NODE_SCHEMAS.lb,
+  NODE_SCHEMAS.cache,
+  NODE_SCHEMAS.sql,
+]);
 
 const CarriesSchema = z.enum(["both", "reads", "writes"]);
 /** D1 ratio (LB: weight), D5 carries filter (default "both"). */

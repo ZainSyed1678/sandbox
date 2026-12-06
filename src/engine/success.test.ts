@@ -13,11 +13,17 @@ const e = (source: string, target: string, ratio = 1, carries: Carries = "both")
   carries,
 });
 
-function run(capacity: Record<string, number>, edges: Edge[], demand: Record<string, Flow>, lbIds: string[] = []) {
+function run(
+  capacity: Record<string, number>,
+  edges: Edge[],
+  demand: Record<string, Flow>,
+  lbIds: string[] = [],
+  caches: Record<string, number> = {},
+) {
   const ids = Object.keys(capacity);
   const { order } = topoOrder(ids, edges);
-  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, lbIds), demand);
-  return successPass(order, fwd, edges, new Set(lbIds));
+  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, lbIds, caches), demand);
+  return successPass(order, fwd, edges, new Set(lbIds), new Map(Object.entries(caches)));
 }
 
 /** Client (100 rps, 80/20) → API → DB, with the given capacities and API → DB ratio. */
@@ -94,5 +100,39 @@ describe("D2 successPass: load balancer and carries", () => {
     );
     expect(s.api!.reads).toBeCloseTo(0.5);
     expect(s.api!.writes).toBe(1);
+  });
+});
+
+describe("D2/D14 successPass: cache", () => {
+  it("hit 0.9, miss path s = 0.5 ⇒ reads 0.9 + 0.1 × 0.5 = 0.95; writes go through ⇒ 0.5", () => {
+    // DB receives 8 misses + 20 writes = 28, capacity 14 ⇒ d = 0.5
+    const s = run(
+      { client: Infinity, cache: 1e9, db: 14 },
+      [e("client", "cache"), e("cache", "db")],
+      { client: { reads: 80, writes: 20 } },
+      [],
+      { cache: 0.9 },
+    );
+    expect(s.db!.reads).toBeCloseTo(0.5);
+    expect(s.cache!.reads).toBeCloseTo(0.95);
+    expect(s.cache!.writes).toBeCloseTo(0.5);
+  });
+
+  it("D14: cache with no origin ⇒ hits succeed, misses fail; writes end there (s = 1)", () => {
+    const s = run({ client: Infinity, cache: 1e9 }, [e("client", "cache")], { client: { reads: 80, writes: 20 } }, [], { cache: 0.9 });
+    expect(s.cache!.reads).toBeCloseTo(0.9);
+    expect(s.cache!.writes).toBe(1);
+  });
+
+  it("D14: a writes-only edge out is not a read route ⇒ misses still fail", () => {
+    const s = run(
+      { client: Infinity, cache: 1e9, db: 1e9 },
+      [e("client", "cache"), e("cache", "db", 1, "writes")],
+      { client: { reads: 80, writes: 20 } },
+      [],
+      { cache: 0.9 },
+    );
+    expect(s.cache!.reads).toBeCloseTo(0.9);
+    expect(s.cache!.writes).toBe(1);
   });
 });
