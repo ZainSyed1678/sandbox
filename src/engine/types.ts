@@ -31,6 +31,7 @@ export interface Issue {
     | "QUEUE_ROUTING_INVALID"
     | "QUEUE_NO_CONSUMERS"
     | "QUEUE_BACKLOG"
+    | "REPLICATION_PRESSURE"
     | "DOUBLE_COUNT_READS";
   severity: "error" | "warning" | "notice";
   message: string;
@@ -69,6 +70,21 @@ export interface TopoResult {
 /** Per-node result of the forward pass. */
 export interface NodeFlow extends Acceptance {
   offered: Flow;
+  /** D16: share of each class this node fails. Equal to dropFraction except SQL with replicas. */
+  classDrop: PerClass<number>;
+  /** D16: SQL only. */
+  pools?: SqlPools;
+}
+
+/** D5c: one SQL pool. Replica pool: offered.writes is replication traffic. */
+export interface PoolFlow extends Acceptance {
+  offered: Flow;
+}
+
+export interface SqlPools {
+  primary: PoolFlow;
+  /** null when readReplicas = 0. */
+  replicas: PoolFlow | null;
 }
 
 /** D11: why a class does or doesn't flow on an edge. "targetDown" arrives with health checks (M8). */
@@ -104,9 +120,9 @@ export interface LatencySettings {
   fastFailMs: number;
 }
 
-/** D4: latency results for one node. */
-export interface NodeLatency {
-  /** W: mean time spent in this node (M/M/1, utilization capped at 0.99). */
+/** D4: time spent waiting and being served in one node or SQL pool. */
+export interface Queueing {
+  /** W: mean time spent here (M/M/1, utilization capped at 0.99). */
   meanMs: number;
   /** Only when stable; otherwise null, explained by percentileStatus. */
   p50Ms: number | null;
@@ -114,6 +130,12 @@ export interface NodeLatency {
   percentileStatus: "stable" | "saturated" | "down";
   /** offeredLoad ≥ 0.99: meanMs is a display bound, not an estimate. */
   saturated: boolean;
+}
+
+/** D4: latency results for one node. For SQL, the Queueing fields are the binding pool's (D16). */
+export interface NodeLatency extends Queueing {
+  /** D16: SQL only, per pool. */
+  pools?: { primary: Queueing; replicas: Queueing | null };
   /** L: estimated mean latency of a request entering this node, including downstream calls and failures. */
   endToEndMs: PerClass<number>;
   /** A saturated node with traffic sits somewhere on this node's paths. */
@@ -136,9 +158,14 @@ export interface Outcome {
   unreliable: boolean;
 }
 
-export interface NodeResult extends NodeFlow {
+/** D16: one SQL pool in the result: its traffic and its latency. */
+export type PoolResult = PoolFlow & Queueing;
+
+export interface NodeResult extends Omit<NodeFlow, "pools"> {
   success: Success;
   latency: NodeLatency;
+  /** D16: SQL only. */
+  pools?: { primary: PoolResult; replicas: PoolResult | null };
 }
 
 /** D11: analysis was not run; every independently detectable error is listed. */

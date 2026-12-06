@@ -7,7 +7,8 @@ import { topoOrder } from "./order";
 import { REGISTRY } from "./registry";
 import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
-import { backlogWarnings, lintWarnings } from "./warnings";
+import { backlogWarnings, lintWarnings, replicationWarnings } from "./warnings";
+import { type SqlParams } from "./sql";
 import { successPass } from "./success";
 import type { AnalysisResult, ClientParams, Flow, Model, ModelNode, Outcome, PerClass, Result } from "./types";
 
@@ -33,8 +34,13 @@ function run(model: Model): AnalysisResult {
   const capacity: Record<string, number> = {};
   const baseMs: Record<string, number> = {};
   const clients: Record<string, ClientParams> = {};
+  const sql: Record<string, SqlParams> = {};
   for (const node of nodes) {
     capacity[node.id] = capacityOf(node);
+    if (node.type === "sql") {
+      const { readReplicas, replicationCost } = node.params;
+      sql[node.id] = { readReplicas, replicationCost, capacity: capacity[node.id]! };
+    }
     baseMs[node.id] = node.type === "client" ? 0 : REGISTRY[node.type].baseLatencyMs;
     if (node.type === "client") clients[node.id] = node.params;
   }
@@ -42,14 +48,23 @@ function run(model: Model): AnalysisResult {
   const demand = clientDemand(settings.totalUsers, clients);
   const { order } = topoOrder(nodes.map((n) => n.id), edges);
   const ratios = effectiveRatios(nodes, edges);
-  const forward = forwardPass(order, capacity, edges, ratios, demand);
+  const forward = forwardPass(order, capacity, edges, ratios, demand, sql);
   const roles = rolesOf(nodes);
   const success = successPass(order, forward, edges, roles);
   const latency = latencyPass(order, forward, baseMs, edges, settings, roles);
 
   const nodeResults: AnalysisResult["nodes"] = {};
   for (const id of order) {
-    nodeResults[id] = { ...forward.nodes[id]!, success: success[id]!, latency: latency[id]! };
+    // D16: each SQL pool's traffic and latency are reported together.
+    const { pools, ...flow } = forward.nodes[id]!;
+    const { pools: poolLatency, ...nodeLatency } = latency[id]!;
+    nodeResults[id] = { ...flow, success: success[id]!, latency: nodeLatency };
+    if (pools && poolLatency) {
+      nodeResults[id].pools = {
+        primary: { ...pools.primary, ...poolLatency.primary },
+        replicas: pools.replicas && poolLatency.replicas && { ...pools.replicas, ...poolLatency.replicas },
+      };
+    }
   }
 
   const clientResults: AnalysisResult["clients"] = {};
@@ -63,7 +78,7 @@ function run(model: Model): AnalysisResult {
   return {
     status: notices.length > 0 ? "incomplete" : "ok",
     notices,
-    warnings: [...lintWarnings(model), ...backlogWarnings(roles.queueIds, edges, forward.nodes)],
+    warnings: [...lintWarnings(model), ...backlogWarnings(roles.queueIds, edges, forward.nodes), ...replicationWarnings(forward.nodes)],
     nodes: nodeResults,
     edges: forward.edges,
     clients: clientResults,
@@ -82,7 +97,7 @@ function capacityOf(node: ModelNode): number {
     case "cache":
       return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
     case "sql":
-      return REGISTRY.sql.capacityPerInstance[node.params.size];
+      return REGISTRY.sql.capacityPerInstance[node.params.size]; // one instance; replicas handled by sqlAccept (D16)
   }
 }
 

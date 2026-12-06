@@ -95,4 +95,22 @@ describe("D11 validateSchema (stages 1–2)", () => {
     (m.nodes as Record<string, unknown>[])[0]!.color = "red";
     expect(codes(m)).toEqual([]);
   });
+
+  it("D5c: SQL readReplicas defaults to 0 and replicationCost to 1", () => {
+    const r = validateSchema(valid());
+    expect(r.nodes.find((n) => n.id === "db")!.params).toEqual({ size: "M", readReplicas: 0, replicationCost: 1 });
+  });
+
+  it.each([[-1], [1.5], ["2"]])("D5c: readReplicas %j ⇒ INVALID_FIELD", (readReplicas) => {
+    const input = valid();
+    input.nodes[2] = { ...db, params: { size: "M", readReplicas } } as never;
+    expect(codes(input)).toEqual(["INVALID_FIELD"]);
+  });
+
+  it("D5c: negative replicationCost ⇒ INVALID_FIELD", () => {
+    const input = valid();
+    input.nodes[2] = { ...db, params: { size: "M", replicationCost: -1 } } as never;
+    expect(codes(input)).toEqual(["INVALID_FIELD"]);
+  });
 });
+

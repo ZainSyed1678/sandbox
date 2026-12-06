@@ -8,7 +8,7 @@ const cache = (id: string): ModelNode => ({ id, type: "cache", params: { instanc
 const lb = (id: string): ModelNode => ({ id, type: "lb", params: { instances: 1, size: "M" } });
 const queue = (id: string): ModelNode => ({ id, type: "queue", params: { instances: 1, size: "M" } });
 const worker = (id: string): ModelNode => ({ id, type: "worker", params: { instances: 1, size: "M" } });
-const sql = (id: string): ModelNode => ({ id, type: "sql", params: { size: "M" } });
+const sql = (id: string): ModelNode => ({ id, type: "sql", params: { size: "M", readReplicas: 0, replicationCost: 1 } });
 const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1, carries: "both" });
 const model = (nodes: ModelNode[], edges: Edge[] = []): Model => ({ settings: { totalUsers: 1000, hopMs: 1, fastFailMs: 1 }, nodes, edges });
 

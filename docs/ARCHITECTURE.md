@@ -23,7 +23,7 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 | `compute` | independent fan-out, `out = accepted × ratio` | D1 |
 | `cache` | reads × (1 − hit) forwarded; writes forwarded; both consume capacity | D1, D5 |
 | `queue` | sync publish in; async consume out, split between competing consumers | D2, D4, D15 |
-| `sqlStore` | leaf with primary + replica pools | D5 |
+| `sqlStore` | leaf with primary + replica pools; reads and writes fail and wait per pool | D5, D16 |
 | `store` | leaf, evenly sharded | D5 |
 
 ## Pipeline inside `analyze`

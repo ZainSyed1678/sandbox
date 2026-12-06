@@ -81,6 +81,7 @@ describe("D1/D2 forwardPass", () => {
       offered: flow(0, 0),
       accepted: flow(0, 0),
       dropFraction: 0,
+      classDrop: { reads: 0, writes: 0 },
       offeredLoad: 0,
       utilization: 0,
     });
@@ -155,4 +156,11 @@ describe("D1/D5 forwardPass with effective ratios", () => {
     );
     for (const id of ["w1", "w2", "w3"]) expect(r.nodes[id]!.offered.writes).toBeCloseTo(30);
   });
+
+  it("D16: an ordinary node drops both classes at its drop fraction (classDrop)", () => {
+    const r = run({ client: Infinity, api: 50 }, [e("client", "api")], { client: flow(80, 20) });
+    expect(r.nodes.api!.dropFraction).toBeCloseTo(0.5);
+    expect(r.nodes.api!.classDrop).toEqual({ reads: r.nodes.api!.dropFraction, writes: r.nodes.api!.dropFraction });
+  });
 });
+

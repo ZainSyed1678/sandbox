@@ -661,3 +661,43 @@ Internally all traffic is one numeric flow (calls/sec). The unit **label** is ch
 - Queue latency = W_queue only (worker latency changes don't affect upstream).
 - Queue with no consumers ⇒ notice; publisher success 1.
 - Queue whose consumers carry only reads, reached by writes ⇒ `QUEUE_ROUTING_INVALID`.
+
+---
+
+## D16 — SQL pools in the engine and in the results
+
+**Status:** Accepted (implements D5c; feeds D10's per-pool bottleneck candidates)
+
+### (a) Per-class drop
+- Every node carries `classDrop: PerClass<number>`: the share of each class that this node fails.
+- Ordinary nodes: `classDrop.reads = classDrop.writes = dropFraction` (D2 proportional drop).
+- SQL with R > 0: `classDrop.reads = d_replicas`, `classDrop.writes = d_primary`. With R = 0 both equal `d_primary`.
+- The backward passes use `classDrop[k]` wherever D2/D4 say `d` (success `s = (1 − d_k) × route`, latency `L'_k = (1 − d_k) L_k + d_k × fastFailMs`). Per-class latency and the unreliable flag of a SQL node come from the pool serving that class (`W_primary` for writes, `W_replicas` for reads when R > 0).
+
+### (b) Result shape
+A SQL node's result adds:
+```
+pools: {
+  primary:  { offered, accepted, dropFraction, offeredLoad, utilization, meanMs, p50Ms, p95Ms, saturated },
+  replicas: { same fields } | null     // null when R = 0
+}
+```
+Top-level fields of a SQL node:
+- `offered`, `accepted`: user traffic only (replication excluded).
+- `dropFraction`: share of user traffic dropped.
+- `offeredLoad`, `utilization`, `meanMs`, `saturated`, percentiles: the **binding pool** (higher offered load; tie ⇒ primary).
+- With R = 0 the result equals today's plus `pools.primary`.
+
+### (c) Replication pressure is a warning
+- **`REPLICATION_PRESSURE`** (warning) when replication traffic is dropped: "replicas falling behind by X writes/s", where X = dropped replication traffic. Same reasoning as `QUEUE_BACKLOG`: lag grows, no user request fails.
+
+### (d) Scope
+- D5's "primary down" goldens need failure injection and are tested in M8 (already listed under D9).
+
+### Tests required
+- Behaviour-neutral: every existing test passes after `classDrop` is introduced.
+- R = 0: reads and writes share the primary, proportional drop; `pools.replicas = null`.
+- R = 2: primary writes only; replica pool offered = reads + 2 × acceptedWrites × replicationCost.
+- Primary overloaded (accepts 500 of 1000 writes) ⇒ replication based on 500; write success 0.5, read success unaffected.
+- Replica pool saturated ⇒ reads and replication dropped proportionally; `REPLICATION_PRESSURE` with X; write success unchanged.
+- Top-level offeredLoad = the busier pool's.

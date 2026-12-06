@@ -21,7 +21,7 @@ const client = (id: string, userShare = 1, requestsPerUserPerMin = 6, readRatio 
 function skeleton(totalUsers: number): Model {
   return {
     settings: { totalUsers, hopMs: 1, fastFailMs: 1 },
-    nodes: [client("client"), { id: "api", type: "api", params: { instances: 1, size: "M" } }, { id: "db", type: "sql", params: { size: "M" } }],
+    nodes: [client("client"), { id: "api", type: "api", params: { instances: 1, size: "M" } }, { id: "db", type: "sql", params: { size: "M", readReplicas: 0, replicationCost: 1 } }],
     edges: [e("client", "api"), e("api", "db")],
   };
 }
@@ -68,8 +68,8 @@ describe("analyze: Client → API → SQL DB", () => {
         client("b", 1, 30, 0),
         { id: "api1", type: "api", params: { instances: 2, size: "M" } },
         { id: "api2", type: "api", params: { instances: 1, size: "S" } },
-        { id: "db1", type: "sql", params: { size: "L" } },
-        { id: "db2", type: "sql", params: { size: "L" } },
+        { id: "db1", type: "sql", params: { size: "L", readReplicas: 0, replicationCost: 1 } },
+        { id: "db2", type: "sql", params: { size: "L", readReplicas: 0, replicationCost: 1 } },
       ],
       edges: [e("a", "api1"), e("api1", "db1"), e("b", "api2"), e("api2", "db2")],
     };
@@ -111,7 +111,7 @@ describe("analyze: D11 contract", () => {
     const m = skeleton(1000);
     m.edges[0]!.ratio = -1; // schema
     m.edges.push(e("api", "ghost")); // dangling
-    m.nodes.push({ id: "db", type: "sql", params: { size: "S" } }); // duplicate
+    m.nodes.push({ id: "db", type: "sql", params: { size: "S", readReplicas: 0, replicationCost: 1 } }); // duplicate
     const r = analyze(m);
     expect(r.status).toBe("invalid");
     if (r.status !== "invalid") return;
@@ -202,3 +202,16 @@ describe("analyze: D15 queue backlog", () => {
   });
 });
 
+
+describe("analyze: D16 SQL replicas wired through", () => {
+  it("R = 2 on the skeleton: reads go to the replica pool, writes to the primary, replication counted", () => {
+    const m = skeleton(1000); // 100 rps: 80 r / 20 w → api (M) → db (M = 1000 ops/s per instance)
+    const db = m.nodes.find((n) => n.id === "db")!;
+    if (db.type === "sql") db.params.readReplicas = 2;
+    const r = ok(analyze(m)).nodes.db!;
+    expect(r.pools!.primary.offered.reads).toBe(0);
+    expect(r.pools!.primary.offered.writes).toBeCloseTo(20); // 100 × 0.2 is 19.99… in floating point
+    expect(r.pools!.replicas!.offered.reads).toBeCloseTo(80);
+    expect(r.pools!.replicas!.offered.writes).toBeCloseTo(40); // 20 accepted writes × 2 replicas
+  });
+});

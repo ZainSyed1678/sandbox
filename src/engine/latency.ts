@@ -1,5 +1,5 @@
 import { routesClass } from "./effective";
-import type { Edge, ForwardResult, LatencySettings, NodeLatency, PerClass, Roles } from "./types";
+import type { Acceptance, Edge, ForwardResult, LatencySettings, NodeLatency, PerClass, Queueing, Roles } from "./types";
 
 const RHO_CAP = 0.99; // D4 display cap: W ≤ 100 × S
 const CLASSES = ["reads", "writes"] as const;
@@ -8,10 +8,11 @@ const CLASSES = ["reads", "writes"] as const;
  * D4: per-node M/M/1 latency, then a backward pass (reverse topological order) per class:
  *
  *   W   = S / (1 − min(ρ, 0.99))                      ρ = actual utilization
- *   L'c = (1 − d_c) × L_c + d_c × fastFailMs          a dropped call fails fast
+ *   L'c = (1 − d_c^k) × L_c + d_c^k × fastFailMs      a dropped call fails fast (d^k = classDrop, D16)
  *   L_n = W_n + Σ over outgoing edges: effRatio × (hopMs + L'_child)
  *   LB only: the unrouted share (1 − Σ effRatio) fails fast: + (1 − Σ effRatio) × fastFailMs   (D13)
  *   Cache reads: (1 − hit) is already in effRatio. No read route ⇒ misses fail fast: + (1 − hit) × fastFailMs (D14)
+ *   SQL (D16): W per pool. L_reads starts from the read pool's W (replicas if R > 0), L_writes from the primary's.
  *   Queue: L = W (publish ack only). Consume edges are async: no latency, no unreliable flag upstream (D4, D15)
  *
  * Educational approximation: Poisson arrivals, exponential service, load spread evenly.
@@ -29,22 +30,28 @@ export function latencyPass(
 
   for (const id of [...order].reverse()) {
     const node = forward.nodes[id]!;
-    const meanMs = baseMs[id]! / (1 - Math.min(node.utilization, RHO_CAP));
-    const saturated = node.offeredLoad !== null && node.offeredLoad >= RHO_CAP;
-    const percentileStatus = node.status === "down" ? "down" : saturated ? "saturated" : "stable";
-    const stable = percentileStatus === "stable";
+    const own = queueing(node, baseMs[id]!);
+    // D16: a SQL node's classes wait in different pools. Ordinary nodes: one pool for both.
+    let pools: NodeLatency["pools"];
+    let byClass: PerClass<Queueing> = { reads: own, writes: own };
+    if (node.pools) {
+      const primary = queueing(node.pools.primary, baseMs[id]!);
+      const replicas = node.pools.replicas && queueing(node.pools.replicas, baseMs[id]!);
+      pools = { primary, replicas };
+      byClass = { reads: replicas ?? primary, writes: primary };
+    }
 
-    const endToEndMs: PerClass<number> = { reads: meanMs, writes: meanMs };
-    const unreliable: PerClass<boolean> = { reads: saturated, writes: saturated };
+    const endToEndMs: PerClass<number> = { reads: byClass.reads.meanMs, writes: byClass.writes.meanMs };
+    const unreliable: PerClass<boolean> = { reads: byClass.reads.saturated, writes: byClass.writes.saturated };
     const routed: PerClass<number> = { reads: 0, writes: 0 };
 
     for (const edge of edges) {
       if (edge.source !== id || queueIds.has(id)) continue; // async consume
       const child = result[edge.target]!; // reverse order ⇒ already computed
-      const d = forward.nodes[edge.target]!.dropFraction;
+      const d = forward.nodes[edge.target]!.classDrop;
       const ratio = forward.edges[edge.id]!.effectiveRatio;
       for (const k of CLASSES) {
-        const callMs = (1 - d) * child.endToEndMs[k] + d * settings.fastFailMs;
+        const callMs = (1 - d[k]) * child.endToEndMs[k] + d[k] * settings.fastFailMs;
         endToEndMs[k] += ratio[k] * (settings.hopMs + callMs);
         routed[k] += ratio[k];
         if (forward.edges[edge.id]!.traffic[k] > 0 && child.unreliable[k]) unreliable[k] = true;
@@ -55,15 +62,22 @@ export function latencyPass(
     const hasReadRoute = edges.some((e) => e.source === id && routesClass(e, "reads"));
     if (hit !== undefined && !hasReadRoute) endToEndMs.reads += (1 - hit) * settings.fastFailMs;
 
-    result[id] = {
-      meanMs,
-      p50Ms: stable ? meanMs * Math.LN2 : null,
-      p95Ms: stable ? meanMs * Math.log(20) : null,
-      percentileStatus,
-      saturated,
-      endToEndMs,
-      unreliable,
-    };
+    result[id] = { ...own, ...(pools && { pools }), endToEndMs, unreliable };
   }
   return result;
+}
+
+/** D4: M/M/1 time in one node or pool. Uses actual utilization; saturation uses offered load. */
+function queueing(load: Acceptance, baseMs: number): Queueing {
+  const meanMs = baseMs / (1 - Math.min(load.utilization, RHO_CAP));
+  const saturated = load.offeredLoad !== null && load.offeredLoad >= RHO_CAP;
+  const percentileStatus = load.status === "down" ? "down" : saturated ? "saturated" : "stable";
+  const stable = percentileStatus === "stable";
+  return {
+    meanMs,
+    p50Ms: stable ? meanMs * Math.LN2 : null,
+    p95Ms: stable ? meanMs * Math.log(20) : null,
+    percentileStatus,
+    saturated,
+  };
 }

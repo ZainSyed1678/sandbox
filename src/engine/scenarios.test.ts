@@ -14,7 +14,7 @@ const e = (source: string, target: string, carries: Carries = "both"): Edge => (
 const api = (id: string, instances: number): ModelNode => ({ id, type: "api", params: { instances, size: "M" } });
 
 /** Classic 3-tier: client → LB → 3 APIs → one SQL DB. 30,000 users × 6 rpm = 3,000 rps (2,400 r / 600 w). */
-function threeTier(apiInstances: number): Model {
+function threeTier(apiInstances: number, readReplicas = 0): Model {
   return {
     settings: { totalUsers: 30_000, hopMs: 1, fastFailMs: 1 },
     nodes: [
@@ -23,7 +23,7 @@ function threeTier(apiInstances: number): Model {
       api("api1", apiInstances),
       api("api2", apiInstances),
       api("api3", apiInstances),
-      { id: "db", type: "sql", params: { size: "L" } },
+      { id: "db", type: "sql", params: { size: "L", readReplicas, replicationCost: 1 } },
     ],
     edges: [e("client", "lb"), e("lb", "api1"), e("lb", "api2"), e("lb", "api3"), e("api1", "db"), e("api2", "db"), e("api3", "db")],
   };
@@ -56,6 +56,31 @@ describe("scenario: classic 3-tier", () => {
     // L_lb = 1.4286 + (1 + 683) = 685.4286;  client = 686.4286
     expect(r.overall.latencyCombinedMs).toBeCloseTo(686.4286, 3);
   });
+
+  it("one read replica isn't enough: it must apply all 600 writes too ⇒ replicas at 150%, REPLICATION_PRESSURE", () => {
+    const r = ok(analyze(threeTier(3, 1)));
+    // Primary: 600 w of 2000. Replica: 2400 r + 600 replication = 3000 vs 2000 ⇒ d = 1/3.
+    expect(r.nodes.db!.pools!.primary.utilization).toBeCloseTo(0.3);
+    expect(r.nodes.db!.pools!.replicas!.offeredLoad).toBeCloseTo(1.5);
+    expect(r.overall.success.reads).toBeCloseTo(2 / 3);
+    expect(r.overall.success.writes).toBe(1);
+    expect(r.warnings).toMatchObject([{ code: "REPLICATION_PRESSURE", nodeIds: ["db"] }]);
+    expect(r.warnings[0]!.message).toContain("200.0 writes/s"); // 600 × 1/3
+  });
+
+  it("three read replicas clear the bottleneck: everything succeeds", () => {
+    const r = ok(analyze(threeTier(3, 3)));
+    // Primary 600/2000 = 0.3 ⇒ W 14.2857. Replicas: 2400 + 3 × 600 = 4200 vs 6000 = 0.7 ⇒ W 33.33.
+    expect(r.nodes.db!.pools!.replicas!.utilization).toBeCloseTo(0.7);
+    expect(r.nodes.db!.offeredLoad).toBeCloseTo(0.7); // binding pool
+    expect(r.overall.successCombined).toBe(1);
+    expect(r.warnings).toEqual([]);
+    // reads:  1 + 1.4286 (lb) + 1 + 15 (api) + 1 + 33.3333 = 52.7619
+    // writes: 1 + 1.4286 + 1 + 15 + 1 + 14.2857           = 33.7143
+    expect(r.overall.latencyMs.reads).toBeCloseTo(52.7619, 3);
+    expect(r.overall.latencyMs.writes).toBeCloseTo(33.7143, 3);
+    expect(r.overall.unreliable).toBe(false);
+  });
 });
 
 describe("scenario: per-class routing", () => {
@@ -68,7 +93,7 @@ describe("scenario: per-class routing", () => {
         api("readApi1", 1),
         api("readApi2", 1),
         api("writeApi", 1),
-        { id: "db", type: "sql", params: { size: "L" } },
+        { id: "db", type: "sql", params: { size: "L", readReplicas: 0, replicationCost: 1 } },
       ],
       edges: [
         e("client", "lb"),
@@ -105,7 +130,7 @@ describe("scenario: caching (D5)", () => {
         { id: "client", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } },
         api("api", 3),
         ...(withCache ? [{ id: "cache", type: "cache", params: { instances: 1, size: "M", hitRate: 0.9 } } as ModelNode] : []),
-        { id: "db", type: "sql", params: { size: "M" } },
+        { id: "db", type: "sql", params: { size: "M", readReplicas: 0, replicationCost: 1 } },
       ],
       edges: [e("client", "api"), ...edges],
     };
@@ -176,7 +201,7 @@ function signup(workers: { id: string; instances: number }[]): Model {
     nodes: [
       { id: "client", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } },
       api("api", 1),
-      { id: "db", type: "sql", params: { size: "M" } },
+      { id: "db", type: "sql", params: { size: "M", readReplicas: 0, replicationCost: 1 } },
       { id: "queue", type: "queue", params: { instances: 1, size: "M" } },
       ...workers.map(({ id, instances }): ModelNode => ({ id, type: "worker", params: { instances, size: "S" } })),
     ],

@@ -59,3 +59,23 @@ export function backlogWarnings(queueIds: Set<string>, edges: Edge[], nodes: Rec
   return warnings;
 }
 
+/**
+ * REPLICATION_PRESSURE (D16c): the replica pool drops replication traffic, so replicas fall further
+ * behind the primary every second. Async: no write fails. X = dropped replication = replication × d.
+ */
+export function replicationWarnings(nodes: Record<string, NodeFlow>): Issue[] {
+  const warnings: Issue[] = [];
+  for (const id of Object.keys(nodes).sort(byId)) {
+    const replicas = nodes[id]!.pools?.replicas;
+    if (!replicas || replicas.dropFraction === 0 || replicas.offered.writes === 0) continue;
+    const behind = replicas.offered.writes * replicas.dropFraction;
+    warnings.push({
+      code: "REPLICATION_PRESSURE",
+      severity: "warning",
+      message: `Replicas of "${id}" are falling behind by ${behind.toFixed(1)} writes/s. A bigger size, or moving reads to a cache, gives them room.`,
+      nodeIds: [id],
+      edgeIds: [],
+    });
+  }
+  return warnings;
+}

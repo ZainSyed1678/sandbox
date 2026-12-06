@@ -5,7 +5,7 @@ import type { Carries, Edge, Model, ModelNode } from "./types";
 const client: ModelNode = { id: "client", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };
 const api: ModelNode = { id: "api", type: "api", params: { instances: 1, size: "M" } };
 const cache: ModelNode = { id: "cache", type: "cache", params: { instances: 1, size: "M", hitRate: 0.9 } };
-const db: ModelNode = { id: "db", type: "sql", params: { size: "M" } };
+const db: ModelNode = { id: "db", type: "sql", params: { size: "M", readReplicas: 0, replicationCost: 1 } };
 const e = (source: string, target: string, carries: Carries = "both"): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1, carries });
 const model = (edges: Edge[]): Model => ({ settings: { totalUsers: 1000, hopMs: 1, fastFailMs: 1 }, nodes: [client, api, cache, db], edges });
 

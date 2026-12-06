@@ -6,7 +6,7 @@ const CLASSES = ["reads", "writes"] as const;
 /**
  * D2: backward pass in reverse topological order, separately for reads and writes.
  *
- *   s_n^k = (1 − d_n) × route_n^k
+ *   s_n^k = (1 − d_n^k) × route_n^k                                            (d^k = classDrop, D16)
  *   fan-out:        route = Π over outgoing edges: (s_child^k) ^ effRatio      (empty product = 1: leaf)
  *   load balancer:  route = Σ over outgoing edges: effRatio × s_child^k       (empty sum = 0: D13 no targets)
  *   cache, reads:   route = hit + (1 − hit) × Π over read edges: s_child ^ configuredRatio
@@ -41,8 +41,8 @@ export function successPass(
     const hit = hitRates.get(id);
     if (hit !== undefined) route.reads = hit + (1 - hit) * missRoute(id, edges, success);
 
-    const keep = 1 - forward.nodes[id]!.dropFraction;
-    success[id] = { reads: keep * route.reads, writes: keep * route.writes };
+    const { classDrop } = forward.nodes[id]!;
+    success[id] = { reads: (1 - classDrop.reads) * route.reads, writes: (1 - classDrop.writes) * route.writes };
   }
   return success;
 }

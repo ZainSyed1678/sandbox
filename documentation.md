@@ -13,7 +13,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M3: Fan-out and load balancer | ✅ Done |
 | M4: Cache | ✅ Done (commit `653e473`) |
 | M5: Queue and worker | ✅ Done |
-| M6: SQL replicas | ⬜ Next |
+| M6: SQL replicas | ✅ Done |
+| M7: NoSQL store and DNS resolver | ⬜ Next |
 
 ---
 
@@ -373,4 +374,80 @@ Goal: a request publishes to a queue synchronously; workers consume asynchronous
 
 ### M5 result
 185 tests across 14 files, typecheck clean. Roadmap acceptance for M5 is covered: D2 queue publish rejection and async isolation, D4 queue latency (`W_queue` only), and every D15 test (competing consumers, backlog, no consumers, routing error).
+
+---
+
+## M6: SQL replicas
+
+Goal: a SQL node with a primary and an optional replica pool; replication from accepted writes; replication pressure (D5c, D16).
+
+**Decision made at the start of M6 (recorded as D16):**
+- *Per-class drop:* every node gets `classDrop` (reads, writes). Equal for ordinary nodes; for SQL with replicas, reads use the replica pool's drop and writes the primary's. Success and latency read `classDrop[k]`, so they need no SQL special case.
+- *Result shape:* SQL results gain `pools.primary` and `pools.replicas` (null when R = 0). Top-level offered/accepted are user traffic; load figures come from the busier pool.
+- *Replication pressure* is a warning (`REPLICATION_PRESSURE`, "falling behind by X writes/s"), like `QUEUE_BACKLOG`.
+- *"Primary down" goldens* move to M8 (they need failure injection).
+
+**Planned steps**
+1. ✅ `classDrop` refactor (behaviour-neutral)
+2. ✅ SQL schema (`readReplicas`, `replicationCost`) and two-pool forward pass
+3. ✅ Per-pool latency and success, `pools` result, `REPLICATION_PRESSURE`
+4. ✅ D5 goldens, scenarios, docs, commit M6
+
+### Step 1: Per-class drop (D16a) ✅
+- **Files:** `types.ts` (`NodeFlow.classDrop`), `forward.ts` (sets it to `dropFraction` for both classes), `success.ts` and `latency.ts` (read `classDrop[k]` instead of `dropFraction`). 1 new test, 1 test updated.
+- **What it does:** nothing visible yet. It moves "how much of this node's traffic fails" from one number to one number per class, so a SQL node can later fail writes (primary) and reads (replicas) at different rates without the backward passes knowing about SQL.
+- **Concepts**
+  - *Generalise the data, not the code:* instead of `if (sql) …` in two passes, every node carries per-class drops; ordinary nodes just have equal values. The formulas were already per class, so they only changed which number they read.
+  - *Behaviour-neutral refactor first (again):* all 185 previous tests pass unchanged except one.
+- **The one test change:** "zero demand ⇒ every node idle" compares the node's whole result object, so it now also expects `classDrop: { reads: 0, writes: 0 }`. That's the D16 contract adding a field; no value changed.
+- **Result:** 186 tests, typecheck clean.
+
+### Step 2: SQL schema and two-pool acceptance (D5c, D16) ✅
+- **Files:** `schema.ts` (`readReplicas` int ≥ 0, default 0; `replicationCost` ≥ 0, default 1), new `sql.ts` (`sqlAccept`), `types.ts` (`PoolFlow`, `SqlPools`, `NodeFlow.pools`), `forward.ts` (SQL nodes use `sqlAccept`), `analyze.ts` (passes SQL params). 14 new tests (8 two-pool, 5 schema, 1 end-to-end).
+- **What it does**
+  - R = 0: the primary serves everything, exactly as before; `pools.replicas = null`.
+  - R > 0: primary offered = writes (1 instance); replica pool offered = reads + accepted writes × cost × R (R instances). Replication appears as the replica pool's `offered.writes`.
+  - `classDrop.reads` = replica pool's drop, `classDrop.writes` = primary's drop, so step 1's passes already give per-class success.
+  - Top level: user traffic only; status and load come from the busier pool (tie ⇒ primary).
+- **Concepts**
+  - *Only accepted writes replicate:* a primary accepting 500 of 1000 writes causes 500 × R replication, not 1000 × R. Rejected writes never happened.
+  - *Replicas pay for writes too:* every replica applies every write, so adding replicas adds read capacity *and* replication load. With R = 2 and 200 writes, the replica pool spends 400 ops/s just staying current.
+  - *Binding pool:* a node's headline load is that of whichever pool runs out first, which is what a student needs to see and what D10's bottleneck ranking will compare.
+- **Defaults keep old models valid:** a saved SQL node with only `size` still parses (R = 0, cost 1). Typed test models had to spell out the new fields because TypeScript sees the schema's *output* type.
+- **One test correction:** `100 × 0.2` is `19.99…`; an exact compare in the new end-to-end test became `toBeCloseTo`.
+- **Result:** 200 tests, typecheck clean.
+
+### Step 3: Per-pool latency, pool results, replication pressure (D16) ✅
+- **Files:** `latency.ts` (new `queueing()` helper; per-class base latency from the right pool), `types.ts` (`Queueing`, `PoolResult`, `NodeLatency.pools`, `NodeResult.pools`, code `REPLICATION_PRESSURE`), `analyze.ts` (merges each pool's traffic and latency), `warnings.ts` (`replicationWarnings`). 4 new end-to-end tests.
+- **What it does**
+  - Each pool gets its own M/M/1 time. Reads start from the replica pool's `W` (or the primary's when R = 0), writes from the primary's. Same for the unreliable flag.
+  - A SQL result's `pools.primary` / `pools.replicas` now hold traffic **and** latency (`meanMs`, `p50Ms`, `p95Ms`, `percentileStatus`, `saturated`). Top-level latency is the binding pool's, which falls out for free because the top-level utilization already is.
+  - `REPLICATION_PRESSURE` warning when replication is dropped: "falling behind by X writes/s".
+- **Golden results** (client → db directly, sql M = 1000 ops/s, 10 ms, hop 1 ms):
+  | Case | Write success | Read success | Write latency | Read latency | Warning |
+  |---|---|---|---|---|---|
+  | R = 2, 800 r / 200 w | 1 | 1 | 13.5 ms | 26 ms | — |
+  | Primary at 160% (R = 2, cost 0.5) | 0.625 | 1 | 626.375 ms (unreliable) | 34.33 ms | — |
+  | Replicas at 110% (R = 1) | 1 | 10/11 | 13.5 ms | 910.18 ms (unreliable) | 18.2 writes/s |
+- **Concepts**
+  - *Two numbers, two experiences:* with replicas, a busy primary hurts only writers and busy replicas only readers. That's the whole point of read replicas, and now visible per class.
+  - *A full primary fills every replica (cost 1):* each replica must apply the primary's accepted writes. If the primary runs at capacity C, each replica receives C of replication: no room left for reads. That's why the overloaded-primary case uses cost 0.5.
+  - *Advice that's always true:* the warning first said "add replicas", but every new replica also has to apply every write. If replication alone fills one replica, adding more never helps. It now suggests a bigger size or moving reads to a cache.
+  - *Refactor by extraction:* the M/M/1 formula moved into `queueing()`, used once per node and once per pool; ordinary nodes are unchanged.
+- **Result:** 204 tests, typecheck clean. 4 new tests red → green; no existing test changed.
+
+### Step 4: Replica scenarios (D5c, D16) ✅
+- **File:** `scenarios.test.ts` (2 new scenarios on the classic 3-tier). Expected values hand-derived and checked before running.
+- **Scenario:** 3,000 rps (2,400 r / 600 w) through LB → 3 APIs (3 instances each) → one SQL DB (L = 2,000 ops/s per instance). Without replicas the DB was at 150% and a third of requests failed (M3).
+  | Design | Primary | Replica pool | Read success | Write success | Warning |
+  |---|---|---|---|---|---|
+  | No replicas | 3,000 / 2,000 (150%) | — | 2/3 | 2/3 | — |
+  | 1 replica | 600 / 2,000 (30%) | 3,000 / 2,000 (150%) | 2/3 | 1 | `REPLICATION_PRESSURE` 200.0 writes/s |
+  | 3 replicas | 600 / 2,000 (30%) | 4,200 / 6,000 (70%) | 1 | 1 | — |
+- **What it teaches:** one replica only moves the problem: it must take all the reads *and* apply all 600 writes. Three replicas share the reads while each still applies every write (3 × 600 = 1,800 of the pool's 6,000). With 3 replicas reads take 52.76 ms and writes 33.71 ms.
+- **D5 goldens:** every SQL golden is covered in `sql.test.ts` except "primary down" (moved to M8, D16d). NoSQL arrives in M7.
+- **Note:** these scenarios passed on first run. They check how the finished parts combine, so there was no red phase; the hand calculations were done before running.
+
+### M6 result
+206 tests across 15 files, typecheck clean. Roadmap acceptance for M6 is covered: D5 SQL goldens (two-pool model, replication from accepted writes, replica saturation) and all D16 tests (per-class drop, pool results, binding pool, `REPLICATION_PRESSURE`).
 

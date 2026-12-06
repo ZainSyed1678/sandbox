@@ -1,5 +1,6 @@
 import { accept } from "./accept";
-import type { Edge, Flow, ForwardResult, PerClass } from "./types";
+import { sqlAccept, type SqlParams } from "./sql";
+import type { Edge, Flow, ForwardResult, NodeFlow, PerClass } from "./types";
 
 const CLASSES = ["reads", "writes"] as const;
 
@@ -16,26 +17,35 @@ export function forwardPass(
   edges: Edge[],
   ratios: Record<string, PerClass<number>>,
   demand: Record<string, Flow>,
+  sql: Record<string, SqlParams> = {},
 ): ForwardResult {
   const offered: Record<string, Flow> = {};
   for (const id of order) offered[id] = { ...(demand[id] ?? { reads: 0, writes: 0 }) };
 
   const result: ForwardResult = { nodes: {}, edges: {} };
   for (const id of order) {
-    const acceptance = accept(offered[id]!, capacity[id]!);
-    result.nodes[id] = { offered: offered[id]!, ...acceptance };
+    const sqlParams = sql[id];
+    const node = sqlParams ? sqlAccept(offered[id]!, sqlParams) : ordinary(offered[id]!, capacity[id]!); // D16: SQL has two pools
+    result.nodes[id] = node;
 
     // ponytail: scans all edges per node, O(nodes × edges); index by source if the M9 benchmark needs it.
     for (const edge of edges) {
       if (edge.source !== id) continue;
       const ratio = ratios[edge.id]!;
-      const traffic = { reads: acceptance.accepted.reads * ratio.reads, writes: acceptance.accepted.writes * ratio.writes };
+      const traffic = { reads: node.accepted.reads * ratio.reads, writes: node.accepted.writes * ratio.writes };
       const status = { reads: statusOf(edge, "reads", traffic.reads), writes: statusOf(edge, "writes", traffic.writes) };
       result.edges[edge.id] = { traffic, effectiveRatio: ratio, status };
       for (const k of CLASSES) offered[edge.target]![k] += traffic[k];
     }
   }
   return result;
+}
+
+/** D2: one capacity; both classes dropped at the same rate. */
+function ordinary(offered: Flow, capacity: number): NodeFlow {
+  const acceptance = accept(offered, capacity);
+  const d = acceptance.dropFraction;
+  return { offered, ...acceptance, classDrop: { reads: d, writes: d } };
 }
 
 function statusOf(edge: Edge, k: (typeof CLASSES)[number], traffic: number) {

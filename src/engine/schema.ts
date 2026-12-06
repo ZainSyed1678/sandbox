@@ -25,7 +25,12 @@ const NODE_SCHEMAS = {
     type: z.literal("cache"),
     params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1) }),
   }),
-  sql: z.object({ id, type: z.literal("sql"), params: z.object({ size: SizeSchema }) }),
+  sql: z.object({
+    id,
+    type: z.literal("sql"),
+    // D5c: R = 0 ⇒ primary only. replicationCost: replica work per replicated write (1 = same as the write).
+    params: z.object({ size: SizeSchema, readReplicas: z.number().int().min(0).default(0), replicationCost: z.number().min(0).default(1) }),
+  }),
 };
 const NodeSchema = z.discriminatedUnion("type", [
   NODE_SCHEMAS.client,

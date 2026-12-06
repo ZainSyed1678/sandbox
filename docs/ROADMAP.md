@@ -31,8 +31,8 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
 - Accept: D2 queue-publish + async-isolation tests; D4 queue latency test.
 
 **M6: SQL replicas**
-- Scope: two-pool model, replication from accepted writes, pressure flag (D5c).
-- Accept: D5 SQL tests.
+- Scope: two-pool model, replication from accepted writes, replication-pressure warning (D5c, D16).
+- Accept: D5 SQL tests except "primary down" (moved to M8); all D16 tests.
 
 **M7: NoSQL store and DNS resolver**
 - Scope: `store`, `resolver` (D5d, D7).
