@@ -1,4 +1,5 @@
 import { routesClass } from "./effective";
+import { outgoingEdges } from "./order";
 import type { Acceptance, Edge, ForwardResult, LatencySettings, NodeLatency, PerClass, Queueing, Roles } from "./types";
 
 const RHO_CAP = 0.99; // D4 display cap: W ≤ 100 × S
@@ -28,6 +29,7 @@ export function latencyPass(
   { lbIds, queueIds, dnsIds, hitRates }: Roles,
 ): Record<string, NodeLatency> {
   const result: Record<string, NodeLatency> = {};
+  const outgoing = outgoingEdges(edges);
 
   for (const id of [...order].reverse()) {
     const node = forward.nodes[id]!;
@@ -46,8 +48,8 @@ export function latencyPass(
     const unreliable: PerClass<boolean> = { reads: byClass.reads.saturated, writes: byClass.writes.saturated };
     const routed: PerClass<number> = { reads: 0, writes: 0 };
 
-    for (const edge of edges) {
-      if (edge.source !== id || queueIds.has(id)) continue; // async consume
+    const out = outgoing.get(id) ?? [];
+    for (const edge of queueIds.has(id) ? [] : out) { // queue: async consume
       const child = result[edge.target]!; // reverse order ⇒ already computed
       const d = forward.nodes[edge.target]!.classDrop;
       const ratio = forward.edges[edge.id]!.effectiveRatio;
@@ -61,7 +63,7 @@ export function latencyPass(
     }
     if (lbIds.has(id)) for (const k of CLASSES) endToEndMs[k] += (1 - routed[k]) * settings.fastFailMs;
     const hit = hitRates.get(id);
-    const hasReadRoute = edges.some((e) => e.source === id && routesClass(e, "reads"));
+    const hasReadRoute = out.some((e) => routesClass(e, "reads"));
     if (hit !== undefined && !hasReadRoute) endToEndMs.reads += (1 - hit) * settings.fastFailMs;
 
     result[id] = { ...own, ...(pools && { pools }), endToEndMs, unreliable };

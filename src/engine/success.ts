@@ -1,4 +1,5 @@
 import { routesClass } from "./effective";
+import { outgoingEdges } from "./order";
 import type { Edge, ForwardResult, Roles, Success } from "./types";
 
 const CLASSES = ["reads", "writes"] as const;
@@ -26,11 +27,11 @@ export function successPass(
 ): Record<string, Success> {
   const success: Record<string, Success> = {};
 
+  const outgoing = outgoingEdges(edges);
   for (const id of [...order].reverse()) {
     const isLb = lbIds.has(id);
     const route = isLb ? { reads: 0, writes: 0 } : { reads: 1, writes: 1 };
-    for (const edge of edges) {
-      if (edge.source !== id || queueIds.has(id)) continue; // async consume: worker failures stay with the worker
+    for (const edge of queueIds.has(id) ? [] : (outgoing.get(id) ?? [])) { // queue: async consume, worker failures stay with the worker
       const child = success[edge.target]!; // reverse order ⇒ children are already computed
       const ratio = forward.edges[edge.id]!.effectiveRatio;
       for (const k of CLASSES) {
@@ -39,7 +40,7 @@ export function successPass(
       }
     }
     const hit = hitRates.get(id);
-    if (hit !== undefined) route.reads = hit + (1 - hit) * missRoute(id, edges, success);
+    if (hit !== undefined) route.reads = hit + (1 - hit) * missRoute(outgoing.get(id) ?? [], success);
 
     const { classDrop } = forward.nodes[id]!;
     success[id] = { reads: (1 - classDrop.reads) * route.reads, writes: (1 - classDrop.writes) * route.writes };
@@ -48,8 +49,8 @@ export function successPass(
 }
 
 /** D2/D14: success of a cache miss: every read edge's call must succeed; no read edge ⇒ 0. */
-function missRoute(cacheId: string, edges: Edge[], success: Record<string, Success>): number {
-  const readEdges = edges.filter((e) => e.source === cacheId && routesClass(e, "reads"));
+function missRoute(cacheEdges: Edge[], success: Record<string, Success>): number {
+  const readEdges = cacheEdges.filter((e) => routesClass(e, "reads"));
   if (readEdges.length === 0) return 0;
   return readEdges.reduce((product, e) => product * success[e.target]!.reads ** e.ratio, 1);
 }

@@ -43,8 +43,8 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
 - Accept: all D9 tests except Restore All (frontend, M12+) and cost (M10); all D18 tests; D7 killed-DNS tests.
 
 **M9: Bottlenecks, SPOFs, scaling**
-- Scope: unconstrained pass, current/potential bottlenecks, SPOF simulation, scaling recommendations, benchmark (D10).
-- Accept: all D10 tests; benchmark ≤ 100 ms for 200 nodes / 400 edges.
+- Scope: unconstrained pass, current/potential bottlenecks, SPOF simulation, scaling recommendations, benchmark (D10, D19).
+- Accept: all D10 and D19 tests; benchmark ≤ 100 ms for 200 nodes / 400 edges (`npm run bench`).
 
 **M10: Cost**
 - Scope: resolve D12, then implement it.

@@ -13,6 +13,7 @@ A learning tool: students design architectures on a canvas and get instant capac
 - `npm test`: Vitest (run once)
 - `npm run test:watch`: Vitest watch mode
 - `npm run typecheck`: `tsc --noEmit`
+- `npm run bench`: performance check (200 nodes / 400 edges ≤ 100 ms median), kept out of `npm test`
 
 ## Layout
 - `src/engine/`: pure TypeScript analysis engine. **No React, DOM, I/O or randomness.** Tests sit next to the code (`*.test.ts`).

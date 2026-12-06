@@ -768,3 +768,44 @@ Top-level fields of a SQL node:
 - Queue with all workers killed ⇒ `QUEUE_BACKLOG` totalling the publish rate; publisher success unchanged.
 - `STALE_READS` only when primary killed, R > 0, reads > 0.
 - `killed` on a client is ignored.
+
+---
+
+## D19 — Bottleneck, SPOF and scaling outputs
+
+**Status:** Accepted (specifies D10's outputs and open details)
+
+### (a) Result fields
+- Every node, and every SQL pool, gets `potential: { demand: Flow, offeredLoad: number | null }` from the unconstrained pass (D10a). `offeredLoad = demand / real capacity`; capacity 0 with demand ⇒ `null` (D2); unlimited capacity (client, DNS) ⇒ 0. A SQL node's top-level potential load is the higher pool's (D16b).
+- `bottlenecks: { current, potential }`, each `{ nodeId, pool: "primary" | "replicas" | null, offeredLoad } | null`.
+- Warning **`HIDDEN_BOTTLENECK`** when current and potential name different nodes/pools.
+- `spofs: Spof[]`, and an optional `recommendation` per node (below).
+
+### (b) Killed nodes aren't bottleneck candidates
+- Down nodes and down pools (capacity 0) are failures, not bottlenecks; their `null` load would otherwise always rank first.
+
+### (c) SPOF entries
+- `{ nodeId, part: "node" | "primary", affected: { clientId, class }[] }`, ordered by node id, then part (node before primary); `affected` by client id, then reads before writes.
+- Workers behind a queue are never SPOFs: consume is async (D15), so killing them can't fail a client.
+
+### (d) Recommendations
+- None when potential demand is 0 or nothing would change.
+- Instance-based nodes (api, lb, queue, worker, cache, nosql): `{ kind: "instances", current, needed, scaleDown }`; `scaleDown` ⇒ "capacity allows N instances; keep ≥ 2 for availability" (D10d).
+- SQL: `{ kind: "sql", size: { current, needed | null }, replicas: { current, needed | null } }`:
+  - R = 0: smallest size with `cap × τ ≥ D_reads + D_writes`. If one fits ⇒ size only (replicas unchanged). If none fits ⇒ size L and replicas from the formula below.
+  - R > 0: smallest size with `cap × τ ≥ D_writes` (none ⇒ `null`, "needs write sharding, not modelled"); replicas from the formula using the recommended size (L if none fits).
+  - Replicas (D10d): `R = ⌈D_reads / (τ·cap − D_w·replicationCost)⌉`; `τ·cap ≤ D_w·replicationCost` ⇒ `null`, "replicas can't keep up with replication: use a larger size".
+
+### (e) Target utilization
+- `settings.targetUtilization` (τ), default 0.7, `0 < τ ≤ 1`.
+
+### (f) Benchmark
+- `npm run bench`, outside `npm test`. A seeded generator (in the benchmark script, not the engine) builds 200 nodes / 400 edges; the full analysis including SPOF re-runs must take ≤ 100 ms (median).
+
+### Tests required
+- All D10 golden tests.
+- Potential demand on a SQL pool uses unconstrained writes for replication.
+- A killed node has potential demand but is never a bottleneck; its potential load is `null`.
+- No recommendation for a node with zero potential demand.
+- R = 0 with no fitting size ⇒ size L plus replicas.
+- A worker behind a queue is never a SPOF.

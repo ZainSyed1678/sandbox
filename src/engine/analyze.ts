@@ -1,7 +1,10 @@
+import { findBottlenecks, hiddenBottleneckWarnings } from "./bottlenecks";
 import { completenessNotices } from "./completeness";
 import { effectiveRatios, rolesOf } from "./effective";
 import { clientDemand } from "./demand";
 import { forwardPass } from "./forward";
+import { potentialPass } from "./potential";
+import { recommendationFor } from "./recommend";
 import { latencyPass } from "./latency";
 import { topoOrder } from "./order";
 import { REGISTRY } from "./registry";
@@ -9,6 +12,7 @@ import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
 import { backlogWarnings, lintWarnings, replicaWarnings } from "./warnings";
 import { type SqlParams } from "./sql";
+import { findSpofs } from "./spofs";
 import { successPass } from "./success";
 import type { AnalysisResult, ClientParams, Flow, Model, ModelNode, Outcome, PerClass, Result } from "./types";
 
@@ -30,7 +34,65 @@ export function analyze(input: unknown): Result {
 function run(model: Model): AnalysisResult {
   const { settings, nodes, edges } = model;
   const notices = completenessNotices(model);
+  const { capacity, baseMs, clients, sql, demand, order, ratios, forward, roles, success } = core(model);
+  const potential = potentialPass(order, capacity, edges, ratios, demand, sql);
+  const latency = latencyPass(order, forward, baseMs, edges, settings, roles);
+  const spofs = findSpofs(model, demand, success, (m) => core(m, order).success); // kills don't change edges ⇒ same order
 
+  const byNodeId = new Map(nodes.map((n) => [n.id, n]));
+  const nodeResults: AnalysisResult["nodes"] = {};
+  for (const id of order) {
+    // D16: each SQL pool's traffic and latency are reported together.
+    const { pools, ...flow } = forward.nodes[id]!;
+    const { pools: poolLatency, ...nodeLatency } = latency[id]!;
+    const { pools: poolPotential, ...nodePotential } = potential[id]!;
+    nodeResults[id] = { ...flow, success: success[id]!, latency: nodeLatency, potential: nodePotential };
+    const recommendation = recommendationFor(byNodeId.get(id)!, nodePotential, settings.targetUtilization);
+    if (recommendation) nodeResults[id].recommendation = recommendation;
+    if (pools && poolLatency && poolPotential) {
+      nodeResults[id].pools = {
+        primary: { ...pools.primary, ...poolLatency.primary, potential: poolPotential.primary },
+        replicas: pools.replicas &&
+          poolLatency.replicas &&
+          poolPotential.replicas && { ...pools.replicas, ...poolLatency.replicas, potential: poolPotential.replicas },
+      };
+    }
+  }
+
+  const clientResults: AnalysisResult["clients"] = {};
+  const everyone: Population[] = [];
+  for (const id of Object.keys(clients)) {
+    const pop = { demand: demand[id]!, success: success[id]!, latency: latency[id]!.endToEndMs, unreliable: latency[id]!.unreliable };
+    clientResults[id] = { demand: pop.demand, ...outcome([pop]) };
+    everyone.push(pop);
+  }
+
+  const bottlenecks = findBottlenecks(order, new Map(nodes.map((n) => [n.id, n.type])), nodeResults);
+
+  return {
+    status: notices.length > 0 ? "incomplete" : "ok",
+    notices,
+    warnings: [
+      ...lintWarnings(model),
+      ...backlogWarnings(roles.queueIds, edges, forward.nodes),
+      ...replicaWarnings(forward.nodes),
+      ...hiddenBottleneckWarnings(bottlenecks),
+    ],
+    nodes: nodeResults,
+    edges: forward.edges,
+    clients: clientResults,
+    overall: outcome(everyone),
+    bottlenecks,
+    spofs,
+  };
+}
+
+/**
+ * Traffic and success only: everything a SPOF re-run needs (D10c). Latency, potential, warnings and
+ * SPOFs are left out, so a simulation never starts more simulations.
+ */
+function core(model: Model, knownOrder?: string[]) {
+  const { settings, nodes, edges } = model;
   const capacity: Record<string, number> = {};
   const baseMs: Record<string, number> = {};
   const clients: Record<string, ClientParams> = {};
@@ -46,45 +108,13 @@ function run(model: Model): AnalysisResult {
   }
 
   const demand = clientDemand(settings.totalUsers, clients);
-  const { order } = topoOrder(nodes.map((n) => n.id), edges);
+  const order = knownOrder ?? topoOrder(nodes.map((n) => n.id), edges).order;
   const down = new Set(nodes.filter((n) => capacity[n.id] === 0).map((n) => n.id)); // D18b: down ⇔ capacity 0
   const ratios = effectiveRatios(nodes, edges, down);
   const forward = forwardPass(order, capacity, edges, ratios, demand, sql);
   const roles = rolesOf(nodes);
   const success = successPass(order, forward, edges, roles);
-  const latency = latencyPass(order, forward, baseMs, edges, settings, roles);
-
-  const nodeResults: AnalysisResult["nodes"] = {};
-  for (const id of order) {
-    // D16: each SQL pool's traffic and latency are reported together.
-    const { pools, ...flow } = forward.nodes[id]!;
-    const { pools: poolLatency, ...nodeLatency } = latency[id]!;
-    nodeResults[id] = { ...flow, success: success[id]!, latency: nodeLatency };
-    if (pools && poolLatency) {
-      nodeResults[id].pools = {
-        primary: { ...pools.primary, ...poolLatency.primary },
-        replicas: pools.replicas && poolLatency.replicas && { ...pools.replicas, ...poolLatency.replicas },
-      };
-    }
-  }
-
-  const clientResults: AnalysisResult["clients"] = {};
-  const everyone: Population[] = [];
-  for (const id of Object.keys(clients)) {
-    const pop = { demand: demand[id]!, success: success[id]!, latency: latency[id]!.endToEndMs, unreliable: latency[id]!.unreliable };
-    clientResults[id] = { demand: pop.demand, ...outcome([pop]) };
-    everyone.push(pop);
-  }
-
-  return {
-    status: notices.length > 0 ? "incomplete" : "ok",
-    notices,
-    warnings: [...lintWarnings(model), ...backlogWarnings(roles.queueIds, edges, forward.nodes), ...replicaWarnings(forward.nodes)],
-    nodes: nodeResults,
-    edges: forward.edges,
-    clients: clientResults,
-    overall: outcome(everyone),
-  };
+  return { capacity, baseMs, clients, sql, demand, order, ratios, forward, roles, success };
 }
 
 function capacityOf(node: ModelNode): number {

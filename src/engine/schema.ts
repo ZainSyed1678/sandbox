@@ -57,7 +57,13 @@ const NodeSchema = z.discriminatedUnion("type", [
 const CarriesSchema = z.enum(["both", "reads", "writes"]);
 /** D1 ratio (LB: weight), D5 carries filter (default "both"). */
 const EdgeSchema = z.object({ id, source: id, target: id, ratio: nonNegative, carries: CarriesSchema.default("both") });
-const SettingsSchema = z.object({ totalUsers: nonNegative, hopMs: nonNegative, fastFailMs: nonNegative });
+const SettingsSchema = z.object({
+  totalUsers: nonNegative,
+  hopMs: nonNegative,
+  fastFailMs: nonNegative,
+  // D19e: τ for scaling recommendations; absent ⇒ 0.7.
+  targetUtilization: z.number().gt(0).max(1).optional(),
+});
 const ShapeSchema = z.object({ settings: z.unknown(), nodes: z.array(z.unknown()), edges: z.array(z.unknown()) });
 
 export type Size = z.infer<typeof SizeSchema>;

@@ -25,15 +25,15 @@ export function sqlAccept(
   offered: Flow,
   { readReplicas: R, replicationCost, capacity, primaryKilled }: SqlParams,
 ): NodeFlow & { pools: SqlPools } {
-  const primaryCapacity = primaryKilled ? 0 : capacity;
+  const capacities = poolCapacities({ readReplicas: R, replicationCost, capacity, primaryKilled });
   if (R === 0) {
-    const primary = pool(offered, primaryCapacity);
+    const primary = pool(offered, capacities.primary);
     const d = primary.dropFraction;
     return { ...primary, classDrop: { reads: d, writes: d }, pools: { primary, replicas: null } };
   }
 
-  const primary = pool({ reads: 0, writes: offered.writes }, primaryCapacity);
-  const replicas = pool({ reads: offered.reads, writes: primary.accepted.writes * replicationCost * R }, R * capacity);
+  const primary = pool({ reads: 0, writes: offered.writes }, capacities.primary);
+  const replicas = pool({ reads: offered.reads, writes: primary.accepted.writes * replicationCost * R }, capacities.replicas);
   const binding = load(replicas) > load(primary) ? replicas : primary;
 
   const accepted = { reads: replicas.accepted.reads, writes: primary.accepted.writes };
@@ -50,7 +50,13 @@ export function sqlAccept(
   };
 }
 
+/** D5c: one primary instance; R replica instances. A killed primary has none (D9a). */
+export const poolCapacities = ({ readReplicas, capacity, primaryKilled }: SqlParams) => ({
+  primary: primaryKilled ? 0 : capacity,
+  replicas: readReplicas * capacity,
+});
+
 const pool = (offered: Flow, capacity: number): PoolFlow => ({ offered, ...accept(offered, capacity) });
 
 /** Offered load for comparison; "down with traffic" (null) is the most loaded. */
-const load = (p: PoolFlow) => p.offeredLoad ?? Infinity;
+export const load = (p: { offeredLoad: number | null }) => p.offeredLoad ?? Infinity;

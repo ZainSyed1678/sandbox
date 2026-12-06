@@ -16,7 +16,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M6: SQL replicas | ✅ Done |
 | M7: NoSQL store and DNS resolver | ✅ Done |
 | M8: Failure injection | ✅ Done |
-| M9: Bottlenecks, SPOFs, scaling | ⬜ Next |
+| M9: Bottlenecks, SPOFs, scaling | ✅ Done |
+| M10: Cost | ⬜ Next |
 
 ---
 
@@ -590,4 +591,91 @@ Goal: break things on purpose and see what survives: kill nodes, kill a SQL prim
 
 ### M8 result
 243 tests across 16 files, typecheck clean. Roadmap acceptance for M8 is covered: D9 goldens within scope, all D18 tests, D7 killed-DNS tests. One real bug found and fixed along the way (backlog warning at 0.0 msg/s for a dead, idle worker).
+
+---
+
+## M9: Bottlenecks, SPOFs, scaling
+
+Goal: turn the numbers into advice: what limits the system now, what would limit it next, what breaks everything if it dies, and how much to scale (D10, D19).
+
+**Decision made at the start of M9 (recorded as D19):**
+- *Result fields:* `potential` on every node and pool; `bottlenecks.current` / `.potential`; `HIDDEN_BOTTLENECK` warning; `spofs`; per-node `recommendation`.
+- *Killed nodes aren't bottlenecks* (they're failures).
+- *SPOF entries* list which client and class lose everything; workers behind queues are never SPOFs.
+- *Recommendations* only when something would change; SQL sizes the primary first, then replicas.
+- *τ* is `settings.targetUtilization` (default 0.7).
+- *Benchmark* via `npm run bench`, not in `npm test`.
+
+**Planned steps**
+1. ✅ Unconstrained pass and `potential` fields
+2. ✅ Bottlenecks and `HIDDEN_BOTTLENECK`
+3. ✅ SPOFs by simulation
+4. ✅ Scaling recommendations and τ
+5. ✅ Benchmark, remaining goldens, docs, commit M9
+
+### Step 1: Unconstrained pass and potential demand (D10a, D19a) ✅
+- **Files:** new `potential.ts` (`potentialPass`), `sql.ts` (shared `poolCapacities`, exported `load`), `types.ts` (`Potential`; `potential` on nodes and pools), `analyze.ts`. New `potential.test.ts`, 5 tests.
+- **What it does:** runs the forward pass a second time with every capacity unlimited (killed nodes stay at 0; health-check routing stays), then measures each node's and pool's demand against its *real* capacity.
+- **Example:** 1,000 rps → API (500) → DB (500). Now: API 200%, DB 100% (it only sees the 500 the API lets through). Potential: API 200%, **DB 200%**. Scaling the API alone would just move the failure to the DB.
+- **Concepts**
+  - *Masking:* an overloaded node protects everything behind it. The current numbers can't show what's hiding; the unconstrained pass can.
+  - *Conditional on failures:* kill API1 of 2 and API2's potential doubles. Potential means "if everything kept up, with these nodes dead".
+  - *Replication from unconstrained writes:* if the primary is scaled to accept all 1,600 writes, replicas must apply all of them, not just the 1,000 accepted today (D10d).
+  - *Reuse:* the second pass is the same `forwardPass` with different capacities; no new propagation code.
+- **Result:** 248 tests, typecheck clean. All 5 tests red → green.
+
+### Step 2: Bottlenecks and hidden bottlenecks (D10b, D19a-b) ✅
+- **Files:** new `bottlenecks.ts` (`findBottlenecks`, `hiddenBottleneckWarnings`), `types.ts` (`Bottleneck`, `AnalysisResult.bottlenecks`, code `HIDDEN_BOTTLENECK`), `analyze.ts`. New `bottleneck.test.ts`, 8 tests.
+- **What it does:** ranks every capacity-bearing node (SQL pools separately) by current offered load and by potential offered load, and warns when the two winners differ.
+- **Golden:** 1,000 rps → API (500) → DB (500, 1.5 queries per request). Current: API 200%, DB 150%, so the API is the bottleneck. Potential: DB **300%**. Warning: `"db" (primary) would be at 300% if "api" kept up. Scaling "api" alone moves the problem.`
+- **Rules**
+  - Excluded: clients, DNS (unlimited), anything down (a failure, not a bottleneck).
+  - Ties: earlier topological position (upstream masks downstream), then lower id, then primary before replicas. Parallel nodes already come out of Kahn in id order, so the "lower id" rule is what decides them.
+- **Concepts**
+  - *Why fixing the bottleneck can make things worse:* the API at 200% fails half the requests, but it also shields the DB. Scale the API and the DB, at 300%, fails two thirds instead.
+  - *One sort, one comparator:* the tie-break is a chain of `||` comparisons, so the order never depends on how the canvas was drawn. A shuffled-insertion test checks that.
+- **Result:** 256 tests, typecheck clean. 7 tests red → green; the shuffled-insertion test passed from the start (the engine was already deterministic) and guards that.
+
+### Step 3: SPOFs by simulation (D10c, D19c) ✅
+- **Files:** new `spofs.ts` (`findSpofs`), `analyze.ts` (split into `run` and a reusable `core`: traffic + success only), `types.ts` (`Spof`, `AnalysisResult.spofs`). New `spof.test.ts`, 9 tests.
+- **What it does:** for each candidate, kill it in a copy of the model, re-run `core`, and list every (client, class) whose success went from > 0 to exactly 0.
+- **Candidates:** nodes with 1 instance, every DNS, every SQL primary (killed on its own). Not: clients, already-killed nodes or primaries, nodes with ≥ 2 instances (losing one instance is v2).
+- **Examples:** chain API → DB: both are SPOFs. 2 APIs behind an LB: only the LB. SQL with 2 replicas: the primary, for writes only. Queue → worker: the queue (publishing fails), never the worker. A single DNS: always.
+- **Concepts**
+  - *Simulation beats rules:* instead of reasoning about graph shapes ("is there another path?"), kill the node and look. Health checks, carries filters, caches and queues are all handled by the same engine that computes everything else.
+  - *No recursion:* `core` does traffic and success only, so a re-run never looks for SPOFs itself (D10c).
+  - *Exact zero:* killing a node gives d = 1, so success is exactly 0 along every path that needs it; no threshold needed.
+  - *Only classes a client sends:* a reads-only client can't lose its writes. This adds "demand > 0" to D10's "> 0 before, 0 after", so the list never names traffic that doesn't exist.
+- **Result:** 265 tests, typecheck clean. All 9 tests red → green.
+
+### Step 4: Scaling recommendations (D10d, D19d-e) ✅
+- **Files:** new `recommend.ts` (`instancesNeeded`, `replicasNeeded`, `sqlRecommendation`, `recommendationFor`), `schema.ts` (`settings.targetUtilization`, 0 < τ ≤ 1, absent ⇒ 0.7), `types.ts` (`Recommendation`, `NodeResult.recommendation`), `analyze.ts`. New `recommend.test.ts`, 15 tests.
+- **What it does:** sizes every node from its **potential** demand so it would run at τ (70% by default), and reports only what would change.
+  | Node | Rule | Example (τ 0.7) |
+  |---|---|---|
+  | api, lb, queue, worker, cache, nosql | `⌈D / (cap × τ)⌉`, at least 1 | 1,000 rps on M (500) ⇒ 3 instances |
+  | SQL, R = 0 | smallest size for reads + writes; none ⇒ L + replicas | 800 r + 200 w ⇒ L |
+  | SQL, R > 0 | smallest size for writes, then `⌈D_r / (τ·cap − D_w·cost)⌉` replicas | 2,000 r, 200 w at cap 1,000 ⇒ 4 replicas |
+- **Concepts**
+  - *Why 70%, not 100%:* M/M/1 latency explodes near full load (W = S / (1 − ρ)): at 70% a request waits ~3.3 × its service time, at 95% ~20 ×. The headroom also absorbs spikes.
+  - *Size from potential, not current:* sizing from today's accepted traffic would undersize anything behind a bottleneck (the hidden-bottleneck lesson of step 2), and replicas must apply every write the primary *will* accept.
+  - *Replicas aren't free:* each one applies every write, so `τ·cap − D_w·cost` is the room left for reads. When replication alone fills a replica, no number of replicas helps: only a bigger size does (`null`, "can't keep up").
+  - *Scale-down is advice about capacity only:* `scaleDown` lets the UI add "keep ≥ 2 for availability"; SPOF advice wins.
+- **No float guard:** I checked whether `⌈x⌉` could round up because of floating-point noise (e.g. 3.0000000000000004) for realistic capacities and τ values; it didn't happen, so the formula stays plain.
+- **Result:** 280 tests, typecheck clean. All 15 tests red → green.
+
+### Step 5: Benchmark and performance (D10c, D19f) ✅
+- **Files:** new `bench/analyze.test.ts` + `bench/generate.ts` (seeded mulberry32 generator: 200 nodes, 400 edges, layered so always valid, 80% single-instance nodes so most are SPOF candidates); `package.json` (`npm run bench`; `npm test` now excludes `bench/`); `tsconfig.json` (typechecks `bench/`); `order.ts` (`outgoingEdges`); `forward.ts`, `success.ts`, `latency.ts` (use it); `analyze.ts` (SPOF re-runs reuse the order). 1 assertion added (DNS gets no recommendation).
+- **Measured, not guessed:**
+  | | Median full analysis |
+  |---|---|
+  | First run | 358 ms ✗ |
+  | After indexing outgoing edges + reusing the order | ~83 ms ✓ (3 runs: 84.5, 82.6, 85.1) |
+- **Where the time went:** per-stage timing showed each SPOF re-run cost ~1.6 ms (forward 0.7, success 0.5, ordering 0.2) × ~170 candidates. The forward and success passes scanned every edge for every node (200 × 400 = 80,000 checks per pass): the shortcut flagged with a `ponytail:` note back in M1. Indexing outgoing edges once makes each pass visit each edge once.
+- **Same numbers, by construction:** each node's edges keep their original order, so sums and products run in the same order; all 280 tests pass unchanged.
+- **Margin:** ~17% under the target on this laptop. A much slower machine could miss it, which is exactly why the benchmark is separate from `npm test`.
+- **Golden coverage:** every D10 and D19 test, plus D7's "DNS is never a bottleneck / gets no recommendation / single DNS is a SPOF".
+
+### M9 result
+280 tests across 20 files, typecheck clean, benchmark ✓ (median ~83 ms for 200 nodes / 400 edges, including ~170 SPOF re-runs). Roadmap acceptance for M9 is covered. **The analytical engine (Phase 1a behaviours + failure injection + advice) is complete**; M10 adds cost.
 

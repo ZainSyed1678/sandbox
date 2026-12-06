@@ -1,6 +1,6 @@
 # Architecture
 
-Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D18). This page is the map; the decisions log is the law.
+Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D19). This page is the map; the decisions log is the law.
 
 ## Shape
 
@@ -59,4 +59,11 @@ Every rule applies to reads and writes separately unless a decision says otherwi
 ## Failure injection (D9, D18)
 - `killed` (any non-client node) and `primaryKilled` (SQL) sit beside `params`; killed ⇒ capacity 0, so D2's down rules do the rest.
 - Health checks happen inside `effectiveRatios`: LBs and queues renormalise over live targets; DNS does not.
+
+## Advice layer (D10, D19)
+- **Unconstrained pass** (`potential.ts`): the same forward pass with unlimited capacities (kills stay) ⇒ `potential` demand and load per node and SQL pool.
+- **Bottlenecks** (`bottlenecks.ts`): highest current and potential load; `HIDDEN_BOTTLENECK` when they differ.
+- **SPOFs** (`spofs.ts`): kill each candidate, re-run `core` (traffic + success only, no recursion), list clients and classes that drop to 0.
+- **Recommendations** (`recommend.ts`): size each node from potential demand at τ (`settings.targetUtilization`, default 0.7).
+- **Performance:** passes index outgoing edges once; SPOF re-runs reuse the topological order. `npm run bench` guards the 100 ms target.
 

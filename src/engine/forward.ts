@@ -1,4 +1,5 @@
 import { accept } from "./accept";
+import { outgoingEdges } from "./order";
 import { sqlAccept, type SqlParams } from "./sql";
 import type { Edge, Flow, ForwardResult, NodeFlow, PerClass } from "./types";
 
@@ -23,14 +24,13 @@ export function forwardPass(
   for (const id of order) offered[id] = { ...(demand[id] ?? { reads: 0, writes: 0 }) };
 
   const result: ForwardResult = { nodes: {}, edges: {} };
+  const outgoing = outgoingEdges(edges);
   for (const id of order) {
     const sqlParams = sql[id];
     const node = sqlParams ? sqlAccept(offered[id]!, sqlParams) : ordinary(offered[id]!, capacity[id]!); // D16: SQL has two pools
     result.nodes[id] = node;
 
-    // ponytail: scans all edges per node, O(nodes × edges); index by source if the M9 benchmark needs it.
-    for (const edge of edges) {
-      if (edge.source !== id) continue;
+    for (const edge of outgoing.get(id) ?? []) {
       const ratio = ratios[edge.id]!;
       const traffic = { reads: node.accepted.reads * ratio.reads, writes: node.accepted.writes * ratio.writes };
       const removed = capacity[edge.target] === 0 && edge.ratio > 0; // down target with no share ⇒ health check took it out

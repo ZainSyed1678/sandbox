@@ -1,5 +1,5 @@
 // Engine types. Grows one milestone at a time.
-import type { Edge } from "./schema";
+import type { Edge, Size } from "./schema";
 
 /** Traffic split by class. Units: requests/sec (or ops/sec at storage). D1, D11. */
 export interface Flow {
@@ -35,6 +35,7 @@ export interface Issue {
     | "QUEUE_BACKLOG"
     | "REPLICATION_PRESSURE"
     | "STALE_READS"
+    | "HIDDEN_BOTTLENECK"
     | "DOUBLE_COUNT_READS";
   severity: "error" | "warning" | "notice";
   message: string;
@@ -164,12 +165,22 @@ export interface Outcome {
   unreliable: boolean;
 }
 
-/** D16: one SQL pool in the result: its traffic and its latency. */
-export type PoolResult = PoolFlow & Queueing;
+/** D10a/D19a: what a node or pool would receive if nothing upstream dropped (kills still apply). */
+export interface Potential {
+  demand: Flow;
+  /** demand / real capacity. Unlimited capacity ⇒ 0; capacity 0 with demand ⇒ null (D2). */
+  offeredLoad: number | null;
+}
+
+/** D16: one SQL pool in the result: its traffic, latency and potential. */
+export type PoolResult = PoolFlow & Queueing & { potential: Potential };
 
 export interface NodeResult extends Omit<NodeFlow, "pools"> {
   success: Success;
   latency: NodeLatency;
+  potential: Potential;
+  /** D19d: present only when something would change. */
+  recommendation?: Recommendation;
   /** D16: SQL only. */
   pools?: { primary: PoolResult; replicas: PoolResult | null };
 }
@@ -189,9 +200,38 @@ export interface AnalysisResult {
   edges: Record<string, EdgeResult>;
   clients: Record<string, Outcome & { demand: Flow }>;
   overall: Outcome;
+  /** D10b: highest current and highest potential offered load; null when nothing has load. */
+  bottlenecks: { current: Bottleneck | null; potential: Bottleneck | null };
+  /** D10c: ascending node id. */
+  spofs: Spof[];
 }
 
 export type Result = InvalidResult | AnalysisResult;
+
+/** D10d/D19d: how many instances (or what SQL size and replica count) would run at τ. */
+export type Recommendation =
+  | { kind: "instances"; current: number; needed: number; scaleDown: boolean }
+  | {
+      kind: "sql";
+      /** needed null ⇒ no size can take the writes ("needs write sharding, not modelled"). */
+      size: { current: Size; needed: Size | null };
+      /** needed null ⇒ replicas can't keep up with replication at that size. */
+      replicas: { current: number; needed: number | null };
+    };
+
+/** D10c/D19c: killing this node (or SQL primary) takes these clients' classes from > 0 to 0 success. */
+export interface Spof {
+  nodeId: string;
+  part: "node" | "primary";
+  affected: { clientId: string; class: "reads" | "writes" }[];
+}
+
+/** D10b/D19a: the node (or SQL pool) with the highest offered load. */
+export interface Bottleneck {
+  nodeId: string;
+  pool: "primary" | "replicas" | null;
+  offeredLoad: number;
+}
 
 /** D6: one directed cycle, in traversal order (edgeIds[i] goes from nodeIds[i] to the next node). */
 export interface Cycle {
