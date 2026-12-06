@@ -1,4 +1,5 @@
 import { completenessNotices } from "./completeness";
+import { effectiveRatios } from "./effective";
 import { clientDemand } from "./demand";
 import { forwardPass } from "./forward";
 import { latencyPass } from "./latency";
@@ -39,9 +40,11 @@ function run(model: Model): AnalysisResult {
 
   const demand = clientDemand(settings.totalUsers, clients);
   const { order } = topoOrder(nodes.map((n) => n.id), edges);
-  const forward = forwardPass(order, capacity, edges, demand);
-  const success = successPass(order, forward.nodes, edges);
-  const latency = latencyPass(order, forward, baseMs, edges, settings);
+  const ratios = effectiveRatios(nodes, edges);
+  const forward = forwardPass(order, capacity, edges, ratios, demand);
+  const lbIds = new Set(nodes.filter((n) => n.type === "lb").map((n) => n.id));
+  const success = successPass(order, forward, edges, lbIds);
+  const latency = latencyPass(order, forward, baseMs, edges, settings, lbIds);
 
   const nodeResults: AnalysisResult["nodes"] = {};
   for (const id of order) {
@@ -72,7 +75,8 @@ function capacityOf(node: ModelNode): number {
     case "client":
       return Infinity; // internal only: clients accept all their demand
     case "api":
-      return node.params.instances * REGISTRY.api.capacityPerInstance[node.params.size];
+    case "lb":
+      return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
     case "sql":
       return REGISTRY.sql.capacityPerInstance[node.params.size];
   }

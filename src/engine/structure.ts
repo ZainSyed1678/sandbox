@@ -1,5 +1,5 @@
 import { findCycle } from "./cycle";
-import { byId, topoOrder } from "./order";
+import { byId, reachable, topoOrder } from "./order";
 import type { SchemaResult } from "./schema";
 import type { Edge, Issue, ModelNode } from "./types";
 
@@ -46,6 +46,11 @@ export function validateStructure(schema: SchemaResult): Issue[] {
     error("CYCLE", "Feedback loops aren't supported yet. Remove an edge in the highlighted loop to resume analysis.", cycle.nodeIds, cycle.edgeIds);
   }
 
+  // LB routing (D13): checked on the drawing alone, never on traffic, so errors don't flicker with the slider.
+  for (const [lbId, classes] of unroutableLbs(usable, graphEdges)) {
+    error("LB_ROUTING_INVALID", `${classes.join(" and ")} can reach load balancer "${lbId}", but none of its edges carry them`, [lbId]);
+  }
+
   // All shares zero (D3)
   const clients = [...usable.values()].filter((n) => n.type === "client");
   if (schema.settings && schema.settings.totalUsers > 0 && clients.length > 0 && clients.every((c) => c.params.userShare === 0)) {
@@ -53,6 +58,33 @@ export function validateStructure(schema: SchemaResult): Issue[] {
   }
 
   return errors;
+}
+
+const CLASSES = ["reads", "writes"] as const;
+const carries = (edge: Edge, k: (typeof CLASSES)[number]) => (edge.carries === "both" || edge.carries === k) && edge.ratio > 0;
+
+/**
+ * D13: for each class, find every node the class can reach (clients whose readRatio allows it, then
+ * along edges that carry it with ratio > 0; users, shares and capacity ignored). An LB that the class
+ * reaches, that has outgoing edges, but none carrying the class, can't route it.
+ * Returns LB id ⇒ classes it can't route, in ascending LB id order.
+ */
+function unroutableLbs(nodes: Map<string, ModelNode>, edges: Edge[]): [string, string[]][] {
+  const problems = new Map<string, string[]>();
+  for (const k of CLASSES) {
+    const starts = [...nodes.values()]
+      .filter((n) => n.type === "client" && (k === "reads" ? n.params.readRatio > 0 : n.params.readRatio < 1))
+      .map((n) => n.id);
+    const reached = reachable(starts, edges, (edge) => carries(edge, k));
+    for (const node of nodes.values()) {
+      if (node.type !== "lb" || !reached.has(node.id)) continue;
+      const outgoing = edges.filter((e) => e.source === node.id);
+      if (outgoing.length > 0 && !outgoing.some((e) => carries(e, k))) {
+        problems.set(node.id, [...(problems.get(node.id) ?? []), k === "reads" ? "Reads" : "Writes"]);
+      }
+    }
+  }
+  return [...problems].sort(([a], [b]) => byId(a, b));
 }
 
 /** Ids that occur more than once, each reported once, ascending. */

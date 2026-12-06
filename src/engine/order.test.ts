@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { topoOrder } from "./order";
 
-const e = (source: string, target: string) => ({ id: `${source}->${target}`, source, target, ratio: 1 });
+const e = (source: string, target: string) => ({ id: `${source}->${target}`, source, target, ratio: 1, carries: "both" as const });
 
 describe("D6 topoOrder (Kahn, ascending-id tie-break)", () => {
   it("chain: client → api → db", () => {
@@ -33,7 +33,7 @@ describe("D6 topoOrder (Kahn, ascending-id tie-break)", () => {
   });
 
   it("parallel edges between the same pair are fine", () => {
-    expect(topoOrder(["a", "b"], [e("a", "b"), { id: "dup", source: "a", target: "b", ratio: 1 }]).order).toEqual(["a", "b"]);
+    expect(topoOrder(["a", "b"], [e("a", "b"), { id: "dup", source: "a", target: "b", ratio: 1, carries: "both" as const }]).order).toEqual(["a", "b"]);
   });
 
   it("empty graph", () => {

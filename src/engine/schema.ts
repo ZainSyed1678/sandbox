@@ -17,11 +17,14 @@ const ClientParamsSchema = z.object({
 const NODE_SCHEMAS = {
   client: z.object({ id, type: z.literal("client"), params: ClientParamsSchema }),
   api: z.object({ id, type: z.literal("api"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  lb: z.object({ id, type: z.literal("lb"), params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
   sql: z.object({ id, type: z.literal("sql"), params: z.object({ size: SizeSchema }) }),
 };
-const NodeSchema = z.discriminatedUnion("type", [NODE_SCHEMAS.client, NODE_SCHEMAS.api, NODE_SCHEMAS.sql]);
+const NodeSchema = z.discriminatedUnion("type", [NODE_SCHEMAS.client, NODE_SCHEMAS.api, NODE_SCHEMAS.lb, NODE_SCHEMAS.sql]);
 
-const EdgeSchema = z.object({ id, source: id, target: id, ratio: nonNegative });
+const CarriesSchema = z.enum(["both", "reads", "writes"]);
+/** D1 ratio (LB: weight), D5 carries filter (default "both"). */
+const EdgeSchema = z.object({ id, source: id, target: id, ratio: nonNegative, carries: CarriesSchema.default("both") });
 const SettingsSchema = z.object({ totalUsers: nonNegative, hopMs: nonNegative, fastFailMs: nonNegative });
 const ShapeSchema = z.object({ settings: z.unknown(), nodes: z.array(z.unknown()), edges: z.array(z.unknown()) });
 
@@ -29,6 +32,7 @@ export type Size = z.infer<typeof SizeSchema>;
 export type ClientParams = z.infer<typeof ClientParamsSchema>;
 export type ModelNode = z.infer<typeof NodeSchema>;
 export type Edge = z.infer<typeof EdgeSchema>;
+export type Carries = z.infer<typeof CarriesSchema>;
 export type Settings = z.infer<typeof SettingsSchema>;
 export interface Model {
   settings: Settings;

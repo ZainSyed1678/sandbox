@@ -1,29 +1,40 @@
-import type { Edge, NodeFlow, Success } from "./types";
+import type { Edge, ForwardResult, Success } from "./types";
+
+const CLASSES = ["reads", "writes"] as const;
 
 /**
  * D2: backward pass in reverse topological order, separately for reads and writes.
  *
- *   s_n^k = (1 − d_n) × Π over outgoing edges e: (s_child^k) ^ ratio_e
+ *   s_n^k = (1 − d_n) × route_n^k
+ *   fan-out:        route = Π over outgoing edges: (s_child^k) ^ effRatio      (empty product = 1: leaf)
+ *   load balancer:  route = Σ over outgoing edges: effRatio × s_child^k       (empty sum = 0: D13 no targets)
  *
- * Leaves have no outgoing edges, so the product is 1 and s = 1 − d.
- * Assumptions (D2): downstream failures are independent; s^ratio for fractional
- * ratios is an approximation. ratio 0 ⇒ s^0 = 1 (no calls, no failures).
- * LB, cache and async (queue) routing arrive in M3–M5.
+ * Effective ratios come from the forward pass, so carries filters (ratio 0 ⇒ s^0 = 1) and
+ * LB shares are already applied. Assumptions (D2): independent failures; s^r for fractional r
+ * is an approximation. Cache and async (queue) routing arrive in M4–M5.
  */
-export function successPass(order: string[], nodes: Record<string, NodeFlow>, edges: Edge[]): Record<string, Success> {
+export function successPass(
+  order: string[],
+  forward: ForwardResult,
+  edges: Edge[],
+  lbIds: Set<string>,
+): Record<string, Success> {
   const success: Record<string, Success> = {};
 
   for (const id of [...order].reverse()) {
-    let reads = 1;
-    let writes = 1;
+    const isLb = lbIds.has(id);
+    const route = isLb ? { reads: 0, writes: 0 } : { reads: 1, writes: 1 };
     for (const edge of edges) {
       if (edge.source !== id) continue;
       const child = success[edge.target]!; // reverse order ⇒ children are already computed
-      reads *= child.reads ** edge.ratio;
-      writes *= child.writes ** edge.ratio;
+      const ratio = forward.edges[edge.id]!.effectiveRatio;
+      for (const k of CLASSES) {
+        if (isLb) route[k] += ratio[k] * child[k];
+        else route[k] *= child[k] ** ratio[k];
+      }
     }
-    const keep = 1 - nodes[id]!.dropFraction;
-    success[id] = { reads: keep * reads, writes: keep * writes };
+    const keep = 1 - forward.nodes[id]!.dropFraction;
+    success[id] = { reads: keep * route.reads, writes: keep * route.writes };
   }
   return success;
 }

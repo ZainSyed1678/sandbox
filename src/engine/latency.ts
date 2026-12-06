@@ -8,7 +8,8 @@ const CLASSES = ["reads", "writes"] as const;
  *
  *   W   = S / (1 − min(ρ, 0.99))                      ρ = actual utilization
  *   L'c = (1 − d_c) × L_c + d_c × fastFailMs          a dropped call fails fast
- *   L_n = W_n + Σ over outgoing edges: ratio × (hopMs + L'_child)
+ *   L_n = W_n + Σ over outgoing edges: effRatio × (hopMs + L'_child)
+ *   LB only: the unrouted share (1 − Σ effRatio) fails fast: + (1 − Σ effRatio) × fastFailMs   (D13)
  *
  * Educational approximation: Poisson arrivals, exponential service, load spread evenly.
  * Fan-out calls are sequential. ponytail: fastFailMs is global; per-node override comes with params (M2).
@@ -19,6 +20,7 @@ export function latencyPass(
   baseMs: Record<string, number>,
   edges: Edge[],
   settings: LatencySettings,
+  lbIds: Set<string>,
 ): Record<string, NodeLatency> {
   const result: Record<string, NodeLatency> = {};
 
@@ -31,17 +33,21 @@ export function latencyPass(
 
     const endToEndMs: PerClass<number> = { reads: meanMs, writes: meanMs };
     const unreliable: PerClass<boolean> = { reads: saturated, writes: saturated };
+    const routed: PerClass<number> = { reads: 0, writes: 0 };
 
     for (const edge of edges) {
       if (edge.source !== id) continue;
       const child = result[edge.target]!; // reverse order ⇒ already computed
       const d = forward.nodes[edge.target]!.dropFraction;
+      const ratio = forward.edges[edge.id]!.effectiveRatio;
       for (const k of CLASSES) {
         const callMs = (1 - d) * child.endToEndMs[k] + d * settings.fastFailMs;
-        endToEndMs[k] += edge.ratio * (settings.hopMs + callMs);
-        if (forward.edges[edge.id]![k] > 0 && child.unreliable[k]) unreliable[k] = true;
+        endToEndMs[k] += ratio[k] * (settings.hopMs + callMs);
+        routed[k] += ratio[k];
+        if (forward.edges[edge.id]!.traffic[k] > 0 && child.unreliable[k]) unreliable[k] = true;
       }
     }
+    if (lbIds.has(id)) for (const k of CLASSES) endToEndMs[k] += (1 - routed[k]) * settings.fastFailMs;
 
     result[id] = {
       meanMs,

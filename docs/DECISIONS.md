@@ -589,3 +589,28 @@ Internally all traffic is one numeric flow (calls/sec). The unit **label** is ch
 - Zod issues are mapped to the engine's own stable `Issue` codes; Zod messages never leak into codes.
 - Unknown keys are stripped (not errors), so extra UI fields never break analysis.
 - The `version` check belongs to `SavedDocument` and is implemented with persistence (M14); `analyze()` validates the model only.
+
+---
+
+## D13 — Load balancer validation and LBs without targets
+
+**Status:** Accepted (refines D5 and D11)
+
+### (a) LB routing errors are traffic-independent
+- `LB_ROUTING_INVALID` is decided by a **class-reachability pass** during validation, not by actual traffic, so errors never appear or disappear as the users slider moves.
+- Class `k` *can reach* a node if:
+  - it is a client whose `readRatio` allows `k` (reads: `readRatio > 0`; writes: `readRatio < 1`), **ignoring `totalUsers` and `userShare`**; or
+  - an edge carrying `k` with `ratio > 0` comes from a node `k` can reach. For an LB source, only edges that are part of a valid route count.
+- Capacities and kills are ignored.
+- **Error:** an LB that has at least one outgoing edge, and that class `k` can reach, but whose edges carrying `k` have total weight 0 (no carrier, or all weights 0).
+
+### (b) LB with no outgoing edges
+- **Notice** `LB_NO_TARGETS` (status `incomplete`), not an error, so half-built designs still analyse.
+- The LB **fails everything it accepts**: `route = 0`, so success is 0 for traffic through it, and those requests cost `fastFailMs` (no downstream latency).
+- Rationale: treating it as a leaf would report 100% success for traffic with nowhere to go.
+
+### Tests required
+- Reads-only path: LB with only `carries: reads` edges, all clients `readRatio = 1` ⇒ valid.
+- Writes can reach an LB that has no write carrier ⇒ `LB_ROUTING_INVALID`, even with `totalUsers = 0`.
+- All weights 0 for a reachable class ⇒ `LB_ROUTING_INVALID`.
+- LB with no outgoing edges ⇒ `LB_NO_TARGETS` notice, analysis runs, success through it 0, latency fast-fail.

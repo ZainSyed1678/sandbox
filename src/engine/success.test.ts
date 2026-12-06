@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { forwardPass } from "./forward";
 import { topoOrder } from "./order";
+import { ratiosFor } from "./test-helpers";
 import { successPass } from "./success";
-import type { Edge } from "./types";
+import type { Carries, Edge, Flow } from "./types";
 
-const e = (source: string, target: string, ratio = 1): Edge => ({ id: `${source}->${target}`, source, target, ratio });
+const e = (source: string, target: string, ratio = 1, carries: Carries = "both"): Edge => ({
+  id: `${source}->${target}`,
+  source,
+  target,
+  ratio,
+  carries,
+});
+
+function run(capacity: Record<string, number>, edges: Edge[], demand: Record<string, Flow>, lbIds: string[] = []) {
+  const ids = Object.keys(capacity);
+  const { order } = topoOrder(ids, edges);
+  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, lbIds), demand);
+  return successPass(order, fwd, edges, new Set(lbIds));
+}
 
 /** Client (100 rps, 80/20) → API → DB, with the given capacities and API → DB ratio. */
 function skeleton(apiCap: number, dbCap: number, ratio = 1) {
-  const capacity = { client: Infinity, api: apiCap, db: dbCap };
-  const edges = [e("client", "api"), e("api", "db", ratio)];
-  const { order } = topoOrder(Object.keys(capacity), edges);
-  const fwd = forwardPass(order, capacity, edges, { client: { reads: 80, writes: 20 } });
-  return successPass(order, fwd.nodes, edges);
+  return run({ client: Infinity, api: apiCap, db: dbCap }, [e("client", "api"), e("api", "db", ratio)], { client: { reads: 80, writes: 20 } });
 }
 
 describe("D2 successPass", () => {
@@ -53,5 +63,36 @@ describe("D2 successPass", () => {
   it("reads and writes are both computed", () => {
     const s = skeleton(1000, 80);
     expect(s.api!.writes).toBeCloseTo(0.8);
+  });
+});
+
+describe("D2 successPass: load balancer and carries", () => {
+  it("LB: shares ½ / ½, children s = 1.0 / 0.6 ⇒ weighted average 0.8", () => {
+    // 100 reads split 50 / 50; b has capacity 30 ⇒ d = 0.4 ⇒ s_b = 0.6
+    const s = run(
+      { client: Infinity, lb: 1e9, a: 1e9, b: 30 },
+      [e("client", "lb"), e("lb", "a"), e("lb", "b")],
+      { client: { reads: 100, writes: 0 } },
+      ["lb"],
+    );
+    expect(s.b!.reads).toBeCloseTo(0.6);
+    expect(s.lb!.reads).toBeCloseTo(0.8);
+  });
+
+  it("LB with no targets fails everything it accepts (D13)", () => {
+    const s = run({ client: Infinity, lb: 1e9 }, [e("client", "lb")], { client: { reads: 80, writes: 20 } }, ["lb"]);
+    expect(s.lb).toEqual({ reads: 0, writes: 0 });
+    expect(s.client).toEqual({ reads: 0, writes: 0 });
+  });
+
+  it("separate classes: a failing reads-only path doesn't change write success", () => {
+    // db (reads only) drops half its traffic
+    const s = run(
+      { client: Infinity, api: 1e9, db: 40 },
+      [e("client", "api"), e("api", "db", 1, "reads")],
+      { client: { reads: 80, writes: 20 } },
+    );
+    expect(s.api!.reads).toBeCloseTo(0.5);
+    expect(s.api!.writes).toBe(1);
   });
 });

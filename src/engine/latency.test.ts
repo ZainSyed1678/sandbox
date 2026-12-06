@@ -2,9 +2,16 @@ import { describe, expect, it } from "vitest";
 import { forwardPass } from "./forward";
 import { latencyPass } from "./latency";
 import { topoOrder } from "./order";
-import type { Edge, Flow } from "./types";
+import { ratiosFor } from "./test-helpers";
+import type { Carries, Edge, Flow } from "./types";
 
-const e = (source: string, target: string, ratio = 1): Edge => ({ id: `${source}->${target}`, source, target, ratio });
+const e = (source: string, target: string, ratio = 1, carries: Carries = "both"): Edge => ({
+  id: `${source}->${target}`,
+  source,
+  target,
+  ratio,
+  carries,
+});
 
 function run(
   capacity: Record<string, number>,
@@ -12,10 +19,12 @@ function run(
   edges: Edge[],
   demand: Record<string, Flow>,
   settings = { hopMs: 1, fastFailMs: 1 },
+  lbIds: string[] = [],
 ) {
-  const { order } = topoOrder(Object.keys(capacity), edges);
-  const fwd = forwardPass(order, capacity, edges, demand);
-  return latencyPass(order, fwd, baseMs, edges, settings);
+  const ids = Object.keys(capacity);
+  const { order } = topoOrder(ids, edges);
+  const fwd = forwardPass(order, capacity, edges, ratiosFor(ids, edges, lbIds), demand);
+  return latencyPass(order, fwd, baseMs, edges, settings, new Set(lbIds));
 }
 
 /** Client (100 rps, 80/20) → API (S = 5) → DB (S = dbMs). */
@@ -112,5 +121,42 @@ describe("D4 end-to-end latency", () => {
     expect(l.db!.saturated).toBe(true);
     expect(l.api1!.unreliable.reads).toBe(false);
     expect(l.c2!.unreliable.reads).toBe(true);
+  });
+});
+
+describe("D4 latency: load balancer and carries", () => {
+  it("LB: W = 1, shares ½ / ½ to children L = 10 / 30, hop 1 ⇒ 1 + ½·11 + ½·31 = 22", () => {
+    const l = run(
+      { client: Infinity, lb: 1e9, a: 1e9, b: 1e9 },
+      { client: 0, lb: 1, a: 10, b: 30 },
+      [e("client", "lb"), e("lb", "a"), e("lb", "b")],
+      { client: { reads: 100, writes: 0 } },
+      undefined,
+      ["lb"],
+    );
+    expect(l.lb!.endToEndMs.reads).toBeCloseTo(22, 3);
+  });
+
+  it("LB with no targets: requests cost W + fastFail (D13)", () => {
+    const l = run(
+      { client: Infinity, lb: 1e9 },
+      { client: 0, lb: 1 },
+      [e("client", "lb")],
+      { client: { reads: 100, writes: 0 } },
+      { hopMs: 1, fastFailMs: 3 },
+      ["lb"],
+    );
+    expect(l.lb!.endToEndMs.reads).toBeCloseTo(4, 3);
+  });
+
+  it("filtered edge only adds latency to the class it carries", () => {
+    const l = run(
+      { client: Infinity, api: 1e9, db: 1e9 },
+      { client: 0, api: 5, db: 10 },
+      [e("client", "api"), e("api", "db", 1, "reads")],
+      { client: { reads: 80, writes: 20 } },
+    );
+    expect(l.api!.endToEndMs.reads).toBeCloseTo(16, 3);
+    expect(l.api!.endToEndMs.writes).toBeCloseTo(5, 3);
   });
 });

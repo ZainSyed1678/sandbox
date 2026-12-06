@@ -1,4 +1,4 @@
-import { byId } from "./order";
+import { byId, reachable } from "./order";
 import type { Issue, Model } from "./types";
 
 /**
@@ -25,19 +25,13 @@ export function completenessNotices({ nodes, edges }: Model): Issue[] {
   for (const id of clients) {
     if (!hasOutgoing.has(id)) notice("CLIENT_NOT_CONNECTED", `Client "${id}" isn't connected to anything`, [id]);
   }
+  // D13: an LB with nowhere to send traffic fails what it receives.
+  for (const id of nodes.filter((n) => n.type === "lb").map((n) => n.id).sort(byId)) {
+    if (!hasOutgoing.has(id)) notice("LB_NO_TARGETS", `Load balancer "${id}" has no targets, so requests sent to it fail`, [id]);
+  }
 
   // Breadth-first search from every client at once.
-  const reached = new Set(clients);
-  const queue = [...clients];
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    for (const edge of edges) {
-      if (edge.source === id && !reached.has(edge.target)) {
-        reached.add(edge.target);
-        queue.push(edge.target);
-      }
-    }
-  }
+  const reached = reachable(clients, edges);
   const unreachable = nodes.map((n) => n.id).filter((id) => !reached.has(id)).sort(byId);
   if (unreachable.length > 0) notice("UNREACHABLE_NODE", "No client sends traffic to these nodes", unreachable);
 

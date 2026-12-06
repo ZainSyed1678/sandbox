@@ -11,7 +11,7 @@ function ok(r: Result): AnalysisResult {
 // Numbers below are hand-calculated from the PROVISIONAL registry:
 // api: M = 500 rps/instance, S = 250, base 5 ms;  sql: M = 1000 ops/s, L = 2000, base 10 ms.
 
-const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1 });
+const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1, carries: "both" });
 const client = (id: string, userShare = 1, requestsPerUserPerMin = 6, readRatio = 0.8): ModelNode => ({
   id,
   type: "client",
@@ -159,5 +159,16 @@ describe("analyze: D11 contract", () => {
   it("layout and unknown extra fields never change results", () => {
     const withLayout = { ...skeleton(1000), layout: { positions: { api: { x: 5, y: 9 } } } };
     expect(analyze(withLayout)).toEqual(analyze(skeleton(1000)));
+  });
+
+  it("LB without targets ⇒ incomplete, requests through it fail (D13)", () => {
+    const m = skeleton(1000);
+    m.nodes.push({ id: "lb", type: "lb", params: { instances: 1, size: "M" } });
+    m.edges = [e("client", "lb")];
+    m.nodes = m.nodes.filter((n) => n.type !== "api" && n.type !== "sql");
+    const r = ok(analyze(m));
+    expect(r.status).toBe("incomplete");
+    expect(r.notices.map((n) => n.code)).toEqual(["LB_NO_TARGETS"]);
+    expect(r.overall.successCombined).toBe(0);
   });
 });

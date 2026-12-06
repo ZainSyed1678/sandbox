@@ -1,15 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { forwardPass } from "./forward";
 import { topoOrder } from "./order";
-import type { Edge, Flow } from "./types";
+import { ratiosFor } from "./test-helpers";
+import type { Carries, Edge, Flow } from "./types";
 
 const flow = (reads: number, writes: number): Flow => ({ reads, writes });
-const e = (source: string, target: string, ratio = 1): Edge => ({ id: `${source}->${target}`, source, target, ratio });
+const e = (source: string, target: string, ratio = 1, carries: Carries = "both"): Edge => ({
+  id: `${source}->${target}`,
+  source,
+  target,
+  ratio,
+  carries,
+});
 
 /** Runs Kahn + forward pass. Clients have unlimited capacity. */
-function run(capacity: Record<string, number>, edges: Edge[], demand: Record<string, Flow>) {
+function run(capacity: Record<string, number>, edges: Edge[], demand: Record<string, Flow>, lbIds: string[] = []) {
   const { order } = topoOrder(Object.keys(capacity), edges);
-  return forwardPass(order, capacity, edges, demand);
+  return forwardPass(order, capacity, edges, ratiosFor(Object.keys(capacity), edges, lbIds), demand);
 }
 
 const skeleton = (apiCap: number, dbCap: number, ratio = 1) =>
@@ -24,7 +31,7 @@ describe("D1/D2 forwardPass", () => {
     const r = skeleton(1000, 1000);
     expect(r.nodes.api!.offered).toEqual(flow(80, 20));
     expect(r.nodes.db!.offered).toEqual(flow(80, 20));
-    expect(r.edges["api->db"]).toEqual(flow(80, 20));
+    expect(r.edges["api->db"]!.traffic).toEqual(flow(80, 20));
   });
 
   it("clients accept everything: no drops, finite zero load", () => {
@@ -77,5 +84,48 @@ describe("D1/D2 forwardPass", () => {
   it("a node nobody sends traffic to is idle", () => {
     const r = run({ client: Infinity, api: 1000, orphan: 1000 }, [e("client", "api")], { client: flow(80, 20) });
     expect(r.nodes.orphan!.offered).toEqual(flow(0, 0));
+  });
+});
+
+describe("D1/D5 forwardPass with effective ratios", () => {
+  const lbGraph = (edges: Edge[]) =>
+    run({ client: Infinity, lb: 1e9, a: 1e9, b: 1e9, c: 1e9 }, [e("client", "lb"), ...edges], { client: flow(90, 30) }, ["lb"]);
+
+  it("LB even split: 3 targets each receive ⅓", () => {
+    const r = lbGraph([e("lb", "a"), e("lb", "b"), e("lb", "c")]);
+    for (const id of ["a", "b", "c"]) {
+      expect(r.nodes[id]!.offered.reads).toBeCloseTo(30);
+      expect(r.nodes[id]!.offered.writes).toBeCloseTo(10);
+    }
+  });
+
+  it("per-class LB: a takes both, b reads only ⇒ reads ½ / ½, writes all to a", () => {
+    const r = lbGraph([e("lb", "a"), e("lb", "b", 1, "reads")]);
+    expect(r.nodes.a!.offered).toEqual(flow(45, 30));
+    expect(r.nodes.b!.offered).toEqual(flow(45, 0));
+  });
+
+  it("carries: reads ⇒ the target receives no writes", () => {
+    const r = run(
+      { client: Infinity, api: 1e9, cache: 1e9 },
+      [e("client", "api"), e("api", "cache", 1, "reads")],
+      { client: flow(80, 20) },
+    );
+    expect(r.nodes.cache!.offered).toEqual(flow(80, 0));
+  });
+
+  it("edge result reports traffic, effective ratio and per-class status", () => {
+    const r = lbGraph([e("lb", "a", 2), e("lb", "b", 1, "reads")]);
+    expect(r.edges["lb->a"]).toEqual({
+      traffic: { reads: 60, writes: 30 },
+      effectiveRatio: { reads: 2 / 3, writes: 1 },
+      status: { reads: "active", writes: "active" },
+    });
+    expect(r.edges["lb->b"]!.status).toEqual({ reads: "active", writes: "filtered" });
+  });
+
+  it("status idle: class is carried but no traffic flows", () => {
+    const r = run({ client: Infinity, api: 1e9 }, [e("client", "api")], { client: flow(0, 0) });
+    expect(r.edges["client->api"]!.status).toEqual({ reads: "idle", writes: "idle" });
   });
 });

@@ -4,8 +4,9 @@ import type { Edge, Model, ModelNode } from "./types";
 
 const client = (id: string): ModelNode => ({ id, type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } });
 const api = (id: string): ModelNode => ({ id, type: "api", params: { instances: 1, size: "M" } });
+const lb = (id: string): ModelNode => ({ id, type: "lb", params: { instances: 1, size: "M" } });
 const sql = (id: string): ModelNode => ({ id, type: "sql", params: { size: "M" } });
-const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1 });
+const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1, carries: "both" });
 const model = (nodes: ModelNode[], edges: Edge[] = []): Model => ({ settings: { totalUsers: 1000, hopMs: 1, fastFailMs: 1 }, nodes, edges });
 
 const codes = (m: Model) => completenessNotices(m).map((n) => n.code);
@@ -39,5 +40,11 @@ describe("D11 completenessNotices", () => {
 
   it("unconnected client plus stranded nodes ⇒ both notices", () => {
     expect(codes(model([client("c"), api("api")]))).toEqual(["CLIENT_NOT_CONNECTED", "UNREACHABLE_NODE"]);
+  });
+
+  it("LB with no outgoing edges ⇒ LB_NO_TARGETS (D13)", () => {
+    expect(completenessNotices(model([client("c"), lb("lb")], [e("c", "lb")]))).toMatchObject([
+      { code: "LB_NO_TARGETS", nodeIds: ["lb"] },
+    ]);
   });
 });

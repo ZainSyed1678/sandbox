@@ -36,3 +36,19 @@ export function topoOrder(nodeIds: string[], edges: Edge[]): TopoResult {
 
 /** Plain code-unit comparison: identical on every machine, unlike localeCompare. */
 export const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Breadth-first search: every node reachable from `starts` along edges that pass `follow`. */
+export function reachable(starts: Iterable<string>, edges: Edge[], follow: (edge: Edge) => boolean = () => true): Set<string> {
+  const reached = new Set(starts);
+  const queue = [...reached];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const edge of edges) {
+      if (edge.source === id && follow(edge) && !reached.has(edge.target)) {
+        reached.add(edge.target);
+        queue.push(edge.target);
+      }
+    }
+  }
+  return reached;
+}

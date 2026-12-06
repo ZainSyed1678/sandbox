@@ -3,11 +3,18 @@ import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
 
 const node = {
-  client: (id: string, userShare = 1) => ({ id, type: "client", params: { userShare, requestsPerUserPerMin: 6, readRatio: 0.8 } }),
+  client: (id: string, userShare = 1, readRatio = 0.8) => ({ id, type: "client", params: { userShare, requestsPerUserPerMin: 6, readRatio } }),
+  lb: (id: string) => ({ id, type: "lb", params: { instances: 1, size: "M" } }),
   api: (id: string) => ({ id, type: "api", params: { instances: 1, size: "M" } }),
   sql: (id: string) => ({ id, type: "sql", params: { size: "M" } }),
 };
-const edge = (source: string, target: string, id = `${source}->${target}`, ratio: unknown = 1) => ({ id, source, target, ratio });
+const edge = (source: string, target: string, id = `${source}->${target}`, ratio: unknown = 1, carries = "both") => ({
+  id,
+  source,
+  target,
+  ratio,
+  carries,
+});
 
 /** Runs stages 1–2 then stage 3, returning all errors. */
 function errors(nodes: unknown[], edges: unknown[], totalUsers = 1000) {
@@ -78,5 +85,40 @@ describe("D11 validateStructure (stage 3)", () => {
     const nodes = [...skeletonNodes(), node.api("api")]; // duplicate
     const edges = [edge("client", "api", "e1", -1), edge("api", "db", "e2"), edge("api", "ghost", "e3")];
     expect(codes(nodes, edges).sort()).toEqual(["DANGLING_EDGE", "DUPLICATE_ID", "INVALID_FIELD"]);
+  });
+});
+
+describe("D13 LB routing validation (traffic-independent)", () => {
+  const lbGraph = (readRatio: number, lbEdges: unknown[], totalUsers = 1000) =>
+    errors([node.client("c", 1, readRatio), node.lb("lb"), node.api("a"), node.api("b")], [edge("c", "lb"), ...lbEdges], totalUsers);
+
+  it("reads-only path: LB with only read carriers and read-only clients ⇒ valid", () => {
+    expect(lbGraph(1, [edge("lb", "a", undefined, 1, "reads")])).toEqual([]);
+  });
+
+  it("writes can reach an LB with no write carrier ⇒ LB_ROUTING_INVALID, even at 0 users", () => {
+    for (const users of [1000, 0]) {
+      expect(lbGraph(0.8, [edge("lb", "a", undefined, 1, "reads")], users)).toMatchObject([
+        { code: "LB_ROUTING_INVALID", nodeIds: ["lb"] },
+      ]);
+    }
+  });
+
+  it("all weights 0 for a reachable class ⇒ LB_ROUTING_INVALID", () => {
+    expect(lbGraph(0.8, [edge("lb", "a", undefined, 0), edge("lb", "b", undefined, 0)]).map((e) => e.code)).toEqual([
+      "LB_ROUTING_INVALID",
+    ]);
+  });
+
+  it("writes filtered out upstream never reach the LB ⇒ read-only LB is valid", () => {
+    const errs = errors(
+      [node.client("c"), node.api("api"), node.lb("lb"), node.api("a"), node.sql("db")],
+      [edge("c", "api"), edge("api", "lb", undefined, 1, "reads"), edge("api", "db", undefined, 1, "writes"), edge("lb", "a", undefined, 1, "reads")],
+    );
+    expect(errs).toEqual([]);
+  });
+
+  it("LB with no outgoing edges is not an error (it's an LB_NO_TARGETS notice)", () => {
+    expect(lbGraph(0.8, [])).toEqual([]);
   });
 });

@@ -1,17 +1,20 @@
 import { accept } from "./accept";
-import type { Edge, Flow, ForwardResult } from "./types";
+import type { Edge, Flow, ForwardResult, PerClass } from "./types";
+
+const CLASSES = ["reads", "writes"] as const;
 
 /**
  * D1 + D2: walk nodes in topological order. Each node accepts min(offered, capacity),
- * then every outgoing edge carries accepted × ratio, per class.
+ * then every outgoing edge carries accepted × effectiveRatio, per class.
  *
  * Clients pass capacity = Infinity, so they accept all their demand (load 0, never output as ∞).
- * Nodes not in `order` (cycles) are skipped; M2 stops analysis before that can happen.
+ * Nodes not in `order` (cycles) are skipped; validation stops analysis before that can happen.
  */
 export function forwardPass(
   order: string[],
   capacity: Record<string, number>,
   edges: Edge[],
+  ratios: Record<string, PerClass<number>>,
   demand: Record<string, Flow>,
 ): ForwardResult {
   const offered: Record<string, Flow> = {};
@@ -25,11 +28,17 @@ export function forwardPass(
     // ponytail: scans all edges per node, O(nodes × edges); index by source if the M9 benchmark needs it.
     for (const edge of edges) {
       if (edge.source !== id) continue;
-      const out = { reads: acceptance.accepted.reads * edge.ratio, writes: acceptance.accepted.writes * edge.ratio };
-      result.edges[edge.id] = out;
-      offered[edge.target]!.reads += out.reads;
-      offered[edge.target]!.writes += out.writes;
+      const ratio = ratios[edge.id]!;
+      const traffic = { reads: acceptance.accepted.reads * ratio.reads, writes: acceptance.accepted.writes * ratio.writes };
+      const status = { reads: statusOf(edge, "reads", traffic.reads), writes: statusOf(edge, "writes", traffic.writes) };
+      result.edges[edge.id] = { traffic, effectiveRatio: ratio, status };
+      for (const k of CLASSES) offered[edge.target]![k] += traffic[k];
     }
   }
   return result;
+}
+
+function statusOf(edge: Edge, k: (typeof CLASSES)[number], traffic: number) {
+  if (edge.carries !== "both" && edge.carries !== k) return "filtered" as const;
+  return traffic > 0 ? ("active" as const) : ("idle" as const);
 }

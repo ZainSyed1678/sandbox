@@ -8,7 +8,7 @@ export interface Flow {
 }
 
 // Model types are inferred from the Zod schemas (D12a).
-export type { ClientParams, Edge, Model, ModelNode, Settings, Size } from "./schema";
+export type { Carries, ClientParams, Edge, Model, ModelNode, Settings, Size } from "./schema";
 
 /** D11: a validation error, warning or notice. UI, rules and tests match on `code`, never on `message`. */
 export interface Issue {
@@ -24,7 +24,9 @@ export interface Issue {
     | "EMPTY_CANVAS"
     | "NO_CLIENTS"
     | "CLIENT_NOT_CONNECTED"
-    | "UNREACHABLE_NODE";
+    | "UNREACHABLE_NODE"
+    | "LB_ROUTING_INVALID"
+    | "LB_NO_TARGETS";
   severity: "error" | "warning" | "notice";
   message: string;
   nodeIds: string[];
@@ -55,10 +57,19 @@ export interface NodeFlow extends Acceptance {
   offered: Flow;
 }
 
+/** D11: why a class does or doesn't flow on an edge. "targetDown" arrives with health checks (M8). */
+export type EdgeStatus = "active" | "filtered" | "idle";
+
+/** D11: per-edge result. */
+export interface EdgeResult {
+  traffic: Flow;
+  effectiveRatio: PerClass<number>;
+  status: PerClass<EdgeStatus>;
+}
+
 export interface ForwardResult {
   nodes: Record<string, NodeFlow>;
-  /** Traffic carried by each edge, by edge id. */
-  edges: Record<string, Flow>;
+  edges: Record<string, EdgeResult>;
 }
 
 /** D2: probability (0..1) that a request accepted into a node's subtree succeeds, per class. */
@@ -128,7 +139,7 @@ export interface AnalysisResult {
   notices: Issue[];
   warnings: Issue[];
   nodes: Record<string, NodeResult>;
-  edges: Record<string, Flow>;
+  edges: Record<string, EdgeResult>;
   clients: Record<string, Outcome & { demand: Flow }>;
   overall: Outcome;
 }

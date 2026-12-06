@@ -3,7 +3,7 @@ import { findCycle } from "./cycle";
 import { topoOrder } from "./order";
 import type { Edge } from "./types";
 
-const e = (source: string, target: string, id = `${source}->${target}`): Edge => ({ id, source, target, ratio: 1 });
+const e = (source: string, target: string, id = `${source}->${target}`): Edge => ({ id, source, target, ratio: 1, carries: "both" });
 
 /** Kahn first (as analyze will), then DFS on what Kahn could not process. */
 function cycleOf(nodes: string[], edges: Edge[]) {

@@ -10,7 +10,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M0: Repo, docs, tooling | ✅ Done (commit `f3507e4`) |
 | M1: Walking skeleton (Client → API → SQL DB) | ✅ Done |
 | M2: Validation and contract | ✅ Done |
-| M3: Fan-out and load balancer | ⬜ Next |
+| M3: Fan-out and load balancer | ✅ Done |
+| M4: Cache | ⬜ Next |
 
 ---
 
@@ -181,3 +182,67 @@ Goal: `analyze()` accepts untrusted input safely and returns `invalid` / `incomp
 ### M2 result
 116 tests across 11 files, typecheck clean. The engine now accepts untrusted input safely: every detectable error is reported once, half-built canvases still analyse, and every `null` carries a reason.
 **Deferred to later milestones (by design):** LB routing errors and edge routing statuses (M3), warnings list stays empty until features produce warnings (saturation, double-count, hidden bottleneck), `SavedDocument.version` check (M14).
+
+---
+
+## M3: Fan-out and load balancer
+
+Goal: multiple outgoing edges, the `carries` filter and per-class LB splitting (D1, D5, D13).
+
+**Decisions made at the start of M3 (recorded as D13):**
+- LB routing errors are checked by a traffic-independent "can this class reach this LB?" pass, so they never flicker with the users slider.
+- An LB with no outgoing edges gets a notice (`LB_NO_TARGETS`) and fails what it receives, instead of falsely reporting 100% success.
+
+**Planned steps**
+1. ✅ LB component, `carries` field, effective ratios
+2. ✅ Forward pass on effective ratios + edge routing statuses
+3. ✅ LB success rule (weighted average) + latency on effective ratios
+4. ✅ LB validation (D13) + `LB_NO_TARGETS`
+5. ✅ End-to-end golden tests, docs, commit M3
+
+### Step 1: Effective ratios (D1, D5) ✅
+- **Files:** `src/engine/effective.ts`, tests in `effective.test.ts` (8 passing). `schema.ts` gained the `lb` node type and `carries` (default `"both"`); `registry.ts` gained a provisional LB (5k/10k/20k rps per instance, 1 ms).
+- **What it does:** turns each edge's *configured* ratio into an *effective* ratio per class. It's computed once, and every pass (forward, success, latency) will use it.
+- **Concepts**
+  - *Configured vs effective:* the user sets weights (2, 1, 1); the engine derives shares (½, ¼, ¼). Only the configured value is stored, so there's no derived state to drift.
+  - *One rule, three cases:* filtered class ⇒ 0; LB ⇒ weight ÷ total weight for that class; anything else ⇒ the ratio itself (fan-out).
+  - *Per-class normalisation:* if one LB target only takes reads, writes are spread over the others. Each class is split over the edges that carry it.
+  - *Zero-weight guard:* an LB with no carrier for a class gives 0, not `NaN`. Validation (step 4) decides whether that's an error.
+
+### Step 2: Forward pass on effective ratios (D1, D5, D11) ✅
+- **Files:** `forward.ts` (new `ratios` parameter), `types.ts` (`EdgeResult`, `EdgeStatus`), `analyze.ts`, plus `test-helpers.ts` shared by three test files. 5 new tests in `forward.test.ts`.
+- **What it does:** traffic on each edge is now `accepted × effectiveRatio` per class, so LB splits and `carries` filters take effect. Each edge reports its traffic, effective ratio and a per-class status.
+- **Edge status, per class:** `filtered` (the edge doesn't carry this class), `active` (traffic > 0), `idle` (carried but nothing flows, e.g. 0 users). `targetDown` arrives with health checks in M8.
+- **Concepts**
+  - *Status per class, not per edge:* a reads-only edge is "active" for reads and "filtered" for writes at the same time; one status per edge couldn't say that.
+  - *Shared test helper:* three test files needed the same "effective ratios for a test graph" setup, so it lives in `test-helpers.ts` instead of being copied.
+- **Known inconsistency until step 3:** success and latency still read the *configured* ratio. *(Fixed in step 3.)*
+
+### Step 3: LB success and latency (D2, D4, D13) ✅
+- **Files:** `success.ts`, `latency.ts` (both now read effective ratios from the forward pass and take the set of LB ids), `analyze.ts`. 6 new tests.
+- **What it does:** all three passes now agree on effective ratios. LBs get their own success rule, and the D13 "no targets" behaviour falls out of the maths.
+- **Concepts**
+  - *Fan-out multiplies, LB averages:* fan-out means a request makes every call, so all must succeed (`Π s^ratio`). An LB sends each request to *one* target, so success is the share-weighted average (`Σ share × s`). Two targets at ½ / ½ with success 1.0 and 0.6 ⇒ 0.8.
+  - *Empty product vs empty sum:* with no outgoing edges, the fan-out product is 1 (a leaf succeeds) but the LB sum is 0 (traffic with nowhere to go fails). D13's rule needs no special case.
+  - *Unrouted share fails fast:* for latency, an LB adds `(1 − Σ shares) × fastFailMs`. Normally Σ = 1 and this adds nothing; with no targets Σ = 0 and every request costs a fast failure.
+  - *Filters keep classes apart:* a reads-only edge has write ratio 0, so `s^0 = 1` and `0 × L = 0`: write success and latency ignore it completely.
+
+### Step 4: LB validation (D13) ✅
+- **Files:** `structure.ts` (`LB_ROUTING_INVALID`), `completeness.ts` (`LB_NO_TARGETS`), `order.ts` (new shared `reachable()`). 7 new tests across three files.
+- **What it does:** rejects LBs that a class can reach but can't route (no carrier, or all weights 0), and adds a notice for LBs with no targets.
+- **Concepts**
+  - *Reachability per class:* reads start at clients with `readRatio > 0`, writes at clients with `readRatio < 1`, then follow only edges that carry that class with ratio > 0. `totalUsers`, shares and capacities are ignored, so the result depends on the drawing alone (D13).
+  - *Why that matters:* "writes reach this LB" is the same answer at 0 users and at 10M, so the error doesn't flicker as the slider moves.
+  - *Upstream filters count:* if an earlier edge only carries reads, writes never reach the LB, and a reads-only LB is valid. One test covers that.
+  - *Refactor on second use:* completeness (step 4 of M2) and LB validation both needed breadth-first search, so it became one `reachable(starts, edges, follow)` helper. The `follow` predicate is what makes the per-class version possible.
+
+### Step 5: End-to-end scenarios ✅
+- **File:** `src/engine/scenarios.test.ts` (4 passing). Every expected number was hand-calculated from the decisions before running, and all matched on the first run.
+- **Scenarios**
+  - *Classic 3-tier, APIs undersized:* 3,000 rps into 3 APIs of 500 rps ⇒ each drops half; success 0.5; latency ≈ 274 ms, flagged unreliable.
+  - *Same, APIs scaled ×3:* APIs are fine, but now the DB is at 150% ⇒ success ⅔; latency ≈ 686 ms. **Scaling one tier moves the bottleneck to the next**, which is the core lesson the product teaches, and the engine shows it.
+  - *Per-class routing:* LB sends reads to a read pool and writes to a write API; edge statuses show `filtered` / `active`.
+  - *Broken write route:* removing every write carrier from the LB makes the drawing invalid (D13).
+
+### M3 result
+146 tests across 13 files, typecheck clean. Roadmap acceptance for M3 is covered: D1 routing (pass-through, multiplier, independent fan-out, even/weighted LB, accepted-not-offered, ratio validation), D5 `carries` + per-class LB + missing-carrier error, D2 fan-out and LB success, D4 fan-out and LB latency. The cache routing test from D1 moves to M4 with the cache itself.
