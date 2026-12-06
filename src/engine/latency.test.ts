@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+import { forwardPass } from "./forward";
+import { latencyPass } from "./latency";
+import { topoOrder } from "./order";
+import type { Edge, Flow } from "./types";
+
+const e = (source: string, target: string, ratio = 1): Edge => ({ id: `${source}->${target}`, source, target, ratio });
+
+function run(
+  capacity: Record<string, number>,
+  baseMs: Record<string, number>,
+  edges: Edge[],
+  demand: Record<string, Flow>,
+  settings = { hopMs: 1, fastFailMs: 1 },
+) {
+  const { order } = topoOrder(Object.keys(capacity), edges);
+  const fwd = forwardPass(order, capacity, edges, demand);
+  return latencyPass(order, fwd, baseMs, edges, settings);
+}
+
+/** Client (100 rps, 80/20) → API (S = 5) → DB (S = dbMs). */
+const skeleton = (apiCap: number, dbCap: number, dbMs = 10, ratio = 1, settings?: { hopMs: number; fastFailMs: number }) =>
+  run(
+    { client: Infinity, api: apiCap, db: dbCap },
+    { client: 0, api: 5, db: dbMs },
+    [e("client", "api"), e("api", "db", ratio)],
+    { client: { reads: 80, writes: 20 } },
+    settings,
+  );
+
+/** One node with S = 10, fed `offered` rps (all reads). */
+const single = (capacity: number, offered = 100) =>
+  run({ client: Infinity, n: capacity }, { client: 0, n: 10 }, [e("client", "n")], { client: { reads: offered, writes: 0 } }).n!;
+
+describe("D4 per-node latency", () => {
+  it("idle node: W = S, p50 = S·ln2, p95 = S·ln20", () => {
+    const n = run({ n: 1000 }, { n: 10 }, [], {}).n!;
+    expect(n.meanMs).toBe(10);
+    expect(n.p50Ms).toBeCloseTo(6.931, 3);
+    expect(n.p95Ms).toBeCloseTo(29.957, 3);
+  });
+
+  it("utilization 0.5 ⇒ W = 2S", () => {
+    expect(single(200).meanMs).toBeCloseTo(20);
+  });
+
+  it("saturated (load ≥ 100%) ⇒ W capped at 100·S, flagged, no percentiles", () => {
+    const n = single(50);
+    expect(n.meanMs).toBeCloseTo(1000);
+    expect(n.saturated).toBe(true);
+    expect(n.p50Ms).toBeNull();
+    expect(n.p95Ms).toBeNull();
+  });
+
+  it("saturation threshold: load 0.99 ⇒ saturated, 0.98 ⇒ stable", () => {
+    expect(single(100, 99).saturated).toBe(true);
+    const stable = single(100, 98);
+    expect(stable.saturated).toBe(false);
+    expect(stable.p95Ms).not.toBeNull();
+  });
+});
+
+describe("D4 end-to-end latency", () => {
+  it("chain: API (5) → DB (10), hop 1 ⇒ L_API = 16, client = 17", () => {
+    const l = skeleton(1e9, 1e9);
+    expect(l.api!.endToEndMs.reads).toBeCloseTo(16, 3);
+    expect(l.client!.endToEndMs.reads).toBeCloseTo(17, 3);
+    expect(l.client!.endToEndMs.writes).toBeCloseTo(17, 3);
+  });
+
+  it("fan-out: ratio 3 ⇒ 5 + 3 × (1 + 10) = 38 (sequential calls)", () => {
+    expect(skeleton(1e9, 1e9, 10, 3).api!.endToEndMs.reads).toBeCloseTo(38, 3);
+  });
+
+  it("partial drop: DB d = 0.5 with W = 20 ⇒ L' = 0.5·20 + 0.5·1 = 10.5, L_API = 16.5", () => {
+    // DB offered 100, capacity 50 ⇒ d = 0.5, saturated ⇒ W = 100 × 0.2 = 20
+    const l = skeleton(1e9, 50, 0.2);
+    expect(l.db!.meanMs).toBeCloseTo(20);
+    expect(l.api!.endToEndMs.reads).toBeCloseTo(16.5);
+  });
+
+  it("down DB ⇒ calls fail fast: L_API = 5 + 1 + fastFail", () => {
+    expect(skeleton(1e9, 0).api!.endToEndMs.reads).toBeCloseTo(7, 3);
+    expect(skeleton(1e9, 0, 10, 1, { hopMs: 1, fastFailMs: 3 }).api!.endToEndMs.reads).toBeCloseTo(9, 3);
+  });
+
+  it("saturated DB with traffic ⇒ API and client flagged unreliable", () => {
+    const l = skeleton(1e9, 50);
+    expect(l.api!.unreliable).toEqual({ reads: true, writes: true });
+    expect(l.client!.unreliable).toEqual({ reads: true, writes: true });
+  });
+
+  it("healthy chain ⇒ not unreliable", () => {
+    expect(skeleton(1e9, 1e9).client!.unreliable).toEqual({ reads: false, writes: false });
+  });
+
+  it("saturated node on a zero-traffic branch does not flag the caller", () => {
+    // c2 saturates the DB; api1 → db has ratio 0, so api1 sends it nothing.
+    const l = run(
+      { c1: Infinity, c2: Infinity, api1: 1e9, db: 50 },
+      { c1: 0, c2: 0, api1: 5, db: 10 },
+      [e("c1", "api1"), e("api1", "db", 0), e("c2", "db")],
+      { c1: { reads: 10, writes: 0 }, c2: { reads: 100, writes: 0 } },
+    );
+    expect(l.db!.saturated).toBe(true);
+    expect(l.api1!.unreliable.reads).toBe(false);
+    expect(l.c2!.unreliable.reads).toBe(true);
+  });
+});

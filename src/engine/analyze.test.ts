@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import { analyze } from "./analyze";
+import type { Edge, Model, ModelNode } from "./types";
+
+// Numbers below are hand-calculated from the PROVISIONAL registry:
+// api: M = 500 rps/instance, S = 250, base 5 ms;  sql: M = 1000 ops/s, L = 2000, base 10 ms.
+
+const e = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1 });
+const client = (id: string, userShare = 1, requestsPerUserPerMin = 6, readRatio = 0.8): ModelNode => ({
+  id,
+  type: "client",
+  params: { userShare, requestsPerUserPerMin, readRatio },
+});
+
+function skeleton(totalUsers: number): Model {
+  return {
+    settings: { totalUsers, hopMs: 1, fastFailMs: 1 },
+    nodes: [client("client"), { id: "api", type: "api", params: { instances: 1, size: "M" } }, { id: "db", type: "sql", params: { size: "M" } }],
+    edges: [e("client", "api"), e("api", "db")],
+  };
+}
+
+describe("analyze: Client → API → SQL DB", () => {
+  it("healthy: 1,000 users ⇒ 100 rps, everything succeeds, L = 19.36 ms", () => {
+    const r = analyze(skeleton(1000));
+    // api ρ = 100/500 = 0.2 ⇒ W = 5/0.8 = 6.25; db ρ = 0.1 ⇒ W = 10/0.9 = 11.11
+    // L_api = 6.25 + 1 + 11.11 = 18.36; client adds one hop ⇒ 19.36
+    expect(r.status).toBe("ok");
+    expect(r.clients.client!.demand.reads).toBeCloseTo(80);
+    expect(r.clients.client!.demand.writes).toBeCloseTo(20); // 100 × (1 − 0.8) = 19.999…96 in floating point
+    expect(r.nodes.api!.utilization).toBeCloseTo(0.2);
+    expect(r.nodes.db!.latency.meanMs).toBeCloseTo(11.111, 3);
+    expect(r.overall.successCombined).toBe(1);
+    expect(r.overall.latencyCombinedMs).toBeCloseTo(19.361, 3);
+    expect(r.overall.unreliable).toBe(false);
+  });
+
+  it("overloaded API: 10,000 users ⇒ half the requests fail, latency flagged unreliable", () => {
+    const r = analyze(skeleton(10_000));
+    // 1000 rps into a 500 rps API ⇒ d = 0.5, saturated ⇒ W = 5/0.01 = 500
+    // db receives 500 ⇒ ρ 0.5 ⇒ W = 20;  L_api = 500 + 1 + 20 = 521
+    // client: half its requests are dropped at the API and fail fast (1 ms):
+    //   L' = 0.5 × 521 + 0.5 × 1 = 261;  L_client = 1 (hop) + 261 = 262
+    expect(r.nodes.api!.offeredLoad).toBeCloseTo(2);
+    expect(r.nodes.db!.offered.reads + r.nodes.db!.offered.writes).toBeCloseTo(500);
+    expect(r.overall.successCombined).toBeCloseTo(0.5);
+    expect(r.overall.latencyCombinedMs).toBeCloseTo(262);
+    expect(r.overall.unreliable).toBe(true);
+  });
+
+  it("overall success is weighted by demand, separately per class", () => {
+    // a: 9,000 users × 6 rpm = 900 rps, all reads, healthy path.
+    // b: 1,000 users × 30 rpm = 500 rps, all writes, API capacity 250 ⇒ success 0.5.
+    const model: Model = {
+      settings: { totalUsers: 10_000, hopMs: 1, fastFailMs: 1 },
+      nodes: [
+        client("a", 9, 6, 1),
+        client("b", 1, 30, 0),
+        { id: "api1", type: "api", params: { instances: 2, size: "M" } },
+        { id: "api2", type: "api", params: { instances: 1, size: "S" } },
+        { id: "db1", type: "sql", params: { size: "L" } },
+        { id: "db2", type: "sql", params: { size: "L" } },
+      ],
+      edges: [e("a", "api1"), e("api1", "db1"), e("b", "api2"), e("api2", "db2")],
+    };
+    const r = analyze(model);
+    expect(r.overall.success.reads).toBe(1);
+    expect(r.overall.success.writes).toBeCloseTo(0.5);
+    expect(r.overall.successCombined).toBeCloseTo((900 * 1 + 500 * 0.5) / 1400); // 0.8214
+    expect(r.clients.a!.success.writes).toBeNull(); // a sends no writes
+  });
+
+  it("zero users ⇒ success and latency are null (not 100%), nodes idle", () => {
+    const r = analyze(skeleton(0));
+    expect(r.overall).toEqual({
+      success: { reads: null, writes: null },
+      successCombined: null,
+      latencyMs: { reads: null, writes: null },
+      latencyCombinedMs: null,
+      unreliable: false,
+    });
+    expect(r.nodes.api!.utilization).toBe(0);
+  });
+
+  it("does not mutate its input", () => {
+    const model = skeleton(10_000);
+    const before = structuredClone(model);
+    analyze(model);
+    expect(model).toEqual(before);
+  });
+
+  it.each([0, 1000, 10_000])("output is finite and JSON-serialisable (%i users)", (users) => {
+    const r = analyze(skeleton(users));
+    expect(JSON.parse(JSON.stringify(r))).toEqual(r); // Infinity/NaN would become null and fail
+  });
+});

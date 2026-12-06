@@ -6,6 +6,7 @@ A learning tool: students design architectures on a canvas and get instant capac
 - `docs/DECISIONS.md`: engine maths and edge cases (D1–D11). **Follow it exactly. If code and a decision disagree, stop and ask.**
 - `docs/ARCHITECTURE.md`: map of the engine pipeline and invariants.
 - `docs/ROADMAP.md`: milestones and acceptance criteria. Work only on the current milestone.
+- `documentation.md`: progress log. **Update it after every step.**
 - `SPEC.md`: original product vision; superseded wherever DECISIONS.md is more specific.
 
 ## Commands
@@ -18,7 +19,7 @@ A learning tool: students design architectures on a canvas and get instant capac
 - Frontend (Next.js + React Flow) arrives in Phase 2. Nothing in the engine may depend on it.
 
 ## How we work
-- **The user implements the core engine logic.** Claude explains the concept, writes the failing tests and the type scaffolding, reviews the user's code, and only writes engine logic when explicitly asked.
+- **Claude writes the engine logic; the user reviews it.** For each step: explain the concept, write tests first, implement, show green output, then walk through the code so the user can review and question it. Keep steps small enough to review in one sitting.
 - One milestone at a time: tests green → typecheck clean → review → one commit → next.
 - Golden tests use hand-calculated numbers from DECISIONS.md; never "fix" a test to match the code.
 - Simplest code that satisfies the decisions. No abstractions for future components, no speculative config (Ponytail / Karpathy).

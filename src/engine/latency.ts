@@ -1,0 +1,56 @@
+import type { Edge, ForwardResult, LatencySettings, NodeLatency, PerClass } from "./types";
+
+const RHO_CAP = 0.99; // D4 display cap: W ≤ 100 × S
+const CLASSES = ["reads", "writes"] as const;
+
+/**
+ * D4: per-node M/M/1 latency, then a backward pass (reverse topological order) per class:
+ *
+ *   W   = S / (1 − min(ρ, 0.99))                      ρ = actual utilization
+ *   L'c = (1 − d_c) × L_c + d_c × fastFailMs          a dropped call fails fast
+ *   L_n = W_n + Σ over outgoing edges: ratio × (hopMs + L'_child)
+ *
+ * Educational approximation: Poisson arrivals, exponential service, load spread evenly.
+ * Fan-out calls are sequential. ponytail: fastFailMs is global; per-node override comes with params (M2).
+ */
+export function latencyPass(
+  order: string[],
+  forward: ForwardResult,
+  baseMs: Record<string, number>,
+  edges: Edge[],
+  settings: LatencySettings,
+): Record<string, NodeLatency> {
+  const result: Record<string, NodeLatency> = {};
+
+  for (const id of [...order].reverse()) {
+    const node = forward.nodes[id]!;
+    const meanMs = baseMs[id]! / (1 - Math.min(node.utilization, RHO_CAP));
+    const down = node.dropFraction === 1; // only possible with capacity 0
+    const saturated = node.offeredLoad !== null && node.offeredLoad >= RHO_CAP;
+    const stable = !saturated && !down;
+
+    const endToEndMs: PerClass<number> = { reads: meanMs, writes: meanMs };
+    const unreliable: PerClass<boolean> = { reads: saturated, writes: saturated };
+
+    for (const edge of edges) {
+      if (edge.source !== id) continue;
+      const child = result[edge.target]!; // reverse order ⇒ already computed
+      const d = forward.nodes[edge.target]!.dropFraction;
+      for (const k of CLASSES) {
+        const callMs = (1 - d) * child.endToEndMs[k] + d * settings.fastFailMs;
+        endToEndMs[k] += edge.ratio * (settings.hopMs + callMs);
+        if (forward.edges[edge.id]![k] > 0 && child.unreliable[k]) unreliable[k] = true;
+      }
+    }
+
+    result[id] = {
+      meanMs,
+      p50Ms: stable ? meanMs * Math.LN2 : null,
+      p95Ms: stable ? meanMs * Math.log(20) : null,
+      saturated,
+      endToEndMs,
+      unreliable,
+    };
+  }
+  return result;
+}

@@ -1,0 +1,96 @@
+import { clientDemand } from "./demand";
+import { forwardPass } from "./forward";
+import { latencyPass } from "./latency";
+import { topoOrder } from "./order";
+import { REGISTRY } from "./registry";
+import { successPass } from "./success";
+import type { ClientParams, Flow, Model, ModelNode, Outcome, PerClass, Result } from "./types";
+
+/**
+ * D11: the engine's single entry point. Pure: no I/O, no mutation, deterministic.
+ * M1 assumes a valid, acyclic model; validation and invalid/incomplete statuses arrive in M2.
+ */
+export function analyze(model: Model): Result {
+  const { settings, nodes, edges } = model;
+
+  const capacity: Record<string, number> = {};
+  const baseMs: Record<string, number> = {};
+  const clients: Record<string, ClientParams> = {};
+  for (const node of nodes) {
+    capacity[node.id] = capacityOf(node);
+    baseMs[node.id] = node.type === "client" ? 0 : REGISTRY[node.type].baseLatencyMs;
+    if (node.type === "client") clients[node.id] = node.params;
+  }
+
+  const demand = clientDemand(settings.totalUsers, clients);
+  const { order } = topoOrder(nodes.map((n) => n.id), edges);
+  const forward = forwardPass(order, capacity, edges, demand);
+  const success = successPass(order, forward.nodes, edges);
+  const latency = latencyPass(order, forward, baseMs, edges, settings);
+
+  const nodeResults: Result["nodes"] = {};
+  for (const id of order) {
+    nodeResults[id] = { ...forward.nodes[id]!, success: success[id]!, latency: latency[id]! };
+  }
+
+  const clientResults: Result["clients"] = {};
+  const everyone: Population[] = [];
+  for (const id of Object.keys(clients)) {
+    const pop = { demand: demand[id]!, success: success[id]!, latency: latency[id]!.endToEndMs, unreliable: latency[id]!.unreliable };
+    clientResults[id] = { demand: pop.demand, ...outcome([pop]) };
+    everyone.push(pop);
+  }
+
+  return { status: "ok", nodes: nodeResults, edges: forward.edges, clients: clientResults, overall: outcome(everyone) };
+}
+
+function capacityOf(node: ModelNode): number {
+  switch (node.type) {
+    case "client":
+      return Infinity; // internal only: clients accept all their demand
+    case "api":
+      return node.params.instances * REGISTRY.api.capacityPerInstance[node.params.size];
+    case "sql":
+      return REGISTRY.sql.capacityPerInstance[node.params.size];
+  }
+}
+
+interface Population {
+  demand: Flow;
+  success: PerClass<number>;
+  latency: PerClass<number>;
+  unreliable: PerClass<boolean>;
+}
+
+/**
+ * D2/D4 aggregates: demand-weighted means, per class and combined.
+ * The population is all generated requests (failures included). No demand ⇒ null.
+ */
+function outcome(pops: Population[]): Outcome {
+  const mean = (pick: (p: Population) => [weight: number, value: number][]) => {
+    let weight = 0;
+    let total = 0;
+    for (const p of pops) {
+      for (const [w, v] of pick(p)) {
+        weight += w;
+        total += w * v;
+      }
+    }
+    return weight > 0 ? total / weight : null;
+  };
+  return {
+    success: {
+      reads: mean((p) => [[p.demand.reads, p.success.reads]]),
+      writes: mean((p) => [[p.demand.writes, p.success.writes]]),
+    },
+    successCombined: mean((p) => [[p.demand.reads, p.success.reads], [p.demand.writes, p.success.writes]]),
+    latencyMs: {
+      reads: mean((p) => [[p.demand.reads, p.latency.reads]]),
+      writes: mean((p) => [[p.demand.writes, p.latency.writes]]),
+    },
+    latencyCombinedMs: mean((p) => [[p.demand.reads, p.latency.reads], [p.demand.writes, p.latency.writes]]),
+    unreliable: pops.some(
+      (p) => (p.demand.reads > 0 && p.unreliable.reads) || (p.demand.writes > 0 && p.unreliable.writes),
+    ),
+  };
+}

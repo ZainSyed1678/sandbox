@@ -1,0 +1,38 @@
+import type { Edge, TopoResult } from "./types";
+
+/**
+ * D6 + D10: Kahn's algorithm. Among ready nodes, always take the smallest id,
+ * so the order never depends on how nodes/edges were inserted.
+ *
+ * Nodes left over are in a cycle or downstream of one (DFS extraction comes in M2).
+ * Assumes every edge endpoint is in nodeIds (M2 validation guarantees it).
+ */
+export function topoOrder(nodeIds: string[], edges: Edge[]): TopoResult {
+  const inDegree = new Map(nodeIds.map((id) => [id, 0]));
+  const children = new Map(nodeIds.map((id) => [id, [] as string[]]));
+  for (const { source, target } of edges) {
+    inDegree.set(target, inDegree.get(target)! + 1);
+    children.get(source)!.push(target);
+  }
+
+  const ready = nodeIds.filter((id) => inDegree.get(id) === 0);
+  const order: string[] = [];
+
+  while (ready.length > 0) {
+    // ponytail: re-sort each pop is O(n² log n); fine for ≤ 200 nodes, use a heap if it shows up in the benchmark.
+    ready.sort(byId);
+    const id = ready.shift()!;
+    order.push(id);
+    for (const child of children.get(id)!) {
+      const left = inDegree.get(child)! - 1;
+      inDegree.set(child, left);
+      if (left === 0) ready.push(child);
+    }
+  }
+
+  const done = new Set(order);
+  return { order, unprocessed: nodeIds.filter((id) => !done.has(id)).sort(byId) };
+}
+
+/** Plain code-unit comparison: identical on every machine, unlike localeCompare. */
+const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
