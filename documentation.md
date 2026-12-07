@@ -21,7 +21,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M10b: SQL recommendation fix (D21) | ✅ Done (commit `9fe9365`) |
 | M11: CDN, API Gateway, Object Storage | ✅ Done (commit `d9acf47`) |
 | M12: Editor (Next.js, palette, pad, inspector) | ✅ Done (commit `715e45b`) |
-| M13: Live results | 🟡 Done, uncommitted |
+| M13: Live results | ✅ Done (commit `6622ef5`) |
+| M14: Persistence (autosave, import, export) | 🟡 Done, uncommitted |
 | UI mockup (throwaway) | ✅ Engineering Pad (commit `1c1470a`) |
 
 ---
@@ -773,3 +774,11 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - **Browser check (1440×900):** undersized 3-tier at 6,000 users shows exactly the tested verdict, working, fix ($340 ⇒ $440), SPOFs and cost; edge labels 600 / 600 / 500 req/s; typing 6000 keeps focus. Setting api1 to 2 instances ⇒ 100% succeed, 42 ms (hand check 1/0.94 + 5/0.4 + 10/0.4 + 3 ≈ 41.6), $440, api1 no longer a SPOF. Tied fan-out at 12,000 users with db1 large shows the grouped sentence and fix (+$200, $640 ⇒ $840). A cycle (api2 → lb1) shows the error, n/a in the top bar, and the two loop edges in red.
 - `npm test`: 333 passed, 24 files. `npm run typecheck`: clean. `npm run bench`: median 89.5–96.7 ms over three runs with the dev server running (engine unchanged; headroom under 100 ms is getting thin).
 - Not verified: screen-reader announcement of the verdict (`aria-live` set, not listened to), narrow screens, `npm run build`.
+
+## M14: Persistence
+- **Decisions (user):** load what the editor can draw (reject bad version, schema problems, duplicate ids, connections to missing components; load loops and routing mistakes, which then show as errors); add New design with a confirmation. Recorded as **D23**; ROADMAP M14 acceptance written.
+- **Tests first** (`src/store/document.test.ts`, 13; module missing before the code): document shape and JSON round-trip back into a store; NOT_JSON; UNSUPPORTED_VERSION (version 2, missing, an array); missing model; collect-all schema problems (non-integer replicas, unknown type, negative weight); duplicate id + dangling edge; no cascade from a node that failed the schema; a loop loads and analysis reports CYCLE; unknown keys stripped and `carries` defaulted; unplaced nodes go 240px below the lowest card, stray positions dropped; missing layout and zero zoom fall back; reset restores defaults. All passed on the first run.
+- **Code:** `src/store/document.ts` (`toDocument`, `parseDocument`, reusing the engine's `validateSchema` for D11 stages 1–2). Store gains `viewport`, `setViewport`, `load`, `reset` and a UI-only `problem`. `Persistence.tsx`: `Autosave` (reads `localStorage["sds:design"]` once, then writes 400 ms after each change to the design or view) and the Export / Import / New design actions; the top bar has the three buttons; a banner lists every problem for a rejected file or save. The engine is unchanged.
+- **Browser check (1440×900):** a seeded save loads with its view (pan 120,200, zoom 0.9) and verdict; typing 4,000 users and zooming out are saved and survive a reload; Export produces `design.json` identical to the autosave (captured in the page, no download); New design (confirmation stubbed to yes in the test page) empties the pad and the save; importing the export restores the design, 4,000 users and the view; importing a broken file lists its four problems and leaves the design alone; a version 7 save on startup shows the banner, stays in storage, and is overwritten by the first change. No new console errors.
+- `npm test`: 346 passed, 25 files. `npm run typecheck`: clean. `npm run bench`: median 92.4 ms.
+- Not verified: the real file picker and the native confirmation dialog (both driven from the page in the test), a real download, `localStorage` full or disabled (writes would throw; not handled), `npm run build`.

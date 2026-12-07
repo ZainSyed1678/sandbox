@@ -3,6 +3,7 @@
 import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { latencyText, num, share, total, usd } from "./describe";
 import { NumberInput } from "./Inspector";
+import { useDocumentActions } from "./Persistence";
 
 /** 1,234 ⇒ 1,200: two significant figures, so the slider lands on round numbers. */
 const nice = (x: number) => {
@@ -11,7 +12,9 @@ const nice = (x: number) => {
 };
 const setUsers = (totalUsers: number) => designStore.setState((s) => ({ settings: { ...s.settings, totalUsers } }));
 
-/** Scenario bar: users (log slider from 100 to 10 million, plus an exact box) and the three headline results. */
+const button = "h-[30px] rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink";
+
+/** Scenario bar: users (log slider from 100 to 10 million, plus an exact box), the design file actions, and the three headline results. */
 export function TopBar() {
   const users = useDesign((s) => s.settings.totalUsers);
   const { result } = useAnalysis();
@@ -19,6 +22,7 @@ export function TopBar() {
   const demand = r ? Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0) : null;
   const s = r?.overall.successCombined ?? null;
   const latency = r ? latencyText(r.overall) : "n/a";
+  const { exportDesign, importFile, newDesign } = useDocumentActions();
 
   return (
     <header className="flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
@@ -46,6 +50,23 @@ export function TopBar() {
             className="h-[30px] w-[104px] rounded-sheet border border-pencil bg-sheet px-2 text-right font-figures text-[14px] font-semibold text-ink hover:border-ink"
           />
           {demand !== null && <span className="fig text-ink">= {num(demand)} req/s</span>}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" className={button} onClick={newDesign}>New design</button>
+          <label className={`${button} flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-pen`}>
+            Import
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = ""; // the same file can be picked again
+                if (file) void importFile(file);
+              }}
+            />
+          </label>
+          <button type="button" className={button} onClick={exportDesign}>Export</button>
         </div>
       </div>
       <div className="flex w-[360px] flex-none items-center justify-between border-l border-rule px-5" aria-label="Result">

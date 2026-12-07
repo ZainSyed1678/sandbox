@@ -935,3 +935,26 @@ D8's limitations stand: no geography for the CDN, no auth/routing/throttling for
   - API Gateway: client → gateway → API → DB; gateway load, latency and cost; an undersized gateway becomes the bottleneck with an instances recommendation.
   - Object Storage: as a leaf; an edge out of it is `EDGE_OUT_OF_STORE`.
 - Behaviour parity: a CDN with the same capacity, latency and hit rate as a Cache yields the same flows (checked through the behaviour, not by duplicating numbers).
+
+---
+
+## D23 — Saved documents: autosave, import, export
+
+**Status:** Accepted (implements D11b and the D12a `version` check; M14)
+
+### (a) Document
+`{ version: 1, model: { settings, nodes, edges }, layout: { positions: { [nodeId]: { x, y } }, viewport: { x, y, zoom } | null } }` (D11b). Export writes exactly this as JSON. Autosave keeps the same document in `localStorage`; analysis never reads `layout`.
+
+### (b) What loads (user decision: load what the editor can draw)
+A document is **rejected**, with every problem listed, when any of these holds:
+- not JSON, not an object, `version` missing or not 1 (`UNSUPPORTED_VERSION`), `model` missing (`INVALID_FIELD`);
+- any D11 stage 1–2 schema issue from `validateSchema` (bad field, wrong type, out of range, unknown component type); a rejected node or edge is never dropped silently;
+- duplicate node or edge ids (`DUPLICATE_ID`) or an edge to a missing node (`DANGLING_EDGE`): the editor cannot draw these.
+
+Everything else **loads**, including designs that analysis reports as invalid for structural reasons (cycles, LB/DNS/queue routing, edges into a client or out of a store). They appear exactly as a hand-drawn mistake would: errors in the panel, offending edges in red. So autosave never loses a half-finished design.
+
+### (c) Details
+- Unknown keys are stripped (D12a); schema defaults apply (e.g. `carries: "both"`).
+- A node without a saved position is placed on the 20px grid in a row below the others; positions for unknown ids are dropped. A missing or malformed `viewport` falls back to the default view.
+- Autosave writes after every change (debounced), never before the saved design has been read. If the saved design is rejected, the editor starts empty, says why, and does not overwrite it until the user changes something.
+- **New design** (after a confirmation) clears the model and layout and resets settings to defaults.

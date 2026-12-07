@@ -20,6 +20,7 @@ import { ComponentNode, type CardNode } from "./ComponentNode";
 import { num, total } from "./describe";
 import { Inspector } from "./Inspector";
 import { DRAG_TYPE, Palette } from "./Palette";
+import { Autosave } from "./Persistence";
 import { TopBar } from "./TopBar";
 
 const nodeTypes = { component: ComponentNode };
@@ -122,6 +123,7 @@ function Canvas() {
           if (source && target) designStore.getState().connect(source, target);
         }}
         onPaneClick={() => designStore.getState().select(null)}
+        onMoveEnd={(_, viewport) => designStore.getState().setViewport(viewport)}
         connectionLineComponent={ConnectionLine}
         forceColorMode="light"
         snapToGrid
@@ -142,6 +144,7 @@ function Canvas() {
           <span>bar runs 0–200%, ticks at 70% and 100%</span>
         </div>
       )}
+      <ProblemBanner />
       {nodes.length === 0 && (
         <p className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto max-w-[360px] -translate-y-1/2 border border-rule bg-pad-raised px-4 py-3 text-center text-pencil">
           Start with a Client from the palette, then add what it talks to.
@@ -165,6 +168,7 @@ export function Editor() {
         </main>
       </div>
       <AddAtCentre register={setCanvasApi} />
+      <Autosave />
     </ReactFlowProvider>
   );
 }
@@ -182,4 +186,23 @@ function AddAtCentre({ register }: { register: (fn: (type: NodeType) => void) =>
     });
   }, [register, screenToFlowPosition]);
   return null;
+}
+
+/** Why a saved or imported design couldn't be opened (D23b), every problem listed. */
+function ProblemBanner() {
+  const problem = useDesign((s) => s.problem);
+  if (!problem) return null;
+  return (
+    <div role="alert" className="absolute inset-x-5 top-4 z-10 flex items-start gap-4 rounded-sheet border border-hot bg-hot-soft px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">{problem.title}</p>
+        <ul className="mt-1 max-h-[160px] overflow-auto text-[13px]">
+          {problem.errors.map((e, i) => <li key={i}>{e}</li>)}
+        </ul>
+      </div>
+      <button type="button" onClick={() => designStore.getState().setProblem(null)} className="h-[30px] rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold hover:border-ink">
+        Dismiss
+      </button>
+    </div>
+  );
 }

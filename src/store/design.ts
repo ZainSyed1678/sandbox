@@ -7,6 +7,11 @@ export interface Point {
   y: number;
 }
 export type Selection = { kind: "node" | "edge"; id: string } | null;
+export interface Viewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
 
 /** Short id prefixes; an id is prefix + the lowest free number ("api1", "db2"). */
 export const ID_PREFIX: Record<NodeType, string> = {
@@ -48,7 +53,11 @@ export interface DesignState {
   edges: Edge[];
   /** Canvas only; never part of the engine model. */
   positions: Record<string, Point>;
+  /** Canvas pan and zoom; null ⇒ React Flow's default view. */
+  viewport: Viewport | null;
   selected: Selection;
+  /** A design that couldn't be loaded or imported, and why. UI state; never saved. */
+  problem: { title: string; errors: string[] } | null;
   addNode: (type: NodeType, at: Point) => string;
   moveNode: (id: string, to: Point) => void;
   updateNode: (id: string, patch: Record<string, number | string>) => void;
@@ -58,15 +67,25 @@ export interface DesignState {
   updateEdge: (id: string, patch: { ratio?: number; carries?: Carries }) => void;
   deleteEdge: (id: string) => void;
   select: (selection: Selection) => void;
+  setViewport: (viewport: Viewport) => void;
+  setProblem: (problem: DesignState["problem"]) => void;
+  /** Replace the whole design with a loaded document (D23). */
+  load: (doc: { model: Model; layout: { positions: Record<string, Point>; viewport: Viewport | null } }) => void;
+  /** New design: empty pad, default settings (D23c). */
+  reset: () => void;
 }
+
+const DEFAULT_SETTINGS: Settings = { totalUsers: 10_000, hopMs: 1, fastFailMs: 1 };
 
 export const createDesignStore = () =>
   createStore<DesignState>()((set, get) => ({
-    settings: { totalUsers: 10_000, hopMs: 1, fastFailMs: 1 },
+    settings: DEFAULT_SETTINGS,
     nodes: [],
     edges: [],
     positions: {},
+    viewport: null,
     selected: null,
+    problem: null,
 
     addNode: (type, at) => {
       const taken = new Set(get().nodes.map((n) => n.id));
@@ -101,6 +120,11 @@ export const createDesignStore = () =>
       set((s) => ({ edges: s.edges.filter((e) => e.id !== id), selected: s.selected?.id === id ? null : s.selected })),
 
     select: (selected) => set({ selected }),
+    setViewport: (viewport) => set({ viewport }),
+    setProblem: (problem) => set({ problem }),
+    load: ({ model, layout }) =>
+      set({ settings: model.settings, nodes: model.nodes, edges: model.edges, positions: layout.positions, viewport: layout.viewport, selected: null }),
+    reset: () => set({ settings: DEFAULT_SETTINGS, nodes: [], edges: [], positions: {}, viewport: null, selected: null }),
   }));
 
 /** The engine's view of the design: settings, nodes and edges only. */

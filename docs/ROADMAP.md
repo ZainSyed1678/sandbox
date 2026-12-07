@@ -76,6 +76,10 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
   - Right panel, one panel: nothing selected ⇒ verdict, working, fixes, single points of failure, cost, issues (an invalid design lists its errors instead); a component selected ⇒ its edit fields, then its traffic, time, fix and cost.
   - Accept: describe tests green; `npm run typecheck` clean; benchmark unchanged; checked in the browser on an undersized 3-tier, a tied fan-out and an invalid design.
 - **M14:** Persistence: localStorage autosave, JSON import/export (validated via the D11 schema).
+  - Saved document per D23: `src/store/document.ts` builds it from the store and parses it back (`version` check, D11 stage 1–2 via `validateSchema`, duplicate ids and missing endpoints rejected; loops and routing mistakes load). Tested first with Vitest.
+  - Autosave to `localStorage` (debounced; never before the saved design is read; a rejected save is reported and not overwritten until the next change). The viewport is saved with the layout.
+  - Top bar: Export (downloads `design.json`), Import (file picker; every problem listed if rejected), New design (after a confirmation).
+  - Accept: document tests green; `npm run typecheck` clean; benchmark unchanged; checked in the browser: reload keeps the design and view, export then import restores it, a broken file lists its problems, New design clears.
 - **M15:** Failure-injection controls, read-only/annotation canvas mode.
 
 ## Phase 3: Review and content
