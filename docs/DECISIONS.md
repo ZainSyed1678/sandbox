@@ -791,7 +791,7 @@ Top-level fields of a SQL node:
 ### (d) Recommendations
 - None when potential demand is 0 or nothing would change.
 - Instance-based nodes (api, lb, queue, worker, cache, nosql): `{ kind: "instances", current, needed, scaleDown }`; `scaleDown` ⇒ "capacity allows N instances; keep ≥ 2 for availability" (D10d).
-- SQL: `{ kind: "sql", size: { current, needed | null }, replicas: { current, needed | null } }`:
+- SQL: `{ kind: "sql", size: { current, needed | null }, replicas: { current, needed | null } }`. **The selection rule below is superseded by D21**; the shape stays:
   - R = 0: smallest size with `cap × τ ≥ D_reads + D_writes`. If one fits ⇒ size only (replicas unchanged). If none fits ⇒ size L and replicas from the formula below.
   - R > 0: smallest size with `cap × τ ≥ D_writes` (none ⇒ `null`, "needs write sharding, not modelled"); replicas from the formula using the recommended size (L if none fits).
   - Replicas (D10d): `R = ⌈D_reads / (τ·cap − D_w·replicationCost)⌉`; `τ·cap ≤ D_w·replicationCost` ⇒ `null`, "replicas can't keep up with replication: use a larger size".
@@ -853,3 +853,39 @@ Top-level fields of a SQL node:
 - Killing a node or a SQL primary leaves node and total cost unchanged.
 - DNS costs 5, client 0; an `incomplete` result still has cost.
 - Recommendation deltas: instances up, scale-down (negative), SQL size-only, SQL size + replicas, and `null` when no design fixes it.
+
+---
+
+## D21 — SQL recommendation: cheapest design that meets τ
+
+**Status:** Accepted (supersedes D19d's SQL selection rule; the result shape is unchanged)
+
+**Why:** D19d sized the primary for the writes first, then added replicas at that size, ignoring replica cost. On a database already at τ (L + 3 replicas, 2,400 r / 600 w) it suggested M + 24 replicas, +$3,400/mo. D20 gives prices, so the engine can compare options.
+
+### (a) Recommend only when over target
+Using potential demand `D_r`, `D_w` (D10a) and `cap = capacityPerInstance[size]`, the current design **meets τ** when:
+- R = 0: `D_r + D_w ≤ τ·cap`;
+- R > 0: `D_w ≤ τ·cap` and `D_r / R + D_w·replicationCost ≤ τ·cap`.
+
+Meets τ ⇒ no recommendation, even if a cheaper design exists. Spare replicas keep reads alive when the primary fails (D9), so cost alone never removes them.
+
+### (b) Otherwise, the cheapest feasible design
+For each size S, M, L, the fewest replicas that meet τ:
+- 0 if `D_r + D_w ≤ τ·cap`;
+- else `R = ⌈D_r / (τ·cap − D_w·replicationCost)⌉` (D10d) when `D_w ≤ τ·cap` and the room is > 0;
+- else the size is infeasible.
+
+Pick the feasible option with the lowest D20 cost `(1 + R) × price[size]`. Ties: fewer instances, then the smaller size.
+
+### (c) No feasible size
+- `D_w > τ·cap(L)` ⇒ size `null` ("needs write sharding, not modelled"), replicas `null`.
+- Otherwise (replication leaves no room at any size where everything doesn't fit) ⇒ size L, replicas `null` ("replicas can't keep up with replication").
+- `monthlyCostDeltaUsd` is `null` in both cases (D20e).
+
+### Tests required
+- Over target, R = 0: 800 r + 200 w on S ⇒ L, R 0 (+$300).
+- Over target, no size fits alone: 2,400 r + 600 w on M ⇒ L + 3 (+$1,400).
+- Already within target ⇒ no recommendation: 800 r + 200 w on M + 2; and the scaled 3-tier (L + 3 at 70%).
+- Cheapest beats smallest: a case where the smallest write-fitting size needs more total cost than a larger size.
+- Tie-break: equal cost ⇒ fewer instances.
+- Infeasible: writes over L ⇒ size and replicas null; replication cost too high ⇒ L, replicas null.

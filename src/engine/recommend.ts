@@ -20,11 +20,11 @@ export function replicasNeeded(reads: number, writes: number, replicationCost: n
 }
 
 /**
- * D10d + D19d. Sizes come from the registry; τ applies to every pool.
- *   R = 0: smallest size for reads + writes. None fits ⇒ L plus replicas.
- *   R > 0: smallest size for writes (none ⇒ null), then replicas at that size (L if none).
- * Returns null when nothing would change.
- * D20e: monthlyCostDeltaUsd = cost at the needed size and replicas − current cost; null when either is null.
+ * D21 (supersedes D19d's SQL rule). τ applies to every pool; D = potential demand.
+ *   Within target today ⇒ null (spare replicas keep reads alive when the primary fails).
+ *   Otherwise, per size: the fewest replicas that meet τ (0 if everything fits; D10d formula if the writes fit
+ *   and room is left), then the cheapest by D20 cost. Ties: fewer instances, then smaller size (SIZES order).
+ *   None feasible: writes over L ⇒ size null; else L with replicas null. Either way the cost delta is null.
  */
 export function sqlRecommendation(
   reads: number,
@@ -32,25 +32,26 @@ export function sqlRecommendation(
   { size, readReplicas, replicationCost }: { size: Size; readReplicas: number; replicationCost: number },
   target: number,
 ): Recommendation | null {
-  const capacity = (s: Size) => REGISTRY.sql.capacityPerInstance[s];
-  const fits = (demand: number) => SIZES.find((s) => capacity(s) * target >= demand) ?? null;
+  const room = (s: Size) => target * REGISTRY.sql.capacityPerInstance[s];
+  const meets = (s: Size, r: number) =>
+    r === 0 ? reads + writes <= room(s) : writes <= room(s) && reads / r + writes * replicationCost <= room(s);
+  if (meets(size, readReplicas)) return null;
 
-  let needed: { size: Size | null; replicas: number | null };
-  if (readReplicas === 0) {
-    const s = fits(reads + writes);
-    needed = s ? { size: s, replicas: 0 } : { size: "L", replicas: replicasNeeded(reads, writes, replicationCost, capacity("L"), target) };
-  } else {
-    const s = fits(writes);
-    needed = { size: s, replicas: replicasNeeded(reads, writes, replicationCost, capacity(s ?? "L"), target) };
+  let best: { size: Size; replicas: number } | null = null;
+  for (const s of SIZES) {
+    const replicas = reads + writes <= room(s) ? 0 : writes <= room(s) ? replicasNeeded(reads, writes, replicationCost, REGISTRY.sql.capacityPerInstance[s], target) : null;
+    if (replicas === null) continue;
+    const cost = sqlCost(s, replicas);
+    const bestCost = best && sqlCost(best.size, best.replicas);
+    if (!best || cost < bestCost! || (cost === bestCost && replicas < best.replicas)) best = { size: s, replicas };
   }
-  if (needed.size === size && needed.replicas === readReplicas) return null;
-  const monthlyCostDeltaUsd =
-    needed.size === null || needed.replicas === null ? null : sqlCost(needed.size, needed.replicas) - sqlCost(size, readReplicas);
+
+  const needed = best ?? { size: writes > room("L") ? null : ("L" as Size), replicas: null };
   return {
     kind: "sql",
     size: { current: size, needed: needed.size },
     replicas: { current: readReplicas, needed: needed.replicas },
-    monthlyCostDeltaUsd,
+    monthlyCostDeltaUsd: best ? sqlCost(best.size, best.replicas) - sqlCost(size, readReplicas) : null,
   };
 }
 

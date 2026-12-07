@@ -29,9 +29,12 @@ describe("D10d formulas", () => {
   });
 });
 
-describe("D19d SQL recommendation", () => {
-  it("R = 0 sizes for reads + writes: 800 + 200 needs cap ≥ 1,429 ⇒ L", () => {
-    expect(sqlRecommendation(800, 200, { size: "S", readReplicas: 0, replicationCost: 1 }, 0.7)).toEqual({
+describe("D21 SQL recommendation: cheapest design that meets τ", () => {
+  // τ = 0.7 ⇒ τ·cap: S 350, M 700, L 1,400. Cost (1 + R) × price: S 100, M 200, L 400.
+  const db = (size: "S" | "M" | "L", readReplicas: number, replicationCost = 1) => ({ size, readReplicas, replicationCost });
+
+  it("over target, R = 0: 800 r + 200 w on S ⇒ L alone is cheapest ($400 vs M + 2 $600, S + 6 $700)", () => {
+    expect(sqlRecommendation(800, 200, db("S", 0), 0.7)).toEqual({
       kind: "sql",
       size: { current: "S", needed: "L" },
       replicas: { current: 0, needed: 0 },
@@ -39,18 +42,8 @@ describe("D19d SQL recommendation", () => {
     });
   });
 
-  it("R > 0 sizes the primary for writes only: 200 w ⇒ S; replicas from the formula at S", () => {
-    // replicas: ⌈800 / (350 − 200)⌉ = ⌈5.33⌉ = 6
-    expect(sqlRecommendation(800, 200, { size: "M", readReplicas: 2, replicationCost: 1 }, 0.7)).toEqual({
-      kind: "sql",
-      size: { current: "M", needed: "S" },
-      replicas: { current: 2, needed: 6 },
-      monthlyCostDeltaUsd: 100, // 7 × 100 − 3 × 200
-    });
-  });
-
-  it("R = 0 and no size fits ⇒ size L plus replicas: 2400 r + 600 w ⇒ ⌈2400 / (1400 − 600)⌉ = 3", () => {
-    expect(sqlRecommendation(2400, 600, { size: "M", readReplicas: 0, replicationCost: 1 }, 0.7)).toEqual({
+  it("over target, nothing fits alone: 2,400 r + 600 w on M ⇒ L + ⌈2400 / (1400 − 600)⌉ = 3 ($1,600 vs M + 24 $5,000)", () => {
+    expect(sqlRecommendation(2400, 600, db("M", 0), 0.7)).toEqual({
       kind: "sql",
       size: { current: "M", needed: "L" },
       replicas: { current: 0, needed: 3 },
@@ -58,29 +51,60 @@ describe("D19d SQL recommendation", () => {
     });
   });
 
-  it("R > 0 and writes exceed the largest primary ⇒ size null (write sharding); replicas at L", () => {
-    // 1,500 writes > L × 0.7 = 1,400. Replicas at L: 1,400 − 1,500 < 0 ⇒ null.
-    expect(sqlRecommendation(500, 1500, { size: "L", readReplicas: 2, replicationCost: 1 }, 0.7)).toEqual({
+  it("cheapest beats smallest: 2,400 r + 600 w on M + 1 ⇒ L + 3, not D19d's M + 24", () => {
+    // Current M + 1: 2400 / 1 + 600 = 3,000 > 700 ⇒ over target. M + 24 costs $5,000; L + 3 costs $1,600.
+    expect(sqlRecommendation(2400, 600, db("M", 1), 0.7)).toEqual({
       kind: "sql",
-      size: { current: "L", needed: null },
-      replicas: { current: 2, needed: null },
-      monthlyCostDeltaUsd: null, // no design fixes it (D20e)
+      size: { current: "M", needed: "L" },
+      replicas: { current: 1, needed: 3 },
+      monthlyCostDeltaUsd: 1200, // 1,600 − 2 × 200
     });
   });
 
-  it("size fits but replicas can't keep up (replicationCost 2) ⇒ delta null", () => {
-    // 300 w: S (350) fits. Replicas at S: 350 − 300 × 2 < 0 ⇒ null.
-    expect(sqlRecommendation(100, 300, { size: "M", readReplicas: 1, replicationCost: 2 }, 0.7)).toEqual({
+  it("within target ⇒ no recommendation, even though L alone would be cheaper: 800 r + 200 w on M + 2", () => {
+    // Primary 200 ≤ 700; each replica 800 / 2 + 200 = 600 ≤ 700.
+    expect(sqlRecommendation(800, 200, db("M", 2), 0.7)).toBeNull();
+  });
+
+  it("within target at the boundary ⇒ no recommendation: the scaled 3-tier, L + 3 with 2,400 r + 600 w", () => {
+    // Each replica 2400 / 3 + 600 = 1,400 = τ·cap. (D19d suggested M + 24, +$3,400.)
+    expect(sqlRecommendation(2400, 600, db("L", 3), 0.7)).toBeNull();
+  });
+
+  it("within target with R = 0 ⇒ no recommendation: 200 r + 500 w on M + 1", () => {
+    // Primary 500 ≤ 700; replica 200 + 500 = 700 ≤ 700.
+    expect(sqlRecommendation(200, 500, db("M", 1), 0.7)).toBeNull();
+  });
+
+  it("tie on cost ⇒ fewer instances: S + 1 and M alone both cost $200; M alone wins", () => {
+    // 200 r + 200 w, replicationCost 0.5, current S alone: 400 > 350 ⇒ over.
+    // S + 1: ⌈200 / (350 − 100)⌉ = 1 ⇒ $200, 2 instances. M alone: 400 ≤ 700 ⇒ $200, 1 instance.
+    expect(sqlRecommendation(200, 200, db("S", 0, 0.5), 0.7)).toEqual({
       kind: "sql",
-      size: { current: "M", needed: "S" },
-      replicas: { current: 1, needed: null },
+      size: { current: "S", needed: "M" },
+      replicas: { current: 0, needed: 0 },
+      monthlyCostDeltaUsd: 100,
+    });
+  });
+
+  it("writes exceed L ⇒ size and replicas null (write sharding), delta null", () => {
+    // 1,500 w > 1,400.
+    expect(sqlRecommendation(500, 1500, db("L", 2), 0.7)).toEqual({
+      kind: "sql",
+      size: { current: "L", needed: null },
+      replicas: { current: 2, needed: null },
       monthlyCostDeltaUsd: null,
     });
   });
 
-  it("nothing would change ⇒ no recommendation", () => {
-    // 500 w: M (700) fits, S (350) doesn't. Replicas at M: ⌈200 / (700 − 500)⌉ = 1.
-    expect(sqlRecommendation(200, 500, { size: "M", readReplicas: 1, replicationCost: 1 }, 0.7)).toBeNull();
+  it("writes fit but replication leaves no room ⇒ size L, replicas null, delta null", () => {
+    // replicationCost 2: 1,000 r + 800 w. L alone 1,800 > 1,400; L room 1,400 − 1,600 < 0; M and S can't take 800 w.
+    expect(sqlRecommendation(1000, 800, db("M", 0, 2), 0.7)).toEqual({
+      kind: "sql",
+      size: { current: "M", needed: "L" },
+      replicas: { current: 0, needed: null },
+      monthlyCostDeltaUsd: null,
+    });
   });
 });
 

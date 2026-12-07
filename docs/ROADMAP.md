@@ -50,18 +50,22 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
 - Scope: per-node monthly cost, total, recommendation cost deltas (D20; resolves D12's cost half).
 - Accept: all D20 tests; D9 "cost unchanged while killed".
 
+**M10b: SQL recommendation fix** (D21)
+- Scope: replace D19d's SQL selection rule with the cheapest design that meets τ; no recommendation when already within target.
+- Accept: all D21 tests.
+
 **Phase 1a exit:** every invariant in ARCHITECTURE.md has a test; all golden tests pass.
 
-## Phase 2: Frontend
+## Phase 1b: Registry expansion
+**M11: CDN, API Gateway, Object Storage** as registry entries only (D8).
+- Accept: no engine code changes; one template-style test per component; assumptions documented in the registry.
+
+## Phase 2: Frontend (last, after the engine work)
 - **UI mockup (before M12):** one throwaway HTML page with precomputed engine results to agree the layout; reviewed visually, no tests.
 - **M12:** Next.js app, React Flow canvas, component palette, connect/edit nodes.
 - **M13:** Live results: node colouring, edge labels, results panel, users slider + numeric input.
 - **M14:** Persistence: localStorage autosave, JSON import/export (validated via the D11 schema).
 - **M15:** Failure-injection controls, read-only/annotation canvas mode.
-
-## Phase 2b: Registry expansion (moved after the frontend)
-**M11: CDN, API Gateway, Object Storage** as registry entries only (D8).
-- Accept: no engine code changes; one template-style test per component; assumptions documented in the registry.
 
 ## Phase 3: Review and content
 - Rule-based review, 4 templates, URL share link.
