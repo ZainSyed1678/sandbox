@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { latencyText, num, share, total, usd } from "./describe";
 import { NumberInput } from "./Inspector";
@@ -13,7 +14,7 @@ const nice = (x: number) => {
 };
 const setUsers = (totalUsers: number) => designStore.getState().setUsers(totalUsers);
 
-const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink";
+const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-2.5 text-[13px] font-semibold text-ink hover:border-ink";
 
 /** Scenario bar: users (log slider from 100 to 10 million, plus an exact box), the design file actions, and the three headline results. */
 export function TopBar() {
@@ -24,7 +25,8 @@ export function TopBar() {
   const demand = r ? Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0) : null;
   const s = r?.overall.successCombined ?? null;
   const latency = r ? latencyText(r.overall) : "n/a";
-  const { exportDesign, importFile, newDesign, openTemplate } = useDocumentActions();
+  const { exportDesign, importFile, newDesign, openTemplate, shareLink } = useDocumentActions();
+  const [copied, setCopied] = useState(false);
 
   return (
     <header className="flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
@@ -53,7 +55,7 @@ export function TopBar() {
           />
           {demand !== null && <span className="fig text-ink">= {num(demand)} req/s</span>}
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5">
           <button
             type="button"
             aria-pressed={readOnly}
@@ -77,7 +79,7 @@ export function TopBar() {
               <option key={t.id} value={t.id}>{t.title}: {t.lesson}</option>
             ))}
           </select>
-          <button type="button" className={button} onClick={newDesign}>New design</button>
+          <button type="button" className={button} onClick={newDesign} aria-label="New design" title="Start a new, empty design">New</button>
           <label className={`${button} flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-pen`}>
             Import
             <input
@@ -92,6 +94,19 @@ export function TopBar() {
             />
           </label>
           <button type="button" className={button} onClick={exportDesign}>Export</button>
+          <button
+            type="button"
+            className={button}
+            title="Copy a link that opens this design, read-only"
+            onClick={async () => {
+              if (await shareLink()) {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              }
+            }}
+          >
+            <span aria-live="polite">{copied ? "Copied" : "Share"}</span>
+          </button>
         </div>
       </div>
       <div className="flex w-[360px] flex-none items-center justify-between border-l border-rule px-5" aria-label="Result">

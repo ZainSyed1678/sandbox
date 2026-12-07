@@ -1040,3 +1040,25 @@ Everything else **loads**, including designs that analysis reports as invalid fo
 - Each rule: a design where it fires (exact finding) and a near-miss where it doesn't: a cache on the path; a client → API → database; a DNS with one target or only LB targets; a worker fed only by a queue; readRatio 0.79; an edge with ratio 0; a reads path that carries writes only.
 - Ordering across several findings.
 - Templates (D25): Monolith, 3-tier and Async give exactly `READ_HEAVY_NO_CACHE` (client1, db1); Read-heavy gives none.
+
+## D27 — Share link
+
+**Status:** Accepted (opening behaviour by user decision at the Phase 3 plan; M18)
+
+### (a) Encoding
+- The link is the page URL with the fragment `#d=<payload>`. The fragment never leaves the browser (it isn't sent to any server).
+- `payload` = base64url (alphabet `A–Z a–z 0–9 - _`, no padding) of the **deflate-raw** compression (`CompressionStream`, no new dependency) of the D23 document (`toDocument`, the same content Export writes) as compact JSON, viewport and notes included.
+- Limits: a payload longer than **100,000** characters is refused both ways ("too large for a link: use Export"); decoding stops past **1 MB** of decompressed text, so a tiny link can't expand into a huge one.
+
+### (b) Opening (user decision)
+- On load, and when the fragment changes while the page is open, a `#d=` fragment is decoded and parsed with `parseDocument` (D23b): every problem is listed and nothing is replaced when it fails.
+- If the pad already has a design (components or notes), ask before replacing it. On yes, or with an empty pad, the shared design loads **read-only** (D24b); the reader turns read-only off to edit their copy. On no, nothing changes.
+- The fragment is then removed from the address (without a new history entry), so a reload doesn't ask again. Autosave then saves whatever is on the pad, as usual.
+- Decoding problems: `BAD_LINK` (not base64url, or not deflate data) and `TOO_LARGE`; then `parseDocument`'s own codes (`NOT_JSON`, `UNSUPPORTED_VERSION`, schema codes).
+
+### (c) Creating
+- **Share link** in the top bar encodes the current design, copies the link to the clipboard and says "Link copied". If the clipboard is refused, the link is shown to copy by hand.
+
+### Tests
+- Round-trip: each template encodes and decodes to the same document `parseDocument` gives; the payload uses only the base64url alphabet; it is shorter than the JSON.
+- `BAD_LINK` for invalid characters and for valid base64url that isn't deflate data; `NOT_JSON` and `UNSUPPORTED_VERSION` for well-encoded bad documents; `TOO_LARGE` for an over-long payload (refused before decoding) and for a small payload that expands past 1 MB; encoding refuses a document whose payload would pass the limit.
