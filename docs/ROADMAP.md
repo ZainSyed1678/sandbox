@@ -81,6 +81,9 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
   - Top bar: Export (downloads `design.json`), Import (file picker; every problem listed if rejected), New design (after a confirmation).
   - Accept: document tests green; `npm run typecheck` clean; benchmark unchanged; checked in the browser: reload keeps the design and view, export then import restores it, a broken file lists its problems, New design clears.
 - **M15:** Failure-injection controls, read-only/annotation canvas mode.
+  - Decisions per D24: Kill / Restore (and Kill primary on SQL) in the component panel; failure banner with Restore per failure and Restore All; kills saved with the design; read-only flag enforced in the store (users, kills and selection still work); text notes on the pad saved in the layout. Apply/Preview of fixes is not in M15.
+  - Store and document tested first with Vitest (D24 tests); the engine is untouched.
+  - Accept: store and document tests green; `npm run typecheck` clean; benchmark unchanged; checked in the browser: kill and restore an API behind an LB and a SQL primary, Restore All, reload keeps kills and notes, read-only blocks editing but not the users number or kills.
 
 ## Phase 3: Review and content
 - Rule-based review, 4 templates, URL share link.

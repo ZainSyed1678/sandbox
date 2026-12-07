@@ -28,7 +28,7 @@ export function Autosave() {
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = designStore.subscribe((s, prev) => {
-      if (s.settings === prev.settings && s.nodes === prev.nodes && s.edges === prev.edges && s.positions === prev.positions && s.viewport === prev.viewport) return;
+      if (s.settings === prev.settings && s.nodes === prev.nodes && s.edges === prev.edges && s.positions === prev.positions && s.viewport === prev.viewport && s.notes === prev.notes && s.readOnly === prev.readOnly) return;
       clearTimeout(timer);
       timer = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(toDocument(designStore.getState()))), SAVE_DELAY_MS);
     });

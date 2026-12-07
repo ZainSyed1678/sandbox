@@ -19,11 +19,13 @@ import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { ComponentNode, type CardNode } from "./ComponentNode";
 import { num, total } from "./describe";
 import { Inspector } from "./Inspector";
+import { NOTE_PREFIX, NoteNode, type NoteCard } from "./NoteNode";
 import { DRAG_TYPE, Palette } from "./Palette";
 import { Autosave } from "./Persistence";
 import { TopBar } from "./TopBar";
 
-const nodeTypes = { component: ComponentNode };
+const nodeTypes = { component: ComponentNode, note: NoteNode };
+type FlowNode = CardNode | NoteCard;
 
 /**
  * While dragging a connection: a straight dashed pen line. React Flow's default bezier line crashed when the
@@ -40,26 +42,37 @@ function Canvas() {
   const positions = useDesign((s) => s.positions);
   const edges = useDesign((s) => s.edges);
   const selected = useDesign((s) => s.selected);
+  const notes = useDesign((s) => s.notes);
+  const readOnly = useDesign((s) => s.readOnly);
   const { screenToFlowPosition } = useReactFlow();
   const { result } = useAnalysis();
 
   // React Flow keeps measured sizes on its own node objects, so it gets local copies; the store stays the source of truth.
-  const [flowNodes, setFlowNodes] = useState<CardNode[]>([]);
+  const [flowNodes, setFlowNodes] = useState<FlowNode[]>([]);
   useEffect(() => {
-    setFlowNodes((prev) =>
-      nodes.map((model) => {
-        const old = prev.find((n) => n.id === model.id);
-        return {
-          ...old,
-          id: model.id,
-          type: "component",
-          position: positions[model.id] ?? { x: 0, y: 0 },
-          data: { model },
-          selected: selected?.kind === "node" && selected.id === model.id,
-        };
-      }),
-    );
-  }, [nodes, positions, selected]);
+    setFlowNodes((prev) => {
+      const old = (id: string) => prev.find((n) => n.id === id);
+      const cards = nodes.map((model): CardNode => ({
+        ...(old(model.id) as CardNode | undefined),
+        id: model.id,
+        type: "component",
+        position: positions[model.id] ?? { x: 0, y: 0 },
+        data: { model },
+        selected: selected?.kind === "node" && selected.id === model.id,
+      }));
+      // Notes sit under the cards and are never "selected": they aren't part of the design the panel describes.
+      const pinned = notes.map((note): NoteCard => ({
+        ...(old(NOTE_PREFIX + note.id) as NoteCard | undefined),
+        id: NOTE_PREFIX + note.id,
+        type: "note",
+        position: { x: note.x, y: note.y },
+        data: { note },
+        selectable: false,
+        zIndex: -1,
+      }));
+      return [...pinned, ...cards];
+    });
+  }, [nodes, positions, selected, notes]);
 
   // Each connection is labelled with the requests it carries; one that carries none is drawn dashed.
   const flowEdges = useMemo<FlowEdge[]>(() => {
@@ -84,10 +97,14 @@ function Canvas() {
     });
   }, [edges, selected, result]);
 
-  const onNodesChange = useCallback((changes: NodeChangeset<CardNode>) => {
+  const onNodesChange = useCallback((changes: NodeChangeset<FlowNode>) => {
     const store = designStore.getState();
     for (const change of changes) {
-      if (change.type === "position" && change.position) store.moveNode(change.id, change.position);
+      if (change.id.startsWith(NOTE_PREFIX)) {
+        const id = change.id.slice(NOTE_PREFIX.length);
+        if (change.type === "position" && change.position) store.moveNote(id, change.position);
+        else if (change.type === "remove") store.deleteNote(id);
+      } else if (change.type === "position" && change.position) store.moveNode(change.id, change.position);
       else if (change.type === "remove") store.deleteNode(change.id);
       else if (change.type === "select" && change.selected) store.select({ kind: "node", id: change.id });
     }
@@ -108,7 +125,7 @@ function Canvas() {
     event.preventDefault();
     const at = screenToFlowPosition({ x: event.clientX, y: event.clientY });
     const id = designStore.getState().addNode(type, { x: snap(at.x - 80), y: snap(at.y - 50) });
-    designStore.getState().select({ kind: "node", id });
+    if (id) designStore.getState().select({ kind: "node", id });
   };
 
   return (
@@ -119,6 +136,8 @@ function Canvas() {
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
+        nodesDraggable={!readOnly}
+        nodesConnectable={!readOnly}
         onConnect={({ source, target }) => {
           if (source && target) designStore.getState().connect(source, target);
         }}
@@ -128,7 +147,7 @@ function Canvas() {
         forceColorMode="light"
         snapToGrid
         snapGrid={[GRID, GRID]}
-        deleteKeyCode={["Backspace", "Delete"]}
+        deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
         minZoom={0.4}
         maxZoom={1.5}
       >
@@ -144,7 +163,10 @@ function Canvas() {
           <span>bar runs 0–200%, ticks at 70% and 100%</span>
         </div>
       )}
-      <ProblemBanner />
+      <div className="absolute inset-x-5 top-4 z-10 flex flex-col gap-2">
+        <ProblemBanner />
+        <FailureBanner />
+      </div>
       {nodes.length === 0 && (
         <p className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto max-w-[360px] -translate-y-1/2 border border-rule bg-pad-raised px-4 py-3 text-center text-pencil">
           Start with a Client from the palette, then add what it talks to.
@@ -156,7 +178,7 @@ function Canvas() {
 
 /** The editor: scenario bar with headline results, palette, pad canvas, and one panel for editing and results. */
 export function Editor() {
-  const [canvasApi, setCanvasApi] = useState<((type: NodeType) => void) | null>(null);
+  const [canvasApi, setCanvasApi] = useState<((type: NodeType | "note") => void) | null>(null);
   return (
     <ReactFlowProvider>
       <div className="grid h-screen grid-rows-[60px_1fr]">
@@ -174,15 +196,28 @@ export function Editor() {
 }
 
 /** Pressing a palette item drops the component in the middle of the current view, nudged so repeats don't stack. */
-function AddAtCentre({ register }: { register: (fn: (type: NodeType) => void) => void }) {
+function AddAtCentre({ register }: { register: (fn: (type: NodeType | "note") => void) => void }) {
   const { screenToFlowPosition } = useReactFlow();
   useEffect(() => {
-    register(() => (type: NodeType) => {
+    register(() => (type: NodeType | "note") => {
       const pane = document.querySelector(".pad")!.getBoundingClientRect();
       const at = screenToFlowPosition({ x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 });
+      if (type === "note") {
+        const offset = (designStore.getState().notes.length % 4) * GRID * 2; // repeats step down and right
+        const id = designStore.getState().addNote({ x: snap(at.x - 110 + offset), y: snap(at.y - 40 + offset) });
+        // The note reaches the page a frame or two later (store → canvas effect → React Flow), and stays hidden until
+        // React Flow has measured it, when focus() does nothing. So retry until the focus has actually landed.
+        const focus = (tries: number) => {
+          const box = document.querySelector<HTMLTextAreaElement>(`[aria-label="Note ${id}"]`);
+          box?.focus();
+          if (document.activeElement !== box && tries > 0) requestAnimationFrame(() => focus(tries - 1));
+        };
+        if (id) focus(10);
+        return;
+      }
       const slot = designStore.getState().nodes.length % 8; // a row of four, then a second row
       const id = designStore.getState().addNode(type, { x: snap(at.x - 470 + (slot % 4) * 260), y: snap(at.y - 140 + Math.floor(slot / 4) * 240) });
-      designStore.getState().select({ kind: "node", id });
+      if (id) designStore.getState().select({ kind: "node", id });
     });
   }, [register, screenToFlowPosition]);
   return null;
@@ -193,7 +228,7 @@ function ProblemBanner() {
   const problem = useDesign((s) => s.problem);
   if (!problem) return null;
   return (
-    <div role="alert" className="absolute inset-x-5 top-4 z-10 flex items-start gap-4 rounded-sheet border border-hot bg-hot-soft px-3 py-2">
+    <div role="alert" className="flex items-start gap-4 rounded-sheet border border-hot bg-hot-soft px-3 py-2">
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{problem.title}</p>
         <ul className="mt-1 max-h-[160px] overflow-auto text-[13px]">
@@ -203,6 +238,38 @@ function ProblemBanner() {
       <button type="button" onClick={() => designStore.getState().setProblem(null)} className="h-[30px] rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold hover:border-ink">
         Dismiss
       </button>
+    </div>
+  );
+}
+
+/** D24a: what is down right now, each with Restore, and Restore All. Results on the pad are given these failures. */
+function FailureBanner() {
+  const nodes = useDesign((s) => s.nodes);
+  const failures = nodes.flatMap((n) =>
+    n.type === "client" ? [] : n.killed ? [{ id: n.id, label: `${n.id} down`, primary: false }] : n.type === "sql" && n.primaryKilled ? [{ id: n.id, label: `${n.id} primary down`, primary: true }] : [],
+  );
+  if (failures.length === 0) return null;
+  const { setKilled, setPrimaryKilled, restoreAll } = designStore.getState();
+  const small = "h-[26px] rounded-sheet border border-pencil bg-sheet px-2 text-[12px] font-semibold hover:border-ink";
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-sheet border border-dashed border-down bg-sheet px-3 py-2">
+      <p className="font-semibold">Failure test</p>
+      <ul className="flex flex-wrap items-center gap-3">
+        {failures.map((f) => (
+          <li key={f.id} className="flex items-center gap-2">
+            <span className="font-figures text-[13px]">{f.label}</span>
+            <button type="button" className={small} onClick={() => (f.primary ? setPrimaryKilled(f.id, false) : setKilled(f.id, false))}>
+              Restore
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="text-[12px] leading-4 text-pencil">Results, bottlenecks and fixes are given these failures.</p>
+      {failures.length > 1 && (
+        <button type="button" className={`${small} ml-auto`} onClick={restoreAll}>
+          Restore all
+        </button>
+      )}
     </div>
   );
 }

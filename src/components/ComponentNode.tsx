@@ -31,6 +31,8 @@ export function ComponentNode({ data, selected }: NodeProps<CardNode>) {
   let row: { label: string; value: string } | null = null;
   if (r && res) {
     if (isClient) row = { label: "sends", value: `${num(total(r.clients[node.id]?.demand ?? res.offered))} req/s` };
+    else if (node.type === "sql" && node.primaryKilled && !node.killed && res.pools?.replicas)
+      row = { label: "primary down", value: `replicas ${pct(res.pools.replicas.offeredLoad)}` };
     else if (res.status === "down") row = { label: "down", value: "0 handled" };
     else if (node.type === "dns") row = { label: "passes", value: `${num(total(res.offered))} req/s` };
     else row = { label: "load", value: pct(res.offeredLoad) };

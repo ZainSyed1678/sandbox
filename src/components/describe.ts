@@ -54,7 +54,9 @@ export function workedLines(model: Model, r: AnalysisResult, id: string): string
   const node = nodeOf(model, id);
   const res = r.nodes[id]!;
   if (node.type === "client") return [`${num(usersOf(model, id))} users → ${num(total(r.clients[id]?.demand ?? { reads: 0, writes: 0 }))} req/s`];
-  if (res.status === "down") return ["down: requests fail fast"];
+  // A killed primary makes the node "down" while its replicas still serve reads (D18a), so check the pools first.
+  const replicasServe = node.type === "sql" && !node.killed && res.pools?.replicas;
+  if (res.status === "down" && !replicasServe) return ["down: requests fail fast"];
   if (res.status === "idle") return ["no traffic"];
   if (node.type === "sql" && res.pools?.replicas) {
     const { primary, replicas } = res.pools;

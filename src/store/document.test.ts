@@ -35,6 +35,8 @@ describe("D23a: the saved document", () => {
     expect(d.layout).toEqual({
       positions: { client1: { x: 0, y: 0 }, lb1: { x: 260, y: 0 }, api1: { x: 520, y: 0 }, db1: { x: 780, y: 300 } },
       viewport: { x: -40, y: 20, zoom: 0.8 },
+      notes: [],
+      readOnly: false,
     });
   });
 
@@ -119,7 +121,7 @@ describe("D23b–c: what loads", () => {
 
   it("a missing or malformed layout falls back to the defaults", () => {
     const noLayout = parseDocument(JSON.stringify({ version: 1, model: { settings, nodes: [api("api1")], edges: [] } }));
-    expect(noLayout.ok && noLayout.doc.layout).toEqual({ positions: { api1: { x: 0, y: 0 } }, viewport: null });
+    expect(noLayout.ok && noLayout.doc.layout).toEqual({ positions: { api1: { x: 0, y: 0 } }, viewport: null, notes: [], readOnly: false });
     const badView = parseDocument(doc({ settings, nodes: [], edges: [] }, { positions: {}, viewport: { x: 0, y: 0, zoom: 0 } }));
     expect(badView.ok && badView.doc.layout.viewport).toBeNull();
   });
@@ -134,8 +136,60 @@ describe("D23c: New design", () => {
     expect(toDocument(s)).toEqual({
       version: 1,
       model: { settings: { totalUsers: 10_000, hopMs: 1, fastFailMs: 1 }, nodes: [], edges: [] },
-      layout: { positions: {}, viewport: null },
+      layout: { positions: {}, viewport: null, notes: [], readOnly: false },
     });
     expect(s.selected).toBeNull();
+  });
+});
+
+describe("D24: kills, notes and read-only in the saved document", () => {
+  it("kills, notes and read-only survive a round-trip", () => {
+    const store = drawn();
+    const s = store.getState();
+    s.setKilled("api1", true);
+    s.setPrimaryKilled("db1", true);
+    s.addNote({ x: 20, y: 200 });
+    s.updateNote("note1", "Two API servers, but one LB");
+    s.setReadOnly(true);
+    const before = toDocument(store.getState());
+    expect(before.model.nodes.find((n) => n.id === "api1")).toMatchObject({ killed: true });
+    expect(before.layout.notes).toEqual([{ id: "note1", text: "Two API servers, but one LB", x: 20, y: 200 }]);
+    expect(before.layout.readOnly).toBe(true);
+
+    const parsed = parseDocument(JSON.stringify(before));
+    expect(parsed).toEqual({ ok: true, doc: before });
+    const other = createDesignStore();
+    if (parsed.ok) other.getState().load(parsed.doc);
+    expect(toDocument(other.getState())).toEqual(before);
+    expect(other.getState().readOnly).toBe(true);
+  });
+
+  it("a malformed note is dropped and a non-boolean readOnly is false; the design still loads", () => {
+    const r = parseDocument(doc(
+      { settings, nodes: [api("api1")], edges: [] },
+      {
+        positions: {},
+        viewport: null,
+        notes: [
+          { id: "note1", text: "kept", x: 0, y: 0 },
+          { id: "note2", text: 42, x: 0, y: 0 },
+          { id: "note3", text: "no position", x: "left", y: 0 },
+          "not a note",
+        ],
+        readOnly: "yes",
+      },
+    ));
+    expect(r.ok && r.doc.layout.notes).toEqual([{ id: "note1", text: "kept", x: 0, y: 0 }]);
+    expect(r.ok && r.doc.layout.readOnly).toBe(false);
+  });
+
+  it("loading a document replaces the notes and read-only state", () => {
+    const store = createDesignStore();
+    store.getState().addNote({ x: 0, y: 0 });
+    store.getState().setReadOnly(true);
+    const r = parseDocument(doc({ settings, nodes: [], edges: [] }));
+    if (r.ok) store.getState().load(r.doc);
+    expect(store.getState().notes).toEqual([]);
+    expect(store.getState().readOnly).toBe(false);
   });
 });

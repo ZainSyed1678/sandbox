@@ -958,3 +958,28 @@ Everything else **loads**, including designs that analysis reports as invalid fo
 - A node without a saved position is placed on the 20px grid in a row below the others; positions for unknown ids are dropped. A missing or malformed `viewport` falls back to the default view.
 - Autosave writes after every change (debounced), never before the saved design has been read. If the saved design is rejected, the editor starts empty, says why, and does not overwrite it until the user changes something.
 - **New design** (after a confirmation) clears the model and layout and resets settings to defaults.
+
+## D24 — Failure controls, read-only mode and notes
+
+**Status:** Accepted (user decisions, M15; amends D23a)
+
+### (a) Failure controls (D9, D18)
+- The selected component's panel has **Kill** / **Restore** for every non-client node and, on a SQL node, **Kill primary** / **Restore primary** (D18a).
+- Restoring removes the flag (`killed` / `primaryKilled` absent ⇔ false), so kill then restore leaves the model exactly as before (D9 "config preserved").
+- While anything is down, a **failure banner** on the pad names each failure ("api1 down", "db1 primary down") with Restore beside each, and **Restore All**, which clears every kill flag (D9, D18e). It says results are given the current failures (D19a).
+- Kill flags are part of the model, so autosave and Export keep them (D23a unchanged for the model).
+
+### (b) Read-only mode
+- A store flag `readOnly`, toggled in the top bar. While on, the store refuses design edits: add, move, edit parameters, connect, edit or delete connections, delete components, and add/edit/move/delete notes. The refusal is in the store, not only in the UI.
+- Still allowed while read-only: selecting, panning and zooming, the users number, kills and restores (exploring a fixed design is the point of the mode).
+- New design and Import replace the design and turn read-only off unless the imported document says otherwise.
+
+### (c) Notes (annotations)
+- A note is `{ id, text, x, y }` pinned to the pad; ids `note1`, `note2`, … (lowest free number). Added and edited only when not read-only; shown in both modes.
+- Notes and `readOnly` are visual state: saved in the document's `layout` as `notes` and `readOnly`; analysis never reads them. D23a's layout becomes `{ positions, viewport, notes, readOnly }`.
+- Loading is lenient like positions (D23c): missing `notes` ⇒ none, missing `readOnly` ⇒ false; a malformed note (non-string text or id, non-finite position) is dropped; a non-boolean `readOnly` ⇒ false.
+
+### Tests
+- Kill / restore a node and a SQL primary; restore returns an identical model; clients cannot be killed; Restore All clears every flag; kills survive a document round-trip.
+- Read-only refuses every edit listed in (b) and allows users, kills, restores and selection.
+- Notes: add, edit, move, delete; ids reuse gaps; round-trip in the layout; old documents without notes load; malformed notes dropped; reset and load replace notes and readOnly.

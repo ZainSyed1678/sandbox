@@ -10,13 +10,14 @@ const nice = (x: number) => {
   const p = 10 ** (Math.floor(Math.log10(x)) - 1);
   return Math.round(x / p) * p;
 };
-const setUsers = (totalUsers: number) => designStore.setState((s) => ({ settings: { ...s.settings, totalUsers } }));
+const setUsers = (totalUsers: number) => designStore.getState().setUsers(totalUsers);
 
-const button = "h-[30px] rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink";
+const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink";
 
 /** Scenario bar: users (log slider from 100 to 10 million, plus an exact box), the design file actions, and the three headline results. */
 export function TopBar() {
   const users = useDesign((s) => s.settings.totalUsers);
+  const readOnly = useDesign((s) => s.readOnly);
   const { result } = useAnalysis();
   const r = result.status === "invalid" ? null : result;
   const demand = r ? Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0) : null;
@@ -52,6 +53,15 @@ export function TopBar() {
           {demand !== null && <span className="fig text-ink">= {num(demand)} req/s</span>}
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={readOnly}
+            title={readOnly ? "Editing is locked. Users and failures still work." : "Lock editing: users and failures still work"}
+            className={`${button} ${readOnly ? "border-pen bg-pen-soft text-pen-deep" : ""}`}
+            onClick={() => designStore.getState().setReadOnly(!readOnly)}
+          >
+            {readOnly && <span aria-hidden>✓ </span>}Read-only
+          </button>
           <button type="button" className={button} onClick={newDesign}>New design</button>
           <label className={`${button} flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-pen`}>
             Import

@@ -1,7 +1,7 @@
 // D23: the saved document (D11b) — what autosave, Export and Import read and write.
 import { validateSchema } from "../engine/schema";
 import type { Issue, Model } from "../engine/types";
-import type { DesignState, Point, Viewport } from "./design";
+import type { DesignState, Note, Point, Viewport } from "./design";
 
 export const DOCUMENT_VERSION = 1;
 const GRID = 20;
@@ -12,7 +12,7 @@ export interface SavedDocument {
   version: typeof DOCUMENT_VERSION;
   model: Model;
   /** Visual state only; analysis never reads it (D11b). */
-  layout: { positions: Record<string, Point>; viewport: Viewport | null };
+  layout: { positions: Record<string, Point>; viewport: Viewport | null; notes: Note[]; readOnly: boolean };
 }
 
 export interface LoadIssue {
@@ -20,8 +20,12 @@ export interface LoadIssue {
   message: string;
 }
 
-export function toDocument(s: Pick<DesignState, "settings" | "nodes" | "edges" | "positions" | "viewport">): SavedDocument {
-  return { version: DOCUMENT_VERSION, model: { settings: s.settings, nodes: s.nodes, edges: s.edges }, layout: { positions: s.positions, viewport: s.viewport } };
+export function toDocument(s: Pick<DesignState, "settings" | "nodes" | "edges" | "positions" | "viewport" | "notes" | "readOnly">): SavedDocument {
+  return {
+    version: DOCUMENT_VERSION,
+    model: { settings: s.settings, nodes: s.nodes, edges: s.edges },
+    layout: { positions: s.positions, viewport: s.viewport, notes: s.notes, readOnly: s.readOnly },
+  };
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -61,7 +65,14 @@ export function parseDocument(text: string): { ok: true; doc: SavedDocument } | 
 
   const model: Model = { settings: schema.settings, nodes: schema.nodes, edges: schema.edges };
   const layout = isRecord(raw.layout) ? raw.layout : {};
-  return { ok: true, doc: { version: DOCUMENT_VERSION, model, layout: { positions: positionsFor(model, layout.positions), viewport: viewportOf(layout.viewport) } } };
+  return {
+    ok: true,
+    doc: {
+      version: DOCUMENT_VERSION,
+      model,
+      layout: { positions: positionsFor(model, layout.positions), viewport: viewportOf(layout.viewport), notes: notesOf(layout.notes), readOnly: layout.readOnly === true },
+    },
+  };
 }
 
 /** Saved positions for known nodes; the rest go in a row below the lowest placed card (D23c). */
@@ -81,4 +92,12 @@ function positionsFor(model: Model, saved: unknown): Record<string, Point> {
 
 function viewportOf(v: unknown): Viewport | null {
   return isRecord(v) && isFiniteNumber(v.x) && isFiniteNumber(v.y) && isFiniteNumber(v.zoom) && v.zoom > 0 ? { x: v.x, y: v.y, zoom: v.zoom } : null;
+}
+
+/** D24c: well-formed notes only; a malformed one is dropped, like a stray position. */
+function notesOf(v: unknown): Note[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((n): n is Note => isRecord(n) && typeof n.id === "string" && typeof n.text === "string" && isFiniteNumber(n.x) && isFiniteNumber(n.y))
+    .map(({ id, text, x, y }) => ({ id, text, x, y }));
 }

@@ -149,3 +149,14 @@ describe("SQL pools", () => {
     expect(fixGroups(model, r)).toEqual([{ ids: ["api1"], label: "api1: 1 instance", why: "round up (600 ÷ 700) = 1", deltaUsd: -200 }]);
   });
 });
+
+describe("killed components (D24a: now reachable from the panel)", () => {
+  it("db1 primary killed, 1 replica, 4,000 users: writes fail, reads 320 ÷ (1 × 1,000) = 32% on the replica", () => {
+    const { model, r } = threeTier(4000, { ...sql("M", 1), primaryKilled: true } as ModelNode);
+    expect(workedLines(model, r, "db1")).toEqual(["primary: down, writes fail", "replicas 320 ÷ (1 × 1,000) = 32%"]);
+  });
+  it("the whole db1 killed: down, even with replicas", () => {
+    const { model, r } = threeTier(4000, { ...sql("M", 1), killed: true } as ModelNode);
+    expect(workedLines(model, r, "db1")).toEqual(["down: requests fail fast"]);
+  });
+});

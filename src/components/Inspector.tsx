@@ -99,12 +99,43 @@ function NodeFields({ node }: { node: ModelNode }) {
   );
 }
 
+/**
+ * D24a: kill or restore the component; a SQL node can also lose just its primary.
+ * Allowed in read-only mode: testing failures is how a fixed design is explored.
+ */
+function FailureControls({ node }: { node: Exclude<ModelNode, { type: "client" }> }) {
+  const { setKilled, setPrimaryKilled } = designStore.getState();
+  const killed = node.killed === true;
+  const primaryKilled = node.type === "sql" && node.primaryKilled === true;
+  const btn = (danger: boolean) =>
+    `h-[30px] rounded-sheet border px-3 text-[13px] font-semibold ${danger ? "border-hot bg-sheet text-hot hover:bg-hot-soft" : "border-pencil bg-sheet text-ink hover:border-ink"}`;
+  return (
+    <div className="mt-2 border-t border-rule pt-3">
+      <h3 className="font-semibold">Failure test</h3>
+      <p className="mb-2 text-[12px] leading-4 text-pencil">
+        {killed ? `${node.id} is down: it handles nothing until restored.` : primaryKilled ? "The primary is down: writes fail; replicas keep serving reads, which may be stale." : "Kill it to see what still works. Its settings are kept."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={btn(!killed)} onClick={() => setKilled(node.id, !killed)}>
+          {killed ? `Restore ${node.id}` : `Kill ${node.id}`}
+        </button>
+        {node.type === "sql" && !killed && (
+          <button type="button" className={btn(!primaryKilled)} onClick={() => setPrimaryKilled(node.id, !primaryKilled)}>
+            {primaryKilled ? "Restore primary" : "Kill primary"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** One panel: the selected node or edge (its fields, then its results), or with nothing selected the results overview. */
 export function Inspector() {
   const selected = useDesign((s) => s.selected);
   const node = useDesign((s) => (s.selected?.kind === "node" ? s.nodes.find((n) => n.id === s.selected!.id) : undefined));
   const edge = useDesign((s) => (s.selected?.kind === "edge" ? s.edges.find((e) => e.id === s.selected!.id) : undefined));
   const settings = useDesign((s) => s.settings);
+  const readOnly = useDesign((s) => s.readOnly);
   const { model, result } = useAnalysis();
   const r = result.status === "invalid" ? null : result;
   const { deleteNode, deleteEdge, updateEdge, select } = designStore.getState();
@@ -121,17 +152,20 @@ export function Inspector() {
           {back}
           <h2 className="text-[20px] font-semibold leading-7">{node.id}</h2>
           <p className="mb-4 text-[13px] text-pencil">{CATALOG[node.type].label} · {CATALOG[node.type].note}</p>
-          <div className="border-t border-rule pt-2">
+          <fieldset disabled={readOnly} className="border-t border-rule pt-2">
             <NodeFields node={node} />
-          </div>
+          </fieldset>
+          {node.type !== "client" && <FailureControls node={node} />}
           {r && <NodeReport model={model} r={r} id={node.id} />}
-          <div className="mt-auto pt-6">
-            <div className="border-t border-rule pt-4">
-              <button type="button" onClick={() => deleteNode(node.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
-                Delete {node.id}
-              </button>
+          {!readOnly && (
+            <div className="mt-auto pt-6">
+              <div className="border-t border-rule pt-4">
+                <button type="button" onClick={() => deleteNode(node.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
+                  Delete {node.id}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </>
       )}
       {edge && (
@@ -139,7 +173,7 @@ export function Inspector() {
           {back}
           <h2 className="text-[20px] font-semibold leading-7">{edge.source} → {edge.target}</h2>
           <p className="mb-4 text-[13px] text-pencil">Connection</p>
-          <div className="border-t border-rule pt-2">
+          <fieldset disabled={readOnly} className="border-t border-rule pt-2">
             <NumberField label="Weight" hint="Share when the source splits traffic" value={edge.ratio} min={0} step={0.5} onChange={(v) => updateEdge(edge.id, { ratio: v })} />
             <Field label="Carries">
               <select className={choice} value={edge.carries} onChange={(e) => updateEdge(edge.id, { carries: e.currentTarget.value as Carries })}>
@@ -148,15 +182,17 @@ export function Inspector() {
                 <option value="writes">Writes only</option>
               </select>
             </Field>
-          </div>
+          </fieldset>
           {r && <EdgeReport r={r} edge={edge} />}
-          <div className="mt-auto pt-6">
-            <div className="border-t border-rule pt-4">
-              <button type="button" onClick={() => deleteEdge(edge.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
-                Delete connection
-              </button>
+          {!readOnly && (
+            <div className="mt-auto pt-6">
+              <div className="border-t border-rule pt-4">
+                <button type="button" onClick={() => deleteEdge(edge.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
+                  Delete connection
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </>
       )}
       {!selected && (
@@ -171,10 +207,10 @@ export function Inspector() {
           ) : (
             <Overview model={model} r={result} />
           )}
-          <div className="mt-auto pt-6">
+          <fieldset disabled={readOnly} className="mt-auto pt-6">
             <h3 className="border-t border-rule pt-3 font-semibold">Network</h3>
             <NumberField label="Hop" hint="Milliseconds per connection" value={settings.hopMs} min={0} step={0.5} onChange={(v) => designStore.setState((s) => ({ settings: { ...s.settings, hopMs: v } }))} />
-          </div>
+          </fieldset>
         </>
       )}
     </aside>

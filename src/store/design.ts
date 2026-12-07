@@ -12,6 +12,13 @@ export interface Viewport {
   y: number;
   zoom: number;
 }
+/** A text note pinned to the pad (D24c). Visual only; analysis never reads it. */
+export interface Note {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+}
 
 /** Short id prefixes; an id is prefix + the lowest free number ("api1", "db2"). */
 export const ID_PREFIX: Record<NodeType, string> = {
@@ -28,6 +35,20 @@ export const ID_PREFIX: Record<NodeType, string> = {
   gateway: "gateway",
   objectStorage: "storage",
 };
+
+/** The lowest free `prefix + n` id. */
+function freeId(prefix: string, ids: string[]): string {
+  const taken = new Set(ids);
+  let n = 1;
+  while (taken.has(`${prefix}${n}`)) n++;
+  return `${prefix}${n}`;
+}
+
+/** The node with a kill flag set, or with the key removed so a restored node equals the original (D24a). */
+function withFlag(node: ModelNode, flag: "killed" | "primaryKilled", on: boolean): ModelNode {
+  const { [flag]: _old, ...rest } = node as ModelNode & { killed?: boolean; primaryKilled?: boolean };
+  return (on ? { ...rest, [flag]: true } : rest) as ModelNode;
+}
 
 /** A fresh node of each type: one medium instance, a typical client, a primary-only database. */
 function defaults(type: NodeType, id: string): ModelNode {
@@ -55,22 +76,37 @@ export interface DesignState {
   positions: Record<string, Point>;
   /** Canvas pan and zoom; null ⇒ React Flow's default view. */
   viewport: Viewport | null;
+  notes: Note[];
+  /** D24b: while on, design edits are refused; users, kills and selection still work. */
+  readOnly: boolean;
   selected: Selection;
   /** A design that couldn't be loaded or imported, and why. UI state; never saved. */
   problem: { title: string; errors: string[] } | null;
-  addNode: (type: NodeType, at: Point) => string;
+  /** Returns the new id, or null when read-only. */
+  addNode: (type: NodeType, at: Point) => string | null;
   moveNode: (id: string, to: Point) => void;
   updateNode: (id: string, patch: Record<string, number | string>) => void;
   deleteNode: (id: string) => void;
-  /** Returns the new edge id, or null for a self-edge or a duplicate source → target. */
+  /** Returns the new edge id, or null for a self-edge, a duplicate source → target, or read-only. */
   connect: (source: string, target: string) => string | null;
   updateEdge: (id: string, patch: { ratio?: number; carries?: Carries }) => void;
   deleteEdge: (id: string) => void;
   select: (selection: Selection) => void;
+  setUsers: (totalUsers: number) => void;
+  /** D24a: kill or restore a non-client node; on SQL, kill or restore just the primary. */
+  setKilled: (id: string, killed: boolean) => void;
+  setPrimaryKilled: (id: string, killed: boolean) => void;
+  restoreAll: () => void;
+  setReadOnly: (readOnly: boolean) => void;
+  /** D24c notes; addNote returns the new id, or null when read-only. */
+  addNote: (at: Point) => string | null;
+  updateNote: (id: string, text: string) => void;
+  moveNote: (id: string, to: Point) => void;
+  deleteNote: (id: string) => void;
   setViewport: (viewport: Viewport) => void;
   setProblem: (problem: DesignState["problem"]) => void;
   /** Replace the whole design with a loaded document (D23). */
-  load: (doc: { model: Model; layout: { positions: Record<string, Point>; viewport: Viewport | null } }) => void;
+  load: (doc: { model: Model; layout: { positions: Record<string, Point>; viewport: Viewport | null; notes: Note[]; readOnly: boolean } }) => void;
   /** New design: empty pad, default settings (D23c). */
   reset: () => void;
 }
@@ -78,28 +114,36 @@ export interface DesignState {
 const DEFAULT_SETTINGS: Settings = { totalUsers: 10_000, hopMs: 1, fastFailMs: 1 };
 
 export const createDesignStore = () =>
-  createStore<DesignState>()((set, get) => ({
+  createStore<DesignState>()((set, get) => {
+    /** A design edit: ignored while read-only (D24b). */
+    const edit = (change: (s: DesignState) => Partial<DesignState>) => {
+      if (!get().readOnly) set(change);
+    };
+    const flag = (id: string, name: "killed" | "primaryKilled", on: boolean, applies: (n: ModelNode) => boolean) => {
+      if (get().nodes.some((n) => n.id === id && applies(n))) set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? withFlag(n, name, on) : n)) }));
+    };
+    return {
     settings: DEFAULT_SETTINGS,
     nodes: [],
     edges: [],
     positions: {},
     viewport: null,
+    notes: [],
+    readOnly: false,
     selected: null,
     problem: null,
 
     addNode: (type, at) => {
-      const taken = new Set(get().nodes.map((n) => n.id));
-      let n = 1;
-      while (taken.has(`${ID_PREFIX[type]}${n}`)) n++;
-      const id = `${ID_PREFIX[type]}${n}`;
+      if (get().readOnly) return null;
+      const id = freeId(ID_PREFIX[type], get().nodes.map((n) => n.id));
       set((s) => ({ nodes: [...s.nodes, defaults(type, id)], positions: { ...s.positions, [id]: at } }));
       return id;
     },
-    moveNode: (id, to) => set((s) => ({ positions: { ...s.positions, [id]: to } })),
+    moveNode: (id, to) => edit((s) => ({ positions: { ...s.positions, [id]: to } })),
     updateNode: (id, patch) =>
-      set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? ({ ...n, params: { ...n.params, ...patch } } as ModelNode) : n)) })),
+      edit((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? ({ ...n, params: { ...n.params, ...patch } } as ModelNode) : n)) })),
     deleteNode: (id) =>
-      set((s) => {
+      edit((s) => {
         const { [id]: _gone, ...positions } = s.positions;
         return {
           nodes: s.nodes.filter((n) => n.id !== id),
@@ -110,22 +154,39 @@ export const createDesignStore = () =>
       }),
 
     connect: (source, target) => {
-      if (source === target || get().edges.some((e) => e.source === source && e.target === target)) return null;
+      if (get().readOnly || source === target || get().edges.some((e) => e.source === source && e.target === target)) return null;
       const id = `${source}->${target}`;
       set((s) => ({ edges: [...s.edges, { id, source, target, ratio: 1, carries: "both" }] }));
       return id;
     },
-    updateEdge: (id, patch) => set((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, ...patch } : e)) })),
+    updateEdge: (id, patch) => edit((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, ...patch } : e)) })),
     deleteEdge: (id) =>
-      set((s) => ({ edges: s.edges.filter((e) => e.id !== id), selected: s.selected?.id === id ? null : s.selected })),
+      edit((s) => ({ edges: s.edges.filter((e) => e.id !== id), selected: s.selected?.id === id ? null : s.selected })),
 
     select: (selected) => set({ selected }),
+    setUsers: (totalUsers) => set((s) => ({ settings: { ...s.settings, totalUsers } })),
+    setKilled: (id, killed) => flag(id, "killed", killed, (n) => n.type !== "client"),
+    setPrimaryKilled: (id, killed) => flag(id, "primaryKilled", killed, (n) => n.type === "sql"),
+    restoreAll: () => set((s) => ({ nodes: s.nodes.map((n) => withFlag(withFlag(n, "killed", false), "primaryKilled", false)) })),
+    setReadOnly: (readOnly) => set({ readOnly }),
+
+    addNote: (at) => {
+      if (get().readOnly) return null;
+      const id = freeId("note", get().notes.map((n) => n.id));
+      set((s) => ({ notes: [...s.notes, { id, text: "", ...at }] }));
+      return id;
+    },
+    updateNote: (id, text) => edit((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, text } : n)) })),
+    moveNote: (id, to) => edit((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, ...to } : n)) })),
+    deleteNote: (id) => edit((s) => ({ notes: s.notes.filter((n) => n.id !== id) })),
+
     setViewport: (viewport) => set({ viewport }),
     setProblem: (problem) => set({ problem }),
     load: ({ model, layout }) =>
-      set({ settings: model.settings, nodes: model.nodes, edges: model.edges, positions: layout.positions, viewport: layout.viewport, selected: null }),
-    reset: () => set({ settings: DEFAULT_SETTINGS, nodes: [], edges: [], positions: {}, viewport: null, selected: null }),
-  }));
+      set({ settings: model.settings, nodes: model.nodes, edges: model.edges, ...layout, selected: null }),
+    reset: () => set({ settings: DEFAULT_SETTINGS, nodes: [], edges: [], positions: {}, viewport: null, notes: [], readOnly: false, selected: null }),
+    };
+  });
 
 /** The engine's view of the design: settings, nodes and edges only. */
 export function toModel({ settings, nodes, edges }: Pick<DesignState, "settings" | "nodes" | "edges">): Model {
