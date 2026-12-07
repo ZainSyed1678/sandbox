@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+import { analyze } from "../engine/analyze";
+import type { AnalysisResult, Edge, Model, ModelNode, Size } from "../engine/types";
+import { costLine, delta, fixGroups, latencyText, levelOf, lost, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
+
+// Every client here sends 6 requests per user per minute, 80% reads: users ÷ 10 req/s.
+const client: ModelNode = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };
+const lb: ModelNode = { id: "lb1", type: "lb", params: { instances: 1, size: "M" } };
+const api = (id: string, instances = 1, size: Size = "M"): ModelNode => ({ id, type: "api", params: { instances, size } });
+const sql = (size: Size, readReplicas = 0): ModelNode => ({ id: "db1", type: "sql", params: { size, readReplicas, replicationCost: 1 } });
+const edge = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, ratio: 1, carries: "both" });
+
+function run(totalUsers: number, nodes: ModelNode[], edges: Edge[]): { model: Model; r: AnalysisResult } {
+  const model: Model = { settings: { totalUsers, hopMs: 1, fastFailMs: 1 }, nodes, edges };
+  const r = analyze(model);
+  if (r.status === "invalid") throw new Error(JSON.stringify(r.errors));
+  return { model, r };
+}
+
+/** client1 → lb1 (M, 10,000/s) → api1 (M, 500/s per instance) → db1. */
+const threeTier = (users: number, db: ModelNode = sql("M")) =>
+  run(users, [client, lb, api("api1"), db], [edge("client1", "lb1"), edge("lb1", "api1"), edge("api1", "db1")]);
+/** client1 → lb1 → api1 + api2 (1:1) → db1. */
+const fanOut = (users: number, db: ModelNode) =>
+  run(users, [client, lb, api("api1"), api("api2"), db], [
+    edge("client1", "lb1"), edge("lb1", "api1"), edge("lb1", "api2"), edge("api1", "db1"), edge("api2", "db1"),
+  ]);
+
+describe("formatting (display only; the engine never rounds)", () => {
+  it("floors percentages so nothing rounds across the 70% or 100% lines", () => {
+    expect(pct(0.69999)).toBe("69%");
+    expect(pct(1.2)).toBe("120%");
+    expect(pct(0.6)).toBe("60%");
+    expect(pct(null)).toBe("no capacity");
+    expect(share(5 / 6)).toBe("83%");
+    expect(lost(1 / 6)).toBe("17%"); // matches 83% succeeding, not floor(16.7)
+    expect(lost(0)).toBe("0%");
+  });
+  it("numbers, milliseconds, dollars and cost changes", () => {
+    expect(num(12000)).toBe("12,000");
+    expect(ms(4.31637)).toBe("4.3 ms");
+    expect(ms(27)).toBe("27 ms");
+    expect(usd(830)).toBe("$830");
+    expect(delta(100)).toBe("+$100/mo");
+    expect(delta(-40)).toBe("−$40/mo");
+    expect(delta(null)).toBe("no fix modelled");
+  });
+});
+
+describe("undersized 3-tier: 6,000 users ⇒ 600 req/s into one medium API server", () => {
+  const { model, r } = threeTier(6000);
+
+  it("colours by load: api1 120% hot, lb1 6% and db1 50% fine", () => {
+    expect(levelOf(r.nodes.api1!)).toBe("hot");
+    expect(levelOf(r.nodes.lb1!)).toBe("ok");
+    expect(levelOf(r.nodes.db1!)).toBe("ok");
+  });
+
+  it("verdict: 600 ÷ 500 = 120%, 100 dropped, 5/6 succeed (shown 83%, so 17% fail)", () => {
+    expect(verdict(model, r)).toEqual({
+      sentence: "api1 gets 600 req/s but can handle 500, so 17% of requests fail.",
+      working: ["600 ÷ 500 = 120%", "600 − 500 = 100 req/s dropped", "600 req/s sent → 83% succeed"],
+    });
+  });
+
+  it("worked lines: api1 drops, db1 gets the 500 api1 accepted out of 1,000", () => {
+    expect(workedLines(model, r, "api1")).toEqual(["600 ÷ 500 = 120%", "→ 100 req/s dropped"]);
+    expect(workedLines(model, r, "db1")).toEqual(["500 ÷ 1,000 = 50%"]);
+    expect(workedLines(model, r, "client1")).toEqual(["6,000 users → 600 req/s"]);
+  });
+
+  it("fix: round up (600 ÷ (500 × 0.7)) = 2 instances, +$100; db1 at 60% potential needs nothing", () => {
+    expect(fixGroups(model, r)).toEqual([{ ids: ["api1"], label: "api1: 2 instances", why: "round up (600 ÷ 350) = 2", deltaUsd: 100 }]);
+  });
+
+  it("single points of failure in id order: api1, db1 primary, lb1", () => {
+    expect(spofLines(model, r)).toEqual([
+      { nodeId: "api1", label: "api1: single point of failure", why: "Runs as one copy; run two or more so one can fail. If it fails, reads and writes stop." },
+      { nodeId: "db1", label: "db1 primary: single point of failure", why: "One primary takes every write; failover is not modelled. If it fails, reads and writes stop." },
+      { nodeId: "lb1", label: "lb1: single point of failure", why: "Runs as one copy; run two or more so one can fail. If it fails, reads and writes stop." },
+    ]);
+  });
+
+  it("latency is unbounded while api1 is saturated; cost $40 + $100 + $200", () => {
+    expect(latencyText(r.overall)).toBe("unbounded");
+    expect(costLine(model, r)).toBe("lb1 $40 + api1 $100 + db1 $200");
+  });
+});
+
+describe("verdict below and at the target", () => {
+  it("4,000 users: api1 at 400 ÷ 500 = 80%, above the 70% target; fix round up (400 ÷ 350) = 2", () => {
+    const { model, r } = threeTier(4000);
+    expect(levelOf(r.nodes.api1!)).toBe("warm");
+    expect(verdict(model, r)).toEqual({
+      sentence: "Every request succeeds, but api1 runs at 80%, above the 70% target, so any more traffic makes waits grow fast.",
+      working: ["400 ÷ 500 = 80%", "400 req/s sent → 100% succeed"],
+    });
+    expect(fixGroups(model, r)).toEqual([{ ids: ["api1"], label: "api1: 2 instances", why: "round up (400 ÷ 350) = 2", deltaUsd: 100 }]);
+  });
+
+  it("2,000 users: api1 at 40%, no fixes; latency 1/0.98 + 5/0.6 + 10/0.8 + 3 hops ≈ 24.85 ms", () => {
+    const { model, r } = threeTier(2000);
+    expect(verdict(model, r)).toEqual({
+      sentence: "Every request succeeds. The busiest part, api1, runs at 40%, under the 70% target.",
+      working: ["200 ÷ 500 = 40%", "200 req/s sent → 100% succeed"],
+    });
+    expect(fixGroups(model, r)).toEqual([]);
+    expect(latencyText(r.overall)).toBe("25 ms");
+  });
+
+  it("no users: nothing to describe", () => {
+    const { model, r } = threeTier(0);
+    expect(verdict(model, r)).toEqual({ sentence: "No requests reach the design yet.", working: [] });
+    expect(latencyText(r.overall)).toBe("n/a");
+  });
+});
+
+describe("tied components share one sentence and one fix row", () => {
+  it("12,000 users split 600 / 600 over two medium API servers: both at 120%", () => {
+    const { model, r } = fanOut(12000, sql("L")); // db1 large: 1,200 potential ÷ 2,000 = 60%, no fix
+    expect(verdict(model, r)).toEqual({
+      sentence: "The two API servers get 600 req/s each but can handle 500, so 17% of requests fail.",
+      working: ["600 ÷ 500 = 120% each", "600 − 500 = 100 req/s dropped each", "1,200 req/s sent → 83% succeed"],
+    });
+    expect(fixGroups(model, r)).toEqual([
+      { ids: ["api1", "api2"], label: "api1–api2: 2 instances each", why: "round up (600 ÷ 350) = 2", deltaUsd: 200 },
+    ]);
+  });
+
+  it("6,000 users: 300 ÷ 500 = 60% each, under the target", () => {
+    const { model, r } = fanOut(6000, sql("L"));
+    expect(verdict(model, r).sentence).toBe("Every request succeeds. The busiest parts, the two API servers, run at 60% each, under the 70% target.");
+  });
+});
+
+describe("SQL pools", () => {
+  // 600 req/s = 480 reads + 120 writes through api1 (2 × large, 30%) into db1 (medium, 1 replica).
+  // Primary: 120 writes ÷ 1,000 = 12%. Replicas: 480 reads + 120 × 1 replication = 600 ÷ (1 × 1,000) = 60%.
+  const { model, r } = run(6000, [client, api("api1", 2, "L"), sql("M", 1)], [edge("client1", "api1"), edge("api1", "db1")]);
+
+  it("the replica pool is the busiest part", () => {
+    expect(verdict(model, r)).toEqual({
+      sentence: "Every request succeeds. The busiest part, db1's read replicas, run at 60%, under the 70% target.",
+      working: ["primary 120 ÷ 1,000 = 12%", "replicas 600 ÷ (1 × 1,000) = 60%", "600 req/s sent → 100% succeed"],
+    });
+  });
+
+  it("api1 can scale down: round up (600 ÷ 700) = 1 instance, −$200", () => {
+    expect(fixGroups(model, r)).toEqual([{ ids: ["api1"], label: "api1: 1 instance", why: "round up (600 ÷ 700) = 1", deltaUsd: -200 }]);
+  });
+});

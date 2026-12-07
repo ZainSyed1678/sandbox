@@ -1,0 +1,196 @@
+// Results as a student reads them: formatted figures, worked lines and plain sentences.
+// Pure functions over the engine's Result; the engine never rounds, so all rounding happens here.
+import { REGISTRY } from "../engine/registry";
+import type { AnalysisResult, Flow, Model, ModelNode, NodeResult, Outcome } from "../engine/types";
+import { CATALOG } from "./catalog";
+
+export const TARGET = 0.7; // D10d: recommendations size for 70% load
+const EPS = 1e-9;
+const SIZE = { S: "small", M: "medium", L: "large" } as const;
+const WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+// ---- formatting ----
+export const num = (n: number) => Math.round(n).toLocaleString("en-US");
+/** Floored, so 69.99% never shows as 70% and 99.9% never as 100%. */
+export const pct = (x: number | null) => (x === null ? "no capacity" : `${Math.floor(x * 100 + EPS)}%`);
+export const share = (x: number) => `${Math.floor(x * 100 + EPS)}%`;
+/** A failing share, given the share that succeeds: the complement of `share`, so the two always add up to 100%. */
+const failShare = (x: number) => `${100 - Math.floor(x * 100 + EPS)}%`;
+/** A dropped or failing fraction (1/6 ⇒ "17%"), rounded so it matches the succeeding share it complements. */
+export const lost = (x: number) => failShare(1 - x);
+export const ms = (x: number) => (x < 10 ? `${x.toFixed(1)} ms` : `${num(x)} ms`);
+export const usd = (x: number) => `$${num(x)}`;
+export const delta = (x: number | null) => (x === null ? "no fix modelled" : `${x < 0 ? "−" : "+"}${usd(Math.abs(x))}/mo`);
+export const total = (f: Flow) => f.reads + f.writes;
+
+// ---- per node ----
+export type Level = "idle" | "down" | "ok" | "warm" | "hot";
+
+export function levelOf(res: NodeResult): Level {
+  if (res.status === "down") return "down";
+  if (res.status === "idle" || res.offeredLoad === null) return "idle";
+  if (res.offeredLoad >= 1 - EPS) return "hot";
+  if (res.offeredLoad >= TARGET - EPS) return "warm";
+  return "ok";
+}
+
+/** Requests/sec the node can take (a SQL node: its primary). null: clients and DNS have no limit. */
+export function capacityOf(node: ModelNode): number | null {
+  if (node.type === "client" || node.type === "dns") return null;
+  if (node.type === "sql") return REGISTRY.sql.capacityPerInstance[node.params.size];
+  return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
+}
+
+function usersOf(model: Model, clientId: string): number {
+  const shares = model.nodes.reduce((s, n) => s + (n.type === "client" ? n.params.userShare : 0), 0);
+  const c = model.nodes.find((n) => n.id === clientId);
+  return c?.type === "client" && shares > 0 ? (model.settings.totalUsers * c.params.userShare) / shares : 0;
+}
+
+const nodeOf = (model: Model, id: string) => model.nodes.find((n) => n.id === id)!;
+
+/** The load sum for one node, as a student would write it. */
+export function workedLines(model: Model, r: AnalysisResult, id: string): string[] {
+  const node = nodeOf(model, id);
+  const res = r.nodes[id]!;
+  if (node.type === "client") return [`${num(usersOf(model, id))} users → ${num(total(r.clients[id]?.demand ?? { reads: 0, writes: 0 }))} req/s`];
+  if (res.status === "down") return ["down: requests fail fast"];
+  if (res.status === "idle") return ["no traffic"];
+  if (node.type === "sql" && res.pools?.replicas) {
+    const { primary, replicas } = res.pools;
+    const cap = REGISTRY.sql.capacityPerInstance[node.params.size];
+    return [
+      primary.status === "down" ? "primary: down, writes fail" : `primary ${num(total(primary.offered))} ÷ ${num(cap)} = ${pct(primary.offeredLoad)}`,
+      `replicas ${num(total(replicas.offered))} ÷ (${node.params.readReplicas} × ${num(cap)}) = ${pct(replicas.offeredLoad)}`,
+    ];
+  }
+  const cap = capacityOf(node);
+  const offered = total(res.offered);
+  if (cap === null) return [`${num(offered)} req/s, no capacity limit modelled`];
+  const lines = [`${num(offered)} ÷ ${num(cap)} = ${pct(res.offeredLoad)}`];
+  if (res.dropFraction > 0) lines.push(`→ ${num(offered * res.dropFraction)} req/s dropped`);
+  return lines;
+}
+
+/** "API servers", "load balancers": the catalog label in plural, lower case unless it starts with an acronym. */
+function plural(node: ModelNode): string {
+  const label = CATALOG[node.type].label;
+  return `${/^[A-Z]{2}/.test(label) ? label : label[0]!.toLowerCase() + label.slice(1)}s`;
+}
+
+// ---- the whole design ----
+/** One sentence on how the design copes, and the sums behind it. */
+export function verdict(model: Model, r: AnalysisResult): { sentence: string; working: string[] } {
+  const demand = Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0);
+  const s = r.overall.successCombined;
+  if (r.overall.status === "noDemand" || demand === 0 || s === null) return { sentence: "No requests reach the design yet.", working: [] };
+  const sent = `${num(demand)} req/s sent → ${share(s)} succeed`;
+  const allSucceed = s >= 1 - EPS;
+  const lead = allSucceed ? "Every request succeeds" : `${share(s)} of requests succeed`;
+  const top = r.bottlenecks.current;
+  if (!top) return { sentence: `${lead}.`, working: [sent] };
+
+  const at = top.offeredLoad;
+  const zone = at > TARGET + EPS ? `at ${pct(at)}, above the 70% target` : `right at the 70% target`;
+
+  if (top.pool) {
+    const name = `${top.nodeId}'s ${top.pool === "replicas" ? "read replicas" : "primary"}`;
+    const many = top.pool === "replicas";
+    const working = [...workedLines(model, r, top.nodeId), sent];
+    if (at >= 1 - EPS) return { sentence: `${name} ${many ? "are" : "is"} over capacity, so ${failShare(s)} of requests fail.`, working };
+    if (at >= TARGET - EPS) return { sentence: `${lead}, but ${name} ${many ? "run" : "runs"} ${zone}, so any more traffic makes waits grow fast.`, working };
+    return { sentence: `${lead}. The busiest part, ${name}, ${many ? "run" : "runs"} at ${pct(at)}, under the 70% target.`, working };
+  }
+
+  // Components of the same type at the same load read as one group ("the two API servers").
+  const leadNode = nodeOf(model, top.nodeId);
+  const ids = model.nodes
+    .filter((n) => n.type === leadNode.type && r.nodes[n.id]!.offeredLoad !== null && Math.abs(r.nodes[n.id]!.offeredLoad! - at) < EPS)
+    .map((n) => n.id)
+    .sort();
+  const many = ids.length > 1;
+  const each = many ? " each" : "";
+  const group = `the ${WORDS[ids.length] ?? ids.length} ${plural(leadNode)}`;
+
+  if (at >= 1 - EPS) {
+    const offered = total(r.nodes[top.nodeId]!.offered);
+    const cap = capacityOf(leadNode)!;
+    const name = many ? group[0]!.toUpperCase() + group.slice(1) : top.nodeId;
+    return {
+      sentence: `${name} ${many ? "get" : "gets"} ${num(offered)} req/s${each} but can handle ${num(cap)}, so ${failShare(s)} of requests fail.`,
+      working: [`${num(offered)} ÷ ${num(cap)} = ${pct(at)}${each}`, `${num(offered)} − ${num(cap)} = ${num(offered - cap)} req/s dropped${each}`, sent],
+    };
+  }
+  const name = many ? group : top.nodeId;
+  const working = [...workedLines(model, r, top.nodeId).map((l) => l + each), sent];
+  if (at >= TARGET - EPS) return { sentence: `${lead}, but ${name} ${many ? "run" : "runs"} ${zone}${each}, so any more traffic makes waits grow fast.`, working };
+  return { sentence: `${lead}. The busiest ${many ? "parts" : "part"}, ${name}, ${many ? "run" : "runs"} at ${pct(at)}${each}, under the 70% target.`, working };
+}
+
+export interface FixGroup {
+  ids: string[];
+  label: string;
+  why: string;
+  /** Total for the group; null when no design fixes it (D19d). */
+  deltaUsd: number | null;
+}
+
+/** Recommendations (D10d, D21), with identical ones on same-type components sharing a row. */
+export function fixGroups(model: Model, r: AnalysisResult): FixGroup[] {
+  const groups: { node: ModelNode; ids: string[] }[] = [];
+  for (const node of model.nodes) {
+    const rec = r.nodes[node.id]?.recommendation;
+    if (!rec) continue;
+    const same = groups.find((g) => {
+      const other = r.nodes[g.node.id]!;
+      return rec.kind === "instances" && other.recommendation?.kind === "instances" && g.node.type === node.type
+        && other.recommendation.needed === rec.needed && other.recommendation.monthlyCostDeltaUsd === rec.monthlyCostDeltaUsd
+        && Math.abs(total(other.potential.demand) - total(r.nodes[node.id]!.potential.demand)) < EPS;
+    });
+    if (same) same.ids.push(node.id);
+    else groups.push({ node, ids: [node.id] });
+  }
+  return groups.map(({ node, ids }) => {
+    const res = r.nodes[node.id]!;
+    const rec = res.recommendation!;
+    const k = ids.length;
+    const span = k > 1 ? `${ids[0]}–${ids[k - 1]}` : ids[0];
+    let label: string;
+    let why: string;
+    if (rec.kind === "instances") {
+      const perInstance = capacityOf(node)! / ("instances" in node.params ? node.params.instances : 1);
+      label = `${span}: ${rec.needed} instance${rec.needed === 1 ? "" : "s"}${k > 1 ? " each" : ""}`;
+      why = `round up (${num(total(res.potential.demand))} ÷ ${num(perInstance * TARGET)}) = ${rec.needed}`;
+    } else {
+      const { size, replicas } = rec;
+      label = `${span}: ${size.needed === null ? "needs write sharding (not modelled)" : `${SIZE[size.needed]}${replicas.needed ? ` + ${replicas.needed} replicas` : ", no replicas"}`}`;
+      why = `Cheapest size for ${num(res.potential.demand.reads)} reads and ${num(res.potential.demand.writes)} writes/s at the 70% target.`;
+    }
+    if (res.offeredLoad !== null && res.potential.offeredLoad !== null && res.potential.offeredLoad > res.offeredLoad + EPS)
+      why += `. Now ${pct(res.offeredLoad)}; ${pct(res.potential.offeredLoad)} once the parts before it keep up`;
+    return { ids, label, why, deltaUsd: rec.monthlyCostDeltaUsd === null ? null : rec.monthlyCostDeltaUsd * k };
+  });
+}
+
+/** D10c: what each single point of failure is and what stops if it fails. */
+export function spofLines(model: Model, r: AnalysisResult): { nodeId: string; label: string; why: string }[] {
+  return r.spofs.map((s) => {
+    const classes = (["reads", "writes"] as const).filter((k) => s.affected.some((a) => a.class === k)).join(" and ");
+    const type = nodeOf(model, s.nodeId).type;
+    const reason = s.part === "primary" ? "One primary takes every write; failover is not modelled."
+      : type === "dns" ? "One DNS provider."
+      : "Runs as one copy; run two or more so one can fail.";
+    return { nodeId: s.nodeId, label: `${s.nodeId}${s.part === "primary" ? " primary" : ""}: single point of failure`, why: `${reason} If it fails, ${classes} stop.` };
+  });
+}
+
+/** Average latency, or why there is no honest number. */
+export function latencyText(o: Outcome): string {
+  if (o.status === "noDemand" || o.successCombined === null || o.successCombined === 0 || o.latencyCombinedMs === null) return "n/a";
+  return o.unreliable ? "unbounded" : ms(o.latencyCombinedMs);
+}
+
+/** "lb1 $40 + api1 $100 + db1 $200", in drawing order, free components left out. */
+export function costLine(model: Model, r: AnalysisResult): string {
+  return model.nodes.filter((n) => (r.nodes[n.id]?.monthlyCostUsd ?? 0) > 0).map((n) => `${n.id} ${usd(r.nodes[n.id]!.monthlyCostUsd)}`).join(" + ");
+}

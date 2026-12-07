@@ -1,9 +1,10 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Carries, ModelNode } from "../engine/types";
-import { designStore, useDesign } from "../store/useDesign";
+import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { CATALOG } from "./catalog";
+import { EdgeReport, NodeReport, Overview } from "./Results";
 
 const box = "h-[30px] rounded-sheet border border-pencil bg-sheet px-2 text-[14px] hover:border-ink";
 const input = `${box} w-[96px] text-right font-figures`;
@@ -21,25 +22,41 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-/** A number field that only commits finite values within its bounds; the store never holds NaN. */
+/**
+ * A number box that only commits finite values within its bounds, so the store never holds NaN.
+ * It keeps its own text while typing ("1" then "12"), and follows the store when the value changes elsewhere.
+ */
+export function NumberInput({ value, min, max, step = 1, onChange, className = input, label }: {
+  value: number; min: number; max?: number; step?: number; onChange: (v: number) => void; className?: string; label?: string;
+}) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => {
+    setText((t) => (Number(t) === value && t.trim() !== "" ? t : String(value)));
+  }, [value]);
+  return (
+    <input
+      type="number"
+      className={className}
+      value={text}
+      min={min}
+      max={max}
+      step={step}
+      aria-label={label}
+      onChange={(e) => {
+        setText(e.currentTarget.value);
+        const v = e.currentTarget.valueAsNumber;
+        if (Number.isFinite(v) && v >= min && (max === undefined || v <= max)) onChange(v);
+      }}
+    />
+  );
+}
+
 function NumberField({ label, hint, value, min, max, step = 1, onChange }: {
   label: string; hint?: string; value: number; min: number; max?: number; step?: number; onChange: (v: number) => void;
 }) {
   return (
     <Field label={label} {...(hint ? { hint } : {})}>
-      <input
-        type="number"
-        className={input}
-        defaultValue={value}
-        key={value}
-        min={min}
-        max={max}
-        step={step}
-        onChange={(e) => {
-          const v = e.currentTarget.valueAsNumber;
-          if (Number.isFinite(v) && v >= min && (max === undefined || v <= max)) onChange(v);
-        }}
-      />
+      <NumberInput value={value} min={min} {...(max === undefined ? {} : { max })} step={step} onChange={onChange} />
     </Field>
   );
 }
@@ -82,32 +99,44 @@ function NodeFields({ node }: { node: ModelNode }) {
   );
 }
 
-/** Edit the selected node or edge; with nothing selected, the scenario settings. */
+/** One panel: the selected node or edge (its fields, then its results), or with nothing selected the results overview. */
 export function Inspector() {
   const selected = useDesign((s) => s.selected);
   const node = useDesign((s) => (s.selected?.kind === "node" ? s.nodes.find((n) => n.id === s.selected!.id) : undefined));
   const edge = useDesign((s) => (s.selected?.kind === "edge" ? s.edges.find((e) => e.id === s.selected!.id) : undefined));
   const settings = useDesign((s) => s.settings);
-  const { deleteNode, deleteEdge, updateEdge } = designStore.getState();
+  const { model, result } = useAnalysis();
+  const r = result.status === "invalid" ? null : result;
+  const { deleteNode, deleteEdge, updateEdge, select } = designStore.getState();
+  const back = (
+    <button type="button" onClick={() => select(null)} className="mb-3 self-start font-semibold text-pen hover:underline hover:underline-offset-3">
+      <span aria-hidden>‹ </span>Overview
+    </button>
+  );
 
   return (
     <aside aria-label="Inspector" className="flex flex-col overflow-auto border-l border-rule bg-pad-raised p-5">
       {node && (
         <>
+          {back}
           <h2 className="text-[20px] font-semibold leading-7">{node.id}</h2>
           <p className="mb-4 text-[13px] text-pencil">{CATALOG[node.type].label} · {CATALOG[node.type].note}</p>
           <div className="border-t border-rule pt-2">
             <NodeFields node={node} />
           </div>
-          <div className="mt-auto border-t border-rule pt-4">
-            <button type="button" onClick={() => deleteNode(node.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
-              Delete {node.id}
-            </button>
+          {r && <NodeReport model={model} r={r} id={node.id} />}
+          <div className="mt-auto pt-6">
+            <div className="border-t border-rule pt-4">
+              <button type="button" onClick={() => deleteNode(node.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
+                Delete {node.id}
+              </button>
+            </div>
           </div>
         </>
       )}
       {edge && (
         <>
+          {back}
           <h2 className="text-[20px] font-semibold leading-7">{edge.source} → {edge.target}</h2>
           <p className="mb-4 text-[13px] text-pencil">Connection</p>
           <div className="border-t border-rule pt-2">
@@ -120,20 +149,31 @@ export function Inspector() {
               </select>
             </Field>
           </div>
-          <div className="mt-auto border-t border-rule pt-4">
-            <button type="button" onClick={() => deleteEdge(edge.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
-              Delete connection
-            </button>
+          {r && <EdgeReport r={r} edge={edge} />}
+          <div className="mt-auto pt-6">
+            <div className="border-t border-rule pt-4">
+              <button type="button" onClick={() => deleteEdge(edge.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
+                Delete connection
+              </button>
+            </div>
           </div>
         </>
       )}
       {!selected && (
         <>
-          <h2 className="text-[20px] font-semibold leading-7">Scenario</h2>
-          <p className="mb-4 text-[13px] text-pencil">Select a component or connection to edit it. Results arrive in the next step.</p>
-          <div className="border-t border-rule pt-2">
-            <NumberField label="Users" value={settings.totalUsers} min={0} step={1000} onChange={(v) => designStore.setState((s) => ({ settings: { ...s.settings, totalUsers: v } }))} />
-            <NumberField label="Network hop" hint="Milliseconds per connection" value={settings.hopMs} min={0} step={0.5} onChange={(v) => designStore.setState((s) => ({ settings: { ...s.settings, hopMs: v } }))} />
+          {result.status === "invalid" ? (
+            <div>
+              <p className="mb-4 text-[20px] font-semibold leading-7">The design can&apos;t be analysed until {result.errors.length === 1 ? "this is" : "these are"} fixed.</p>
+              <ul className="border-t border-rule pt-2">
+                {result.errors.map((e, i) => <li key={i} className="py-1 text-hot">{e.message}</li>)}
+              </ul>
+            </div>
+          ) : (
+            <Overview model={model} r={result} />
+          )}
+          <div className="mt-auto pt-6">
+            <h3 className="border-t border-rule pt-3 font-semibold">Network</h3>
+            <NumberField label="Hop" hint="Milliseconds per connection" value={settings.hopMs} min={0} step={0.5} onChange={(v) => designStore.setState((s) => ({ settings: { ...s.settings, hopMs: v } }))} />
           </div>
         </>
       )}

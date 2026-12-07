@@ -69,6 +69,12 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
   - Editor: palette (drag or click to add), pad canvas, inspector for the selected node or edge. Styled from DESIGN.md (pad grid, ink-ruled cards, Overpass). Desktop first; keyboard delete and focus states.
   - Accept: store tests green; `npm run typecheck` clean; editor checked in the browser (add, connect, edit, delete); no analysis results on screen yet (M13).
 - **M13:** Live results: node colouring, edge labels, results panel, users slider + numeric input.
+  - Analysis runs on every edit (`analyze(toModel())`, memoised once per design state); the engine is untouched.
+  - Results text lives in pure functions (`src/components/describe.ts`), tested first with hand-calculated numbers: formatting (floor percentages so nothing rounds across 70% or 100%), load level, worked lines, verdict sentence, grouped fixes (no Apply button; Apply and Preview come later), single points of failure, latency text.
+  - Top bar: users slider + number box, then share succeeding, average latency ("unbounded" when saturated, "n/a" when every request fails) and monthly cost.
+  - Canvas: each card shows its load bar (0–200%, ticks at 70% and 100%) coloured by level, the worked line under it, and a single-point-of-failure mark; edges are labelled with req/s.
+  - Right panel, one panel: nothing selected ⇒ verdict, working, fixes, single points of failure, cost, issues (an invalid design lists its errors instead); a component selected ⇒ its edit fields, then its traffic, time, fix and cost.
+  - Accept: describe tests green; `npm run typecheck` clean; benchmark unchanged; checked in the browser on an undersized 3-tier, a tied fan-out and an invalid design.
 - **M14:** Persistence: localStorage autosave, JSON import/export (validated via the D11 schema).
 - **M15:** Failure-injection controls, read-only/annotation canvas mode.
 

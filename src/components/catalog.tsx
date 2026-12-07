@@ -27,18 +27,15 @@ export const FAMILIES: { family: Family; label: string }[] = [
 
 const SIZE = { S: "small", M: "medium", L: "large" } as const;
 
-/** One-line configuration, e.g. "2 × medium", "large + 3 replicas", "hit rate 80%". */
+/** One-line configuration (fits a 160px card), e.g. "2 × medium", "large + 3 replicas", "6/min · 80% reads". */
 export function configLine(node: ModelNode): string {
   switch (node.type) {
     case "client":
-      return `${Math.round(node.params.readRatio * 100)}% reads · ${node.params.requestsPerUserPerMin}/min per user`;
+      return `${node.params.requestsPerUserPerMin}/min · ${Math.round(node.params.readRatio * 100)}% reads`;
     case "dns":
       return "managed";
     case "sql":
-      return `${SIZE[node.params.size]}${node.params.readReplicas ? ` + ${node.params.readReplicas} replicas` : ", no replicas"}`;
-    case "cache":
-    case "cdn":
-      return `${node.params.instances} × ${SIZE[node.params.size]} · ${Math.round(node.params.hitRate * 100)}% hits`;
+      return `${SIZE[node.params.size]}${node.params.readReplicas ? ` + ${node.params.readReplicas} replicas` : ""}`;
     default:
       return `${node.params.instances} × ${SIZE[node.params.size]}`;
   }

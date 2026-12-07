@@ -17,8 +17,11 @@
   --color-pen: #2346a8;
   --color-pen-deep: #1b3787;
   --color-pen-soft: #e3e9f6;
+  --color-warm: #9a5c00;
   --color-hot: #b42318;
   --color-hot-soft: #f6e3e0;
+  --color-track: #dbe3d6;
+  --color-down: #6b746e;
   --font-ui: "Overpass", system-ui, sans-serif;
   --font-figures: "Overpass Mono", ui-monospace, monospace;
   --radius-sheet: 3px;
@@ -43,3 +46,38 @@ button, input, select { font: inherit; color: inherit; }
 /* Handles: small square ink terminals on the card edges. */
 .react-flow__handle { width: 9px; height: 9px; border-radius: 1px; background: var(--color-sheet); border: 1px solid var(--color-ink); }
 .react-flow__handle:hover, .react-flow__handle.connectingto { background: var(--color-pen); border-color: var(--color-pen); }
+
+/* Idle connections: no traffic flows. */
+.react-flow__edge.idle .react-flow__edge-path { stroke: var(--color-pencil); stroke-dasharray: 2 4; }
+.react-flow__edge-text { font-variant-numeric: tabular-nums; }
+/* Named by a validation error, e.g. the loop that blocks analysis. */
+.react-flow__edge.error .react-flow__edge-path { stroke: var(--color-hot); stroke-width: 2; stroke-dasharray: 6 4; }
+
+/* Figures: mono with even digits. */
+.fig { font-family: var(--font-figures); font-variant-numeric: tabular-nums; }
+
+/* Load track reads 0–200%: ticks at the 70% target (dotted) and at 100%. Past 100% the fill is hatched: those requests are dropped. */
+.bar { position: relative; height: 6px; background: var(--color-track); margin: 4px 0 2px; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--color-ink); }
+.bar.warm i { background: var(--color-warm); }
+.bar.hot i { background: var(--color-hot); }
+.bar i.over, .swatch.over { background: repeating-linear-gradient(135deg, var(--color-hot) 0 2px, var(--color-hot-soft) 2px 4px); }
+.bar .tick { position: absolute; top: -3px; height: 12px; border-left: 1px solid var(--color-ink); }
+.bar .tick.target { border-left-style: dotted; }
+.bar .brk { position: absolute; right: -3px; top: -4px; width: 6px; height: 14px; background: var(--color-sheet); border-left: 1px solid var(--color-hot); border-right: 1px solid var(--color-hot); transform: skewX(-20deg); }
+
+/* Single point of failure: a ruled bracket over the card. */
+.spof { position: absolute; left: 0; right: 0; top: -34px; height: 28px; font: 600 12px/16px var(--font-ui); white-space: nowrap; pointer-events: none; }
+.spof::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 8px; border: 1px solid var(--color-ink); border-bottom: 0; }
+
+/* Results column. */
+.results h3 { font: 600 14px/20px var(--font-ui); margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--color-rule); }
+.results h3 + * { margin-top: 8px; }
+.results dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; }
+.results dt { color: var(--color-pencil); }
+.results dd { font-family: var(--font-figures); font-variant-numeric: tabular-nums; text-align: right; }
+.working { font: 400 12px/20px var(--font-figures); font-variant-numeric: tabular-nums; border-top: 1px solid var(--color-rule); border-bottom: 1px solid var(--color-rule); padding: 8px 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .card { transition: border-color .15s ease-out; }
+}

@@ -8,18 +8,29 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  type ConnectionLineComponentProps,
   type Edge as FlowEdge,
   type EdgeChangeset,
   type NodeChangeset,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
 import type { NodeType } from "../store/design";
-import { designStore, useDesign } from "../store/useDesign";
+import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { ComponentNode, type CardNode } from "./ComponentNode";
+import { num, total } from "./describe";
 import { Inspector } from "./Inspector";
 import { DRAG_TYPE, Palette } from "./Palette";
+import { TopBar } from "./TopBar";
 
 const nodeTypes = { component: ComponentNode };
+
+/**
+ * While dragging a connection: a straight dashed pen line. React Flow's default bezier line crashed when the
+ * edge was created mid-drag (its end position was null); a straight line needs only the two points.
+ */
+function ConnectionLine({ fromX, fromY, toX, toY }: ConnectionLineComponentProps) {
+  return <path d={`M${fromX},${fromY}L${toX},${toY}`} className="react-flow__connection-path" fill="none" />;
+}
 const GRID = 20;
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 
@@ -29,6 +40,7 @@ function Canvas() {
   const edges = useDesign((s) => s.edges);
   const selected = useDesign((s) => s.selected);
   const { screenToFlowPosition } = useReactFlow();
+  const { result } = useAnalysis();
 
   // React Flow keeps measured sizes on its own node objects, so it gets local copies; the store stays the source of truth.
   const [flowNodes, setFlowNodes] = useState<CardNode[]>([]);
@@ -48,21 +60,28 @@ function Canvas() {
     );
   }, [nodes, positions, selected]);
 
-  const flowEdges = useMemo<FlowEdge[]>(
-    () =>
-      edges.map((e) => ({
+  // Each connection is labelled with the requests it carries; one that carries none is drawn dashed.
+  const flowEdges = useMemo<FlowEdge[]>(() => {
+    // Edges named by a validation error (e.g. the loop in CYCLE) are drawn in red.
+    const wrong = new Set(result.status === "invalid" ? result.errors.flatMap((err) => err.edgeIds) : []);
+    return edges.map((e) => {
+        const traffic = result.status === "invalid" ? undefined : result.edges[e.id]?.traffic;
+        const rps = traffic ? total(traffic) : null;
+        const only = e.carries === "both" ? "" : ` ${e.carries}`;
+        return {
         id: e.id,
         source: e.source,
         target: e.target,
         type: "smoothstep",
         markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
         selected: selected?.kind === "edge" && selected.id === e.id,
-        ...(e.carries !== "both" ? { label: e.carries === "reads" ? "reads" : "writes" } : {}),
-        labelStyle: { font: "400 12px/16px var(--font-figures)" },
+        className: wrong.has(e.id) ? "error" : rps === 0 ? "idle" : "",
+        label: rps === null ? (only.trim() || undefined) : `${num(rps)} req/s${only}`,
+        labelStyle: { font: "400 12px/16px var(--font-figures)", fill: rps === 0 ? "var(--color-pencil)" : "var(--color-ink)" },
         labelBgStyle: { fill: "var(--color-pad)" },
-      })),
-    [edges, selected],
-  );
+        };
+    });
+  }, [edges, selected, result]);
 
   const onNodesChange = useCallback((changes: NodeChangeset<CardNode>) => {
     const store = designStore.getState();
@@ -103,6 +122,7 @@ function Canvas() {
           if (source && target) designStore.getState().connect(source, target);
         }}
         onPaneClick={() => designStore.getState().select(null)}
+        connectionLineComponent={ConnectionLine}
         forceColorMode="light"
         snapToGrid
         snapGrid={[GRID, GRID]}
@@ -114,6 +134,14 @@ function Canvas() {
         <Background id="major" variant={BackgroundVariant.Lines} gap={GRID * 5} color="var(--color-grid-major)" lineWidth={1} />
         <Controls showInteractive={false} position="bottom-left" />
       </ReactFlow>
+      {nodes.length > 0 && (
+        <div aria-hidden className="pointer-events-none absolute bottom-4 right-4 flex flex-wrap gap-x-4 gap-y-1 rounded-sheet border border-rule bg-pad-raised px-3 py-2 text-[12px] leading-4 text-pencil">
+          <span><s className="mr-1.5 inline-block h-[6px] w-4 bg-ink align-[1px]" />under 70%</span>
+          <span><s className="mr-1.5 inline-block h-[6px] w-4 bg-warm align-[1px]" />70–99%</span>
+          <span><s className="swatch over mr-1.5 inline-block h-[6px] w-4 align-[1px]" />over 100%: dropped</span>
+          <span>bar runs 0–200%, ticks at 70% and 100%</span>
+        </div>
+      )}
       {nodes.length === 0 && (
         <p className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto max-w-[360px] -translate-y-1/2 border border-rule bg-pad-raised px-4 py-3 text-center text-pencil">
           Start with a Client from the palette, then add what it talks to.
@@ -123,16 +151,13 @@ function Canvas() {
   );
 }
 
-/** M12 editor: scenario bar, palette, pad canvas, inspector. No analysis results yet (M13). */
+/** The editor: scenario bar with headline results, palette, pad canvas, and one panel for editing and results. */
 export function Editor() {
   const [canvasApi, setCanvasApi] = useState<((type: NodeType) => void) | null>(null);
   return (
     <ReactFlowProvider>
       <div className="grid h-screen grid-rows-[60px_1fr]">
-        <header className="flex items-center gap-6 border-b border-rule bg-pad-raised px-5">
-          <h1 className="text-[16px] font-bold leading-5">System Design Sandbox</h1>
-          <p className="text-[12px] leading-4 text-pencil">Draw the design. Results for capacity, latency, failures and cost come next.</p>
-        </header>
+        <TopBar />
         <main className="grid min-h-0 grid-cols-[180px_1fr_360px]">
           <Palette onAdd={(type) => canvasApi?.(type)} />
           <Canvas />
@@ -148,12 +173,11 @@ export function Editor() {
 function AddAtCentre({ register }: { register: (fn: (type: NodeType) => void) => void }) {
   const { screenToFlowPosition } = useReactFlow();
   useEffect(() => {
-    let nudge = 0;
     register(() => (type: NodeType) => {
       const pane = document.querySelector(".pad")!.getBoundingClientRect();
       const at = screenToFlowPosition({ x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 });
-      const slot = nudge++ % 8; // a row of four, then a second row
-      const id = designStore.getState().addNode(type, { x: snap(at.x - 400 + (slot % 4) * 220), y: snap(at.y - 120 + Math.floor(slot / 4) * 180) });
+      const slot = designStore.getState().nodes.length % 8; // a row of four, then a second row
+      const id = designStore.getState().addNode(type, { x: snap(at.x - 470 + (slot % 4) * 260), y: snap(at.y - 140 + Math.floor(slot / 4) * 240) });
       designStore.getState().select({ kind: "node", id });
     });
   }, [register, screenToFlowPosition]);

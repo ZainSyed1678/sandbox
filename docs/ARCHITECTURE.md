@@ -11,7 +11,7 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 
 - **Engine** (`src/engine/`): pure TypeScript. No React, DOM or I/O. Deterministic. Never throws on user input (D11).
 - **Registry** (`src/engine/registry.ts`): static data, one entry per component, each mapped to one of 8 behaviours (D8). `BEHAVIOUR` + `is(node, behaviour)` (D22a): engine rules test the behaviour, never the type name, so a new component with an existing behaviour (CDN, API Gateway, Object Storage) is a schema entry, a `BEHAVIOUR` line and registry numbers.
-- **UI** (Next.js + React Flow, M12+): `src/store/design.ts` holds the design (nodes, edges, positions, settings) and builds the engine model with `toModel()`; `src/components/` renders the palette, pad and inspector. It holds no analytical logic and the engine never imports it.
+- **UI** (Next.js + React Flow, M12+): `src/store/design.ts` holds the design (nodes, edges, positions, settings) and builds the engine model with `toModel()`; `useAnalysis()` runs `analyze()` once per design change and shares the result; `src/components/describe.ts` turns the Result into display text (all rounding happens there, never in the engine); `src/components/` renders the palette, pad, top bar and the combined edit/results panel. It holds no analytical logic and the engine never imports it.
 
 ## Behaviours (D8)
 

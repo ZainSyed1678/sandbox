@@ -20,7 +20,8 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M10: Cost | ✅ Done |
 | M10b: SQL recommendation fix (D21) | ✅ Done (commit `9fe9365`) |
 | M11: CDN, API Gateway, Object Storage | ✅ Done (commit `d9acf47`) |
-| M12: Editor (Next.js, palette, pad, inspector) | 🟡 Done, uncommitted |
+| M12: Editor (Next.js, palette, pad, inspector) | ✅ Done (commit `715e45b`) |
+| M13: Live results | 🟡 Done, uncommitted |
 | UI mockup (throwaway) | ✅ Engineering Pad (commit `1c1470a`) |
 
 ---
@@ -758,3 +759,17 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - **Browser check (1440×900):** palette press adds client1/lb1/api1/db1 in a row; dragging terminals connects them; api1 instances 3 ⇒ "3 × medium" with stacked layers; selecting an edge shows Weight/Carries; Delete removes the selected edge, Backspace removes db1 and its edge; drag from the palette drops cache1 where released; moving a card updates its position. The Carries select was clipped at 96px and now sizes to its text. No console errors after the `colorMode` fix.
 - `npm test`: 318 passed, 23 files. `npm run typecheck`: clean. `npm run bench`: median 92.1 ms.
 - Not verified: the phone layout (the editor is desktop-only for now), `npm run build`.
+
+## M13: Live results
+- **Decisions (user):** one panel (nothing selected ⇒ results overview; a component selected ⇒ its fields, then its results); fixes listed with their working but no Apply/Preview button (later, with M15). ROADMAP M13 acceptance written.
+- **Tests first** (`src/components/describe.test.ts`, 15, hand-calculated; module missing before the code): floored percentages (69.999% ⇒ 69%) and failing shares as the complement (1/6 dropped ⇒ 17%, matching 83% succeeding); undersized 3-tier at 6,000 users (api1 600 ÷ 500 = 120%, 17% fail, fix round up (600 ÷ 350) = 2 for +$100, SPOFs api1 / db1 primary / lb1, latency unbounded, cost lb1 $40 + api1 $100 + db1 $200); 4,000 users (80%, above target); 2,000 users (40%, latency 1/0.98 + 5/0.6 + 10/0.8 + 3 hops ≈ 25 ms); no users; tied fan-out at 12,000 users (the two API servers, 600 each, one grouped fix +$200) and 6,000 (60% each); SQL replica pool as the busiest part (600 ÷ (1 × 1,000) = 60%) and a scale-down fix (−$200). All passed on the first run.
+- **Code:** `describe.ts` (pure: formatting, level, worked lines, verdict, grouped fixes, SPOF lines, latency text, cost line). `useAnalysis()` in `useDesign.ts` runs `analyze(toModel())` once per change to nodes, edges or settings, so cards and panels share one run and moving a card doesn't re-analyse. `TopBar` (users log slider 100–10M + exact box, success / latency / cost), `ComponentNode` (load row and 0–200% bar coloured by level, worked line under the card, SPOF bracket over it), edge labels in req/s (dashed when idle, red when named by a validation error such as the CYCLE loop), `Results.tsx` (overview, node report, edge report), legend on the pad.
+- **Bugs found in the browser and fixed:**
+  - React Flow's default bezier connection line crashed (`getControlWithCurvature … not iterable`) when the edge was created mid-drag, now that creating an edge re-renders the cards synchronously. Replaced with a straight dashed connection line, which needs no handle positions.
+  - Number fields remounted on every committed value (`key={value}`), so typing "12" lost focus after "1". `NumberInput` now keeps its own text and follows the store.
+  - Palette presses placed cards by a counter that reset on hot reload; now by card count. Cards are 260px apart so edge labels fit between them.
+  - Card configuration lines wrapped over the load row; shortened (client "6/min · 80% reads", SQL "medium" or "medium + 2 replicas", hit rate moved beside the type) and truncated as a fallback.
+  - "Dropped 16%" beside "17% fail": drops now use the same complement rounding.
+- **Browser check (1440×900):** undersized 3-tier at 6,000 users shows exactly the tested verdict, working, fix ($340 ⇒ $440), SPOFs and cost; edge labels 600 / 600 / 500 req/s; typing 6000 keeps focus. Setting api1 to 2 instances ⇒ 100% succeed, 42 ms (hand check 1/0.94 + 5/0.4 + 10/0.4 + 3 ≈ 41.6), $440, api1 no longer a SPOF. Tied fan-out at 12,000 users with db1 large shows the grouped sentence and fix (+$200, $640 ⇒ $840). A cycle (api2 → lb1) shows the error, n/a in the top bar, and the two loop edges in red.
+- `npm test`: 333 passed, 24 files. `npm run typecheck`: clean. `npm run bench`: median 89.5–96.7 ms over three runs with the dev server running (engine unchanged; headroom under 100 ms is getting thin).
+- Not verified: screen-reader announcement of the verdict (`aria-live` set, not listened to), narrow screens, `npm run build`.

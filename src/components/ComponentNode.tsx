@@ -2,35 +2,81 @@
 
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { ModelNode } from "../engine/types";
+import { useAnalysis } from "../store/useDesign";
 import { CATALOG, configLine, Glyph } from "./catalog";
+import { levelOf, num, pct, total, workedLines, type Level } from "./describe";
+import { LoadBar, toneOf, Txt } from "./Figures";
 
 export type CardNode = Node<{ model: ModelNode }, "component">;
 
-/** A component on the pad: ink-ruled card, family glyph, id, type and configuration. Stacked layers when instances > 1. */
+const BORDER: Record<Level, string> = { ok: "border-ink", idle: "border-ink", warm: "border-warm", hot: "border-hot", down: "border-dashed border-down" };
+
+/**
+ * A component on the pad: ink-ruled card with its id, type, configuration and load bar.
+ * Under it, the load sum; over it, a bracket if it is a single point of failure. Stacked layers when instances > 1.
+ */
 export function ComponentNode({ data, selected }: NodeProps<CardNode>) {
   const node = data.model;
+  const { model, result } = useAnalysis();
   const info = CATALOG[node.type];
   const stacked = "instances" in node.params && node.params.instances > 1;
   const isClient = node.type === "client";
   const isLeaf = node.type === "sql" || node.type === "nosql" || node.type === "objectStorage";
+
+  const r = result.status === "invalid" ? null : result;
+  const res = r?.nodes[node.id];
+  const level: Level = res && !isClient ? levelOf(res) : "ok";
+  const spof = r?.spofs.find((s) => s.nodeId === node.id);
+
+  let row: { label: string; value: string } | null = null;
+  if (r && res) {
+    if (isClient) row = { label: "sends", value: `${num(total(r.clients[node.id]?.demand ?? res.offered))} req/s` };
+    else if (res.status === "down") row = { label: "down", value: "0 handled" };
+    else if (node.type === "dns") row = { label: "passes", value: `${num(total(res.offered))} req/s` };
+    else row = { label: "load", value: pct(res.offeredLoad) };
+  }
+  const showBar = r && res && !isClient && node.type !== "dns";
+  const lines = r && res ? workedLines(model, r, node.id) : [];
+  const layer = `absolute inset-0 rounded-sheet border bg-sheet ${BORDER[level]}`;
+
   return (
     <div className="relative w-[160px]">
+      {spof && <div className="spof">{spof.part === "primary" ? "Single point of failure (primary)" : "Single point of failure"}</div>}
       {stacked && (
         <>
-          <div aria-hidden className="absolute inset-0 translate-x-2 translate-y-2 rounded-sheet border border-ink bg-sheet" />
-          <div aria-hidden className="absolute inset-0 translate-x-1 translate-y-1 rounded-sheet border border-ink bg-sheet" />
+          <div aria-hidden className={`${layer} translate-x-2 translate-y-2`} />
+          <div aria-hidden className={`${layer} translate-x-1 translate-y-1`} />
         </>
       )}
       <div
-        className={`relative flex h-[100px] flex-col rounded-sheet border bg-sheet px-[11px] py-[10px] ${selected ? "border-pen outline-2 outline-offset-3 outline-pen" : "border-ink"}`}
+        className={`card relative flex h-[120px] flex-col rounded-sheet border px-[11px] py-[10px] ${level === "down" ? "bg-pad-raised" : "bg-sheet"} ${BORDER[level]} ${selected ? "outline-2 outline-offset-3 outline-pen" : ""}`}
       >
         <div className="flex items-center gap-2">
           <Glyph family={info.family} />
           <span className="text-[16px] font-semibold leading-5">{node.id}</span>
         </div>
-        <p className="mt-1 text-[12px] leading-4 text-pencil">{info.label}</p>
-        <p className="mt-auto font-figures text-[12px] leading-4">{configLine(node)}</p>
+        <p className="mt-1 text-[12px] leading-4 text-pencil">
+          {info.label}
+          {"hitRate" in node.params && ` · ${Math.round(node.params.hitRate * 100)}% hits`}
+        </p>
+        <p className="truncate font-figures text-[12px] leading-4" title={configLine(node)}>{configLine(node)}</p>
+        {row && (
+          <div className="mt-auto">
+            <div className={`flex justify-between font-figures text-[12px] font-semibold leading-4 ${toneOf(level)}`}>
+              <span>{row.label}</span>
+              <span>{row.value}</span>
+            </div>
+            {showBar && <LoadBar load={res!.offeredLoad} level={level} />}
+          </div>
+        )}
       </div>
+      {lines.length > 0 && (
+        <p className={`pointer-events-none absolute left-[-2px] top-[128px] whitespace-nowrap bg-pad px-[2px] font-figures text-[12px] leading-4 ${toneOf(level)}`}>
+          {lines.map((l, i) => (
+            <span key={i} className="block"><Txt>{l}</Txt></span>
+          ))}
+        </p>
+      )}
       {!isClient && <Handle type="target" position={Position.Left} aria-label={`Connect into ${node.id}`} />}
       {!isLeaf && <Handle type="source" position={Position.Right} aria-label={`Connect from ${node.id}`} />}
     </div>
