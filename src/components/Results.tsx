@@ -1,6 +1,7 @@
 "use client";
 
 import type { AnalysisResult, Edge, Model } from "../engine/types";
+import { review, type Finding } from "../review/review";
 import { designStore } from "../store/useDesign";
 import { costLine, delta, fixGroups, lost, ms, num, pct, share, spofLines, total, usd, verdict, workedLines, type FixGroup } from "./describe";
 import { Txt } from "./Figures";
@@ -30,11 +31,30 @@ function Fix({ fix }: { fix: FixGroup }) {
   );
 }
 
+/** D26: one review finding. Severity is a word, never amber or red (DESIGN.md Signal Only Rule). */
+function ReviewFinding({ finding }: { finding: Finding }) {
+  return (
+    <div className="py-1.5 [&+&]:border-t [&+&]:border-dashed [&+&]:border-rule">
+      <p className="text-[12px] leading-4 font-semibold tracking-wide text-pencil uppercase">{finding.severity}</p>
+      <p className="font-semibold">{finding.title}</p>
+      <p className="text-[13px] text-pencil">{finding.why}</p>
+      <p className="mt-1 flex flex-wrap gap-x-3 text-[13px]">
+        {finding.nodeIds.map((id) => (
+          <button key={id} type="button" onClick={() => open(id)} className="fig text-pen hover:underline hover:underline-offset-3">
+            {id}
+          </button>
+        ))}
+      </p>
+    </div>
+  );
+}
+
 /** Nothing selected: how the whole design copes, what to change, what can't fail, what it costs. */
 export function Overview({ model, r }: { model: Model; r: AnalysisResult }) {
   const { sentence, working } = verdict(model, r);
   const fixes = fixGroups(model, r);
   const spofs = spofLines(model, r);
+  const findings = review(model);
   const fixTotal = fixes.reduce((s, f) => s + (f.deltaUsd ?? 0), 0);
   return (
     <div className="results">
@@ -70,6 +90,12 @@ export function Overview({ model, r }: { model: Model; r: AnalysisResult }) {
         ))
       ) : (
         <p className="text-pencil">No single points of failure: every path has a second copy.</p>
+      )}
+      <h3>Review</h3>
+      {findings.length ? (
+        findings.map((f) => <ReviewFinding key={f.rule + f.nodeIds.join()} finding={f} />)
+      ) : (
+        <p className="text-pencil">No design smells found: no direct database access, uncached read-heavy paths, unguarded DNS or workers called directly.</p>
       )}
       <h3>Monthly cost</h3>
       <p className="fig">{usd(r.cost.monthlyUsd)}/mo</p>

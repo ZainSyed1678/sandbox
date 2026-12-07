@@ -1013,3 +1013,30 @@ Everything else **loads**, including designs that analysis reports as invalid fo
 ### Tests
 - Each template parses through `parseDocument`, analyses `ok`, and matches every number in (c).
 - Opening a template replaces the design (store `load`) and leaves it editable.
+
+## D26 — Rule-based review
+
+**Status:** Accepted (scope by user decision at the Phase 3 plan; M17)
+
+### (a) What review is
+- Pure functions in `src/review/` over the **model only** (nodes and edges). The rules are structural: they don't depend on users, kills or analysis results, and the engine is untouched.
+- Only design smells the numbers can't show. SPOFs stay with the engine's simulation (D10c, D19c); there is no rule about replicas or single instances.
+- A finding is `{ rule, severity: "warning" | "suggestion", nodeIds, title, why }`. Order: warnings first, then rule order below, then ascending first node id. `nodeIds` are ascending.
+- An edge counts only when its ratio is > 0. Reads travel only on edges that carry reads (`both` or `reads`).
+- Not shown while the design is invalid (the panel lists the errors instead, as today).
+
+### (b) Rules
+| Rule | Severity | Fires when | nodeIds |
+|---|---|---|---|
+| `CLIENT_TO_DATABASE` | warning | a client reaches a SQL or NoSQL database through nothing but DNS and load balancers | the client and each such database |
+| `DNS_WITHOUT_LB` | warning | a DNS node has two or more targets and at least one is a compute node (API server, gateway, worker): DNS has no health checks (D17b), so a dead server keeps its share | the DNS node and its compute targets |
+| `READ_HEAVY_NO_CACHE` | suggestion | a client with `readRatio ≥ 0.8` sends reads that reach a SQL or NoSQL database on a path with no cache or CDN | the client and each such database |
+| `WORKER_WITHOUT_QUEUE` | suggestion | a worker has an incoming edge from anything other than a queue: the caller waits for background work | the worker and each such caller |
+
+- Object storage is not a database here: serving files straight from it is a normal design.
+- One finding per client (or DNS node, or worker), listing every node it concerns.
+
+### Tests
+- Each rule: a design where it fires (exact finding) and a near-miss where it doesn't: a cache on the path; a client → API → database; a DNS with one target or only LB targets; a worker fed only by a queue; readRatio 0.79; an edge with ratio 0; a reads path that carries writes only.
+- Ordering across several findings.
+- Templates (D25): Monolith, 3-tier and Async give exactly `READ_HEAVY_NO_CACHE` (client1, db1); Read-heavy gives none.
