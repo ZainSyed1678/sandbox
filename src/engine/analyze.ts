@@ -8,7 +8,7 @@ import { potentialPass } from "./potential";
 import { recommendationFor } from "./recommend";
 import { latencyPass } from "./latency";
 import { topoOrder } from "./order";
-import { REGISTRY } from "./registry";
+import { is, REGISTRY } from "./registry";
 import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
 import { backlogWarnings, lintWarnings, replicaWarnings } from "./warnings";
@@ -101,13 +101,13 @@ function core(model: Model, knownOrder?: string[]) {
   const clients: Record<string, ClientParams> = {};
   const sql: Record<string, SqlParams> = {};
   for (const node of nodes) {
-    capacity[node.id] = node.type !== "client" && node.killed ? 0 : capacityOf(node); // D9a: killed ⇒ capacity 0
-    if (node.type === "sql") {
+    capacity[node.id] = !is(node, "source") && node.killed ? 0 : capacityOf(node); // D9a: killed ⇒ capacity 0
+    if (is(node, "sqlStore")) {
       const { readReplicas, replicationCost } = node.params;
       sql[node.id] = { readReplicas, replicationCost, capacity: capacity[node.id]!, primaryKilled: node.primaryKilled === true };
     }
-    baseMs[node.id] = node.type === "client" || node.type === "dns" ? 0 : REGISTRY[node.type].baseLatencyMs; // D7: no DNS wait
-    if (node.type === "client") clients[node.id] = node.params;
+    baseMs[node.id] = is(node, "source") || is(node, "resolver") ? 0 : REGISTRY[node.type].baseLatencyMs; // D7: no DNS wait
+    if (is(node, "source")) clients[node.id] = node.params;
   }
 
   const demand = clientDemand(settings.totalUsers, clients);
@@ -121,20 +121,9 @@ function core(model: Model, knownOrder?: string[]) {
 }
 
 function capacityOf(node: ModelNode): number {
-  switch (node.type) {
-    case "client":
-    case "dns":
-      return Infinity; // internal only: clients accept all their demand; DNS lookups are cached (D7, D17a)
-    case "api":
-    case "lb":
-    case "queue":
-    case "worker":
-    case "cache":
-    case "nosql":
-      return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
-    case "sql":
-      return REGISTRY.sql.capacityPerInstance[node.params.size]; // one instance; replicas handled by sqlAccept (D16)
-  }
+  if (is(node, "source") || is(node, "resolver")) return Infinity; // internal only: clients accept all their demand; DNS lookups are cached (D7, D17a)
+  if (is(node, "sqlStore")) return REGISTRY[node.type].capacityPerInstance[node.params.size]; // one instance; replicas handled by sqlAccept (D16)
+  return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
 }
 
 interface Population {

@@ -57,8 +57,9 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
 **Phase 1a exit:** every invariant in ARCHITECTURE.md has a test; all golden tests pass.
 
 ## Phase 1b: Registry expansion
-**M11: CDN, API Gateway, Object Storage** as registry entries only (D8).
-- Accept: no engine code changes; one template-style test per component; assumptions documented in the registry.
+**M11: CDN, API Gateway, Object Storage** as registry entries (D8, D22).
+- Step 1: behaviour lookup refactor (D22a); existing suite green with no test edits.
+- Step 2: the three components (D22b–c); one template-style test per component; assumptions documented in the registry.
 
 ## Phase 2: Frontend (last, after the engine work)
 - **UI mockup (before M12):** one throwaway HTML page with precomputed engine results to agree the layout; reviewed visually, no tests.

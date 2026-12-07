@@ -1,4 +1,5 @@
 import { byId } from "./order";
+import { is } from "./registry";
 import type { Flow, Model, ModelNode, Spof, Success } from "./types";
 
 const CLASSES = ["reads", "writes"] as const;
@@ -36,8 +37,8 @@ export function findSpofs(
 
 /** The node as it would be with the candidate part killed, or null if it isn't a candidate. */
 function asCandidate(node: ModelNode): { part: Spof["part"]; killed: ModelNode } | null {
-  if (node.type === "client" || node.killed) return null;
-  if (node.type === "sql") return node.primaryKilled ? null : { part: "primary", killed: { ...node, primaryKilled: true } };
-  if (node.type === "dns" || node.params.instances === 1) return { part: "node", killed: { ...node, killed: true } };
+  if (is(node, "source") || node.killed) return null;
+  if (is(node, "sqlStore")) return node.primaryKilled ? null : { part: "primary", killed: { ...node, primaryKilled: true } };
+  if (is(node, "resolver") || node.params.instances === 1) return { part: "node", killed: { ...node, killed: true } };
   return null;
 }

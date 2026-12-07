@@ -1,6 +1,7 @@
 import { findCycle } from "./cycle";
 import { routesClass } from "./effective";
 import { byId, reachable, topoOrder } from "./order";
+import { BEHAVIOUR, is } from "./registry";
 import type { SchemaResult } from "./schema";
 import type { Edge, Issue, ModelNode } from "./types";
 
@@ -35,8 +36,8 @@ export function validateStructure(schema: SchemaResult): Issue[] {
     const source = usable.get(edge.source);
     const target = usable.get(edge.target);
     if (!source || !target) continue; // endpoint already reported by an earlier stage
-    if (target.type === "client") error("EDGE_INTO_CLIENT", `Clients only send traffic; edge "${edge.id}" points into one`, [target.id], [edge.id]);
-    if (source.type === "sql" || source.type === "nosql") error("EDGE_OUT_OF_STORE", `Databases don't call other services; edge "${edge.id}" leaves one`, [source.id], [edge.id]);
+    if (is(target, "source")) error("EDGE_INTO_CLIENT", `Clients only send traffic; edge "${edge.id}" points into one`, [target.id], [edge.id]);
+    if (is(source, "sqlStore") || is(source, "store")) error("EDGE_OUT_OF_STORE", `Databases don't call other services; edge "${edge.id}" leaves one`, [source.id], [edge.id]);
     graphEdges.push(edge);
   }
 
@@ -51,13 +52,13 @@ export function validateStructure(schema: SchemaResult): Issue[] {
   // so errors don't flicker with the slider.
   for (const [id, type, classes] of unroutableSplitters(usable, graphEdges)) {
     const what = classes.join(" and ");
-    if (type === "lb") error("LB_ROUTING_INVALID", `${what} can reach load balancer "${id}", but none of its edges carry them`, [id]);
-    else if (type === "dns") error("DNS_ROUTING_INVALID", `${what} can reach DNS "${id}", but none of its targets take them`, [id]);
+    if (type === "loadBalancer") error("LB_ROUTING_INVALID", `${what} can reach load balancer "${id}", but none of its edges carry them`, [id]);
+    else if (type === "resolver") error("DNS_ROUTING_INVALID", `${what} can reach DNS "${id}", but none of its targets take them`, [id]);
     else error("QUEUE_ROUTING_INVALID", `${what} can reach queue "${id}", but none of its consumers take them`, [id]);
   }
 
   // All shares zero (D3)
-  const clients = [...usable.values()].filter((n) => n.type === "client");
+  const clients = [...usable.values()].filter((n) => is(n, "source"));
   if (schema.settings && schema.settings.totalUsers > 0 && clients.length > 0 && clients.every((c) => c.params.userShare === 0)) {
     error("ALL_SHARES_ZERO", "At least one client needs a user share above 0", clients.map((c) => c.id).sort(byId));
   }
@@ -73,18 +74,18 @@ const CLASSES = ["reads", "writes"] as const;
  * that the class reaches, that has outgoing edges, but none carrying the class, can't route it.
  * Returns [id, type, classes it can't route], in ascending id order.
  */
-type Splitter = "lb" | "dns" | "queue";
-const SPLITTERS: ModelNode["type"][] = ["lb", "dns", "queue"];
+type Splitter = "loadBalancer" | "resolver" | "queue";
+const isSplitter = (node: ModelNode) => ["loadBalancer", "resolver", "queue"].includes(BEHAVIOUR[node.type]);
 
 function unroutableSplitters(nodes: Map<string, ModelNode>, edges: Edge[]): [string, Splitter, string[]][] {
   const problems = new Map<string, string[]>();
   for (const k of CLASSES) {
     const starts = [...nodes.values()]
-      .filter((n) => n.type === "client" && (k === "reads" ? n.params.readRatio > 0 : n.params.readRatio < 1))
+      .filter((n) => is(n, "source") && (k === "reads" ? n.params.readRatio > 0 : n.params.readRatio < 1))
       .map((n) => n.id);
     const reached = reachable(starts, edges, (edge) => routesClass(edge, k));
     for (const node of nodes.values()) {
-      if (!SPLITTERS.includes(node.type) || !reached.has(node.id)) continue;
+      if (!isSplitter(node) || !reached.has(node.id)) continue;
       const outgoing = edges.filter((e) => e.source === node.id);
       if (outgoing.length > 0 && !outgoing.some((e) => routesClass(e, k))) {
         problems.set(node.id, [...(problems.get(node.id) ?? []), k === "reads" ? "Reads" : "Writes"]);
@@ -93,7 +94,7 @@ function unroutableSplitters(nodes: Map<string, ModelNode>, edges: Edge[]): [str
   }
   return [...problems]
     .sort(([a], [b]) => byId(a, b))
-    .map(([id, classes]) => [id, nodes.get(id)!.type as Splitter, classes]);
+    .map(([id, classes]) => [id, BEHAVIOUR[nodes.get(id)!.type] as Splitter, classes]);
 }
 
 /** Ids that occur more than once, each reported once, ascending. */

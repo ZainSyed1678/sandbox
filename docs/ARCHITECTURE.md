@@ -1,6 +1,6 @@
 # Architecture
 
-Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D21). This page is the map; the decisions log is the law.
+Formulas and edge cases live in [DECISIONS.md](DECISIONS.md) (D1–D22). This page is the map; the decisions log is the law.
 
 ## Shape
 
@@ -10,7 +10,7 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 ```
 
 - **Engine** (`src/engine/`): pure TypeScript. No React, DOM or I/O. Deterministic. Never throws on user input (D11).
-- **Registry** (`src/engine/registry.ts`): static data, one entry per component, each mapped to one of 8 behaviours (D8).
+- **Registry** (`src/engine/registry.ts`): static data, one entry per component, each mapped to one of 8 behaviours (D8). `BEHAVIOUR` + `is(node, behaviour)` (D22a): engine rules test the behaviour, never the type name, so a new component with an existing behaviour (CDN, API Gateway, Object Storage) is a schema entry, a `BEHAVIOUR` line and registry numbers.
 - **UI** (later, Next.js + React Flow): renders the model and the Result. It holds no analytical logic.
 
 ## Behaviours (D8)

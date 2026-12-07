@@ -1,4 +1,5 @@
 import { byId } from "./order";
+import { BEHAVIOUR } from "./registry";
 import type { Bottleneck, Issue, ModelNode, NodeResult } from "./types";
 
 interface Candidate {
@@ -20,8 +21,8 @@ const POOL_RANK = { primary: 0, replicas: 1 } as const;
 export function findBottlenecks(order: string[], types: Map<string, ModelNode["type"]>, nodes: Record<string, NodeResult>) {
   const candidates: Candidate[] = [];
   order.forEach((nodeId, position) => {
-    const type = types.get(nodeId);
-    if (type === "client" || type === "dns") return;
+    const behaviour = BEHAVIOUR[types.get(nodeId)!];
+    if (behaviour === "source" || behaviour === "resolver") return;
     const node = nodes[nodeId]!;
     const parts = node.pools
       ? ([["primary", node.pools.primary], ["replicas", node.pools.replicas]] as const)

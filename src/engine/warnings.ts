@@ -1,5 +1,6 @@
 import { routesClass } from "./effective";
 import { byId } from "./order";
+import { is } from "./registry";
 import type { Edge, Issue, Model, NodeFlow } from "./types";
 
 /**
@@ -11,7 +12,7 @@ import type { Edge, Issue, Model, NodeFlow } from "./types";
  */
 export function lintWarnings({ nodes, edges }: Model): Issue[] {
   const warnings: Issue[] = [];
-  const caches = new Set(nodes.filter((n) => n.type === "cache").map((n) => n.id));
+  const caches = new Set(nodes.filter((n) => is(n, "cache")).map((n) => n.id));
   const readEdges = edges.filter((e) => routesClass(e, "reads")).sort((a, b) => byId(a.id, b.id));
 
   for (const toCache of readEdges) {

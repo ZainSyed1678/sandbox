@@ -1,5 +1,5 @@
 import { sqlCost } from "./cost";
-import { REGISTRY } from "./registry";
+import { is, REGISTRY } from "./registry";
 import type { ModelNode, Potential, Recommendation, Size } from "./types";
 
 const SIZES: Size[] = ["S", "M", "L"];
@@ -59,19 +59,12 @@ export function sqlRecommendation(
 export function recommendationFor(node: ModelNode, potential: Potential, target = DEFAULT_TARGET): Recommendation | null {
   const { reads, writes } = potential.demand;
   if (reads + writes === 0) return null;
-  switch (node.type) {
-    case "client":
-    case "dns":
-      return null;
-    case "sql":
-      return sqlRecommendation(reads, writes, node.params, target);
-    default: {
-      const current = node.params.instances;
-      const { capacityPerInstance, monthlyCostPerInstance } = REGISTRY[node.type];
-      const needed = instancesNeeded(reads + writes, capacityPerInstance[node.params.size], target);
-      if (needed === current) return null;
-      const monthlyCostDeltaUsd = (needed - current) * monthlyCostPerInstance[node.params.size]; // D20e
-      return { kind: "instances", current, needed, scaleDown: needed < current, monthlyCostDeltaUsd };
-    }
-  }
+  if (is(node, "source") || is(node, "resolver")) return null;
+  if (is(node, "sqlStore")) return sqlRecommendation(reads, writes, node.params, target);
+  const current = node.params.instances;
+  const { capacityPerInstance, monthlyCostPerInstance } = REGISTRY[node.type];
+  const needed = instancesNeeded(reads + writes, capacityPerInstance[node.params.size], target);
+  if (needed === current) return null;
+  const monthlyCostDeltaUsd = (needed - current) * monthlyCostPerInstance[node.params.size]; // D20e
+  return { kind: "instances", current, needed, scaleDown: needed < current, monthlyCostDeltaUsd };
 }

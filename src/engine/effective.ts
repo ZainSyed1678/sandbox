@@ -1,3 +1,4 @@
+import { BEHAVIOUR, is } from "./registry";
 import type { Edge, ModelNode, PerClass, Roles } from "./types";
 
 const CLASSES = ["reads", "writes"] as const;
@@ -7,13 +8,15 @@ export const routesClass = (edge: Edge, k: "reads" | "writes") => (edge.carries 
 
 /** Derives the special routing roles from the model's node types. */
 export function rolesOf(nodes: ModelNode[]): Roles {
-  const ids = (type: ModelNode["type"]) => new Set(nodes.filter((n) => n.type === type).map((n) => n.id));
-  return {
-    lbIds: new Set([...ids("lb"), ...ids("dns")]), // D17b: DNS splits like an LB
-    queueIds: ids("queue"),
-    dnsIds: ids("dns"),
-    hitRates: new Map(nodes.flatMap((n) => (n.type === "cache" ? [[n.id, n.params.hitRate] as const] : []))),
-  };
+  const roles: Roles = { lbIds: new Set(), queueIds: new Set(), dnsIds: new Set(), hitRates: new Map() };
+  for (const n of nodes) {
+    const behaviour = BEHAVIOUR[n.type];
+    if (behaviour === "loadBalancer" || behaviour === "resolver") roles.lbIds.add(n.id); // D17b: DNS splits like an LB
+    if (behaviour === "resolver") roles.dnsIds.add(n.id);
+    else if (behaviour === "queue") roles.queueIds.add(n.id);
+    else if (is(n, "cache")) roles.hitRates.set(n.id, n.params.hitRate);
+  }
+  return roles;
 }
 
 /**
@@ -30,8 +33,8 @@ export function rolesOf(nodes: ModelNode[]): Roles {
  *   DNS:   no health checks.
  */
 export function effectiveRatios(nodes: ModelNode[], edges: Edge[], down: Set<string> = new Set()): Record<string, PerClass<number>> {
-  const { lbIds, queueIds, hitRates } = rolesOf(nodes);
-  const checked = new Set(nodes.filter((n) => n.type === "lb").map((n) => n.id));
+  const { lbIds, queueIds, dnsIds, hitRates } = rolesOf(nodes);
+  const checked = (id: string) => lbIds.has(id) && !dnsIds.has(id); // LBs health-check; DNS doesn't (D17)
   const splits = (id: string) => lbIds.has(id) || queueIds.has(id);
   const carried = (edge: Edge, k: (typeof CLASSES)[number]) => (edge.carries === "both" || edge.carries === k ? edge.ratio : 0);
 
@@ -51,7 +54,7 @@ export function effectiveRatios(nodes: ModelNode[], edges: Edge[], down: Set<str
   }
   // Does this splitter skip down targets for class k?
   const skipsDown = (id: string, k: (typeof CLASSES)[number]) =>
-    checked.has(id) || (queueIds.has(id) && live.get(id)![k] > 0);
+    checked(id) || (queueIds.has(id) && live.get(id)![k] > 0);
 
   const result: Record<string, PerClass<number>> = {};
   for (const edge of edges) {

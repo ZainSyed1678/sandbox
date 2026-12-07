@@ -1,4 +1,4 @@
-import { REGISTRY } from "./registry";
+import { is, REGISTRY } from "./registry";
 import type { ModelNode, Size } from "./types";
 
 /** D20a: DNS is a flat monthly fee, not per instance. ponytail: provisional. */
@@ -9,16 +9,10 @@ const DNS_MONTHLY_USD = 5;
  *   instance nodes: instances × price[size];  sql: (1 + readReplicas) × price[size];  dns: flat;  client: 0.
  */
 export function nodeCost(node: ModelNode): number {
-  switch (node.type) {
-    case "client":
-      return 0;
-    case "dns":
-      return DNS_MONTHLY_USD;
-    case "sql":
-      return sqlCost(node.params.size, node.params.readReplicas);
-    default:
-      return node.params.instances * REGISTRY[node.type].monthlyCostPerInstance[node.params.size];
-  }
+  if (is(node, "source")) return 0;
+  if (is(node, "resolver")) return DNS_MONTHLY_USD;
+  if (is(node, "sqlStore")) return sqlCost(node.params.size, node.params.readReplicas);
+  return node.params.instances * REGISTRY[node.type].monthlyCostPerInstance[node.params.size];
 }
 
 /** D20b: a SQL primary plus R replicas of the same size. */

@@ -889,3 +889,49 @@ Pick the feasible option with the lowest D20 cost `(1 + R) × price[size]`. Ties
 - Cheapest beats smallest: a case where the smallest write-fitting size needs more total cost than a larger size.
 - Tie-break: equal cost ⇒ fewer instances.
 - Infeasible: writes over L ⇒ size and replicas null; replication cost too high ⇒ L, replicas null.
+
+## D22 — Phase 1b components: behaviour lookup, CDN, API Gateway, Object Storage
+
+**Status:** Accepted (implements D8's Phase 1b table; amends the M11 acceptance "no engine code changes")
+
+**Why:** D8 says the Phase 1b components are registry entries only, but the engine branches on type names (`type === "cache"` and similar, about 12 places). A new type would not pick up its behaviour. A one-time refactor moves those checks onto the behaviour, so these three components, and later ones, are data only.
+
+### (a) Behaviour lookup
+Every type has exactly one behaviour (D8):
+
+| Type | Behaviour |
+|---|---|
+| `client` | `source` |
+| `dns` | `resolver` |
+| `lb` | `loadBalancer` |
+| `api`, `worker`, `gateway` | `compute` |
+| `queue` | `queue` |
+| `cache`, `cdn` | `cache` |
+| `sql` | `sqlStore` |
+| `nosql`, `objectStorage` | `store` |
+
+Engine rules that depend on what a component does (capacity, latency, splitting by hit rate, routing checks, completeness, SPOFs, bottlenecks, recommendations, cost) test the behaviour, never the type name. The type name is kept for the registry numbers, the schema and messages.
+
+Step 1 is a pure refactor: no new types, and every existing test passes unchanged.
+
+### (b) Parameters (same shape as the twin behaviour)
+- `cdn`: `instances`, `size`, `hitRate` (as Cache). Hit rate applies to reads only; writes pass through (D8).
+- `gateway`: `instances`, `size` (as API).
+- `objectStorage`: `instances`, `size` (as NoSQL); a leaf, so an edge out of it is `EDGE_OUT_OF_STORE`.
+
+### (c) Provisional numbers (round placeholders, like D17/D20; replaceable without code changes)
+| Type | Capacity per instance S / M / L (req/s) | Base latency | Monthly price per instance S / M / L |
+|---|---|---|---|
+| `cdn` | 50,000 / 100,000 / 200,000 | 1 ms | $50 / $100 / $200 |
+| `gateway` | 2,500 / 5,000 / 10,000 | 2 ms | $30 / $60 / $120 |
+| `objectStorage` | 20,000 / 40,000 / 80,000 | 20 ms | $20 / $40 / $80 |
+
+D8's limitations stand: no geography for the CDN, no auth/routing/throttling for the gateway, no egress or per-object limits for object storage.
+
+### Tests required
+- Refactor (step 1): full suite green with no test edits.
+- One hand-calculated template-style test per component:
+  - CDN: read-only client → CDN → Object Storage; hit share served at the CDN, misses reach storage; loads, latency and cost per (c).
+  - API Gateway: client → gateway → API → DB; gateway load, latency and cost; an undersized gateway becomes the bottleneck with an instances recommendation.
+  - Object Storage: as a leaf; an edge out of it is `EDGE_OUT_OF_STORE`.
+- Behaviour parity: a CDN with the same capacity, latency and hit rate as a Cache yields the same flows (checked through the behaviour, not by duplicating numbers).

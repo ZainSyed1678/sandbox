@@ -19,7 +19,7 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M9: Bottlenecks, SPOFs, scaling | ✅ Done |
 | M10: Cost | ✅ Done |
 | M10b: SQL recommendation fix (D21) | ⬜ Next |
-| M11: CDN, API Gateway, Object Storage | ⬜ |
+| M11: CDN, API Gateway, Object Storage | 🟡 Steps 1–2 done, uncommitted |
 | UI mockup (throwaway) | 🟡 Redesigned (Engineering Pad), uncommitted; frontend comes last |
 
 ---
@@ -738,3 +738,12 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - `DESIGN.md` + `.impeccable/design.json` recorded from the build.
 - Not met: on a 390px phone the Apply button is below the first screen and 43% of the canvas shows (check wants 50%); accepted because the phone view is read-only.
 - Engine follow-ups (D22 candidates, not started): SPOFs/recommendations during an active failure, blended latency including fast fails, upstream-capped load.
+
+## M11: CDN, API Gateway, Object Storage (D22)
+- **Decision (user):** behaviour lookup instead of extending every type branch; provisional numbers accepted (D22c). D22 recorded; ROADMAP M11 split into step 1 (refactor) and step 2 (components); the old "no engine code changes" acceptance is amended by D22.
+- **Step 1 (refactor, D22a):** `BEHAVIOUR` map and `is(node, behaviour)` type guard in `registry.ts`. Type-name checks replaced by behaviour checks in analyze, cost, recommend, spofs, structure, effective, completeness, warnings and bottlenecks. `rolesOf` is now one pass over the nodes (the first version filtered four times and cost ~12 ms on the benchmark).
+  - `npm test`: 298 passed, 21 files, no test files changed. `npm run typecheck`: clean. `npm run bench`: median 86–88 ms (82–86 ms before the refactor; limit 100).
+- **Step 2 (components, D22b–c):** `cdn` (cache), `gateway` (compute) and `objectStorage` (store) added as schema entries, `BEHAVIOUR` lines and provisional registry numbers. No other engine code changed.
+  - Tests first in `components.test.ts` (10, hand-calculated): CDN hits/misses into object storage (10,000 r ⇒ 1,000 misses; read latency 4.31637 ms; $120/month; only the CDN is a SPOF; writes pass through exactly like a Cache; missing origin ⇒ CACHE_NO_ORIGIN); undersized gateway S at 120% ⇒ success 5/6, bottleneck, 2 instances +$30, $830/month; gateway M is a plain hop (27 ms); an edge out of object storage ⇒ EDGE_OUT_OF_STORE.
+  - All 10 failed before the change. After it, 2 still failed because the tests asserted `toBeNull()` where the result type omits `recommendation` (`toBeUndefined()`, as in the existing tests); the assertion form was corrected, no expected number changed.
+  - `npm test`: 308 passed, 22 files. `npm run typecheck`: clean. `npm run bench`: median 87–89 ms.

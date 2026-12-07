@@ -27,6 +27,15 @@ const NODE_SCHEMAS = {
   dns: z.object({ id, type: z.literal("dns"), killed, params: z.object({}).default({}) }),
   // D5d: evenly sharded, so instances add capacity.
   nosql: z.object({ id, type: z.literal("nosql"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  // D22b: Phase 1b components take the parameters of their behaviour twin.
+  gateway: z.object({ id, type: z.literal("gateway"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  objectStorage: z.object({ id, type: z.literal("objectStorage"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  cdn: z.object({
+    id,
+    type: z.literal("cdn"),
+    killed,
+    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1) }),
+  }),
   cache: z.object({
     id,
     type: z.literal("cache"),
@@ -52,6 +61,9 @@ const NodeSchema = z.discriminatedUnion("type", [
   NODE_SCHEMAS.dns,
   NODE_SCHEMAS.sql,
   NODE_SCHEMAS.nosql,
+  NODE_SCHEMAS.cdn,
+  NODE_SCHEMAS.gateway,
+  NODE_SCHEMAS.objectStorage,
 ]);
 
 const CarriesSchema = z.enum(["both", "reads", "writes"]);
