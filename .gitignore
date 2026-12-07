@@ -2,3 +2,5 @@ node_modules/
 coverage/
 .next/
 .env*
+tsconfig.tsbuildinfo
+next-env.d.ts

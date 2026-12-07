@@ -64,6 +64,10 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
 ## Phase 2: Frontend (last, after the engine work)
 - **UI mockup (before M12):** one throwaway HTML page with precomputed engine results to agree the layout; reviewed visually, no tests.
 - **M12:** Next.js app, React Flow canvas, component palette, connect/edit nodes.
+  - Layout: Next.js App Router at the repo root (`src/app`, `src/components`, `src/store`); the engine in `src/engine` is untouched and imports nothing from the UI.
+  - Design store (Zustand, `src/store`): add a node from the palette (default parameters, id = type + lowest free number), connect two nodes (ratio 1, carries both; no self-edges, no duplicate source→target), edit parameters, delete nodes (with their edges) and edges. `toModel()` returns an engine `Model` that `analyze()` accepts. Tested with Vitest first.
+  - Editor: palette (drag or click to add), pad canvas, inspector for the selected node or edge. Styled from DESIGN.md (pad grid, ink-ruled cards, Overpass). Desktop first; keyboard delete and focus states.
+  - Accept: store tests green; `npm run typecheck` clean; editor checked in the browser (add, connect, edit, delete); no analysis results on screen yet (M13).
 - **M13:** Live results: node colouring, edge labels, results panel, users slider + numeric input.
 - **M14:** Persistence: localStorage autosave, JSON import/export (validated via the D11 schema).
 - **M15:** Failure-injection controls, read-only/annotation canvas mode.

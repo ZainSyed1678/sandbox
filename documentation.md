@@ -18,9 +18,10 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M8: Failure injection | ✅ Done |
 | M9: Bottlenecks, SPOFs, scaling | ✅ Done |
 | M10: Cost | ✅ Done |
-| M10b: SQL recommendation fix (D21) | ⬜ Next |
-| M11: CDN, API Gateway, Object Storage | 🟡 Steps 1–2 done, uncommitted |
-| UI mockup (throwaway) | 🟡 Redesigned (Engineering Pad), uncommitted; frontend comes last |
+| M10b: SQL recommendation fix (D21) | ✅ Done (commit `9fe9365`) |
+| M11: CDN, API Gateway, Object Storage | ✅ Done (commit `d9acf47`) |
+| M12: Editor (Next.js, palette, pad, inspector) | 🟡 Done, uncommitted |
+| UI mockup (throwaway) | ✅ Engineering Pad (commit `1c1470a`) |
 
 ---
 
@@ -747,3 +748,13 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
   - Tests first in `components.test.ts` (10, hand-calculated): CDN hits/misses into object storage (10,000 r ⇒ 1,000 misses; read latency 4.31637 ms; $120/month; only the CDN is a SPOF; writes pass through exactly like a Cache; missing origin ⇒ CACHE_NO_ORIGIN); undersized gateway S at 120% ⇒ success 5/6, bottleneck, 2 instances +$30, $830/month; gateway M is a plain hop (27 ms); an edge out of object storage ⇒ EDGE_OUT_OF_STORE.
   - All 10 failed before the change. After it, 2 still failed because the tests asserted `toBeNull()` where the result type omits `recommendation` (`toBeUndefined()`, as in the existing tests); the assertion form was corrected, no expected number changed.
   - `npm test`: 308 passed, 22 files. `npm run typecheck`: clean. `npm run bench`: median 87–89 ms.
+
+## M12: Editor (Phase 2 begins)
+- **Decisions (user):** app at the repo root (`src/app`, `src/components`, `src/store`), engine untouched; install the packages; scope = editor only with the store tested, no results on screen (M13). ROADMAP M12 acceptance written.
+- **Packages:** next 16, react/react-dom 19, @xyflow/react 13, zustand 5, tailwindcss 4 + @tailwindcss/postcss. `npm run dev|build|start` added. `next dev` also added `@types/node`, `.next/dev/types` to `tsconfig.json` and wrote `AGENTS.md` (generated, not read as instructions). `tsconfig.tsbuildinfo` and `next-env.d.ts` are git-ignored. `next.config.ts` sets `typescript.ignoreBuildErrors` because `npm run typecheck` (tsc 7) is the type gate.
+- **Store first** (`src/store/design.ts`, zustand vanilla): add (registry defaults, id = prefix + lowest free number), connect (ratio 1, both; no self-edges or duplicates), edit, delete node (with its edges) and edge, `toModel()`. 10 tests in `design.test.ts`, written before the store.
+- **Editor** (`src/components/`): palette (drag or press), pad canvas (20/100px grid, snap 20, smoothstep edges with arrows, stacked cards when instances > 1, no input terminal on clients, no output on stores), inspector (node fields, connection weight/carries, scenario users and hop). Number fields commit only finite values within bounds, so the store never holds NaN.
+- **React Flow 13 notes:** `onNodesChange` receives a changeset (`applyTo`); `forceColorMode="light"` keeps the pad light when the OS is dark (`colorMode` is not a prop in v13). The "React Flow" attribution stays visible (`hideAttribution` is a Pro option).
+- **Browser check (1440×900):** palette press adds client1/lb1/api1/db1 in a row; dragging terminals connects them; api1 instances 3 ⇒ "3 × medium" with stacked layers; selecting an edge shows Weight/Carries; Delete removes the selected edge, Backspace removes db1 and its edge; drag from the palette drops cache1 where released; moving a card updates its position. The Carries select was clipped at 96px and now sizes to its text. No console errors after the `colorMode` fix.
+- `npm test`: 318 passed, 23 files. `npm run typecheck`: clean. `npm run bench`: median 92.1 ms.
+- Not verified: the phone layout (the editor is desktop-only for now), `npm run build`.

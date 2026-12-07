@@ -1,0 +1,142 @@
+"use client";
+
+import type { ReactNode } from "react";
+import type { Carries, ModelNode } from "../engine/types";
+import { designStore, useDesign } from "../store/useDesign";
+import { CATALOG } from "./catalog";
+
+const box = "h-[30px] rounded-sheet border border-pencil bg-sheet px-2 text-[14px] hover:border-ink";
+const input = `${box} w-[96px] text-right font-figures`;
+const choice = `${box} min-w-[96px] text-left font-ui`;
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="flex items-center justify-between gap-3 py-1.5">
+      <span>
+        {label}
+        {hint && <span className="block text-[12px] leading-4 text-pencil">{hint}</span>}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+/** A number field that only commits finite values within its bounds; the store never holds NaN. */
+function NumberField({ label, hint, value, min, max, step = 1, onChange }: {
+  label: string; hint?: string; value: number; min: number; max?: number; step?: number; onChange: (v: number) => void;
+}) {
+  return (
+    <Field label={label} {...(hint ? { hint } : {})}>
+      <input
+        type="number"
+        className={input}
+        defaultValue={value}
+        key={value}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(e) => {
+          const v = e.currentTarget.valueAsNumber;
+          if (Number.isFinite(v) && v >= min && (max === undefined || v <= max)) onChange(v);
+        }}
+      />
+    </Field>
+  );
+}
+
+function SizeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label="Size">
+      <select className={choice} value={value} onChange={(e) => onChange(e.currentTarget.value)}>
+        <option value="S">Small</option>
+        <option value="M">Medium</option>
+        <option value="L">Large</option>
+      </select>
+    </Field>
+  );
+}
+
+function NodeFields({ node }: { node: ModelNode }) {
+  const set = (patch: Record<string, number | string>) => designStore.getState().updateNode(node.id, patch);
+  const p = node.params as Record<string, number | string>;
+  return (
+    <>
+      {node.type === "client" && (
+        <>
+          <NumberField label="Share of users" hint="Relative to other clients" value={node.params.userShare} min={0} step={0.1} onChange={(v) => set({ userShare: v })} />
+          <NumberField label="Requests per user" hint="Per minute" value={node.params.requestsPerUserPerMin} min={0} onChange={(v) => set({ requestsPerUserPerMin: v })} />
+          <NumberField label="Reads" hint="Share of requests, 0 to 1" value={node.params.readRatio} min={0} max={1} step={0.05} onChange={(v) => set({ readRatio: v })} />
+        </>
+      )}
+      {"instances" in p && <NumberField label="Instances" value={Number(p.instances)} min={1} onChange={(v) => set({ instances: Math.round(v) })} />}
+      {"size" in p && <SizeField value={String(p.size)} onChange={(v) => set({ size: v })} />}
+      {"hitRate" in p && <NumberField label="Hit rate" hint="Share of reads answered here, 0 to 1" value={Number(p.hitRate)} min={0} max={1} step={0.05} onChange={(v) => set({ hitRate: v })} />}
+      {node.type === "sql" && (
+        <>
+          <NumberField label="Read replicas" value={node.params.readReplicas} min={0} onChange={(v) => set({ readReplicas: Math.round(v) })} />
+          <NumberField label="Replication cost" hint="Replica work per write; 1 = same as the write" value={node.params.replicationCost} min={0} step={0.1} onChange={(v) => set({ replicationCost: v })} />
+        </>
+      )}
+      {node.type === "dns" && <p className="py-1.5 text-pencil">Nothing to configure: DNS splits by the weights on its edges.</p>}
+    </>
+  );
+}
+
+/** Edit the selected node or edge; with nothing selected, the scenario settings. */
+export function Inspector() {
+  const selected = useDesign((s) => s.selected);
+  const node = useDesign((s) => (s.selected?.kind === "node" ? s.nodes.find((n) => n.id === s.selected!.id) : undefined));
+  const edge = useDesign((s) => (s.selected?.kind === "edge" ? s.edges.find((e) => e.id === s.selected!.id) : undefined));
+  const settings = useDesign((s) => s.settings);
+  const { deleteNode, deleteEdge, updateEdge } = designStore.getState();
+
+  return (
+    <aside aria-label="Inspector" className="flex flex-col overflow-auto border-l border-rule bg-pad-raised p-5">
+      {node && (
+        <>
+          <h2 className="text-[20px] font-semibold leading-7">{node.id}</h2>
+          <p className="mb-4 text-[13px] text-pencil">{CATALOG[node.type].label} · {CATALOG[node.type].note}</p>
+          <div className="border-t border-rule pt-2">
+            <NodeFields node={node} />
+          </div>
+          <div className="mt-auto border-t border-rule pt-4">
+            <button type="button" onClick={() => deleteNode(node.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
+              Delete {node.id}
+            </button>
+          </div>
+        </>
+      )}
+      {edge && (
+        <>
+          <h2 className="text-[20px] font-semibold leading-7">{edge.source} → {edge.target}</h2>
+          <p className="mb-4 text-[13px] text-pencil">Connection</p>
+          <div className="border-t border-rule pt-2">
+            <NumberField label="Weight" hint="Share when the source splits traffic" value={edge.ratio} min={0} step={0.5} onChange={(v) => updateEdge(edge.id, { ratio: v })} />
+            <Field label="Carries">
+              <select className={choice} value={edge.carries} onChange={(e) => updateEdge(edge.id, { carries: e.currentTarget.value as Carries })}>
+                <option value="both">Reads and writes</option>
+                <option value="reads">Reads only</option>
+                <option value="writes">Writes only</option>
+              </select>
+            </Field>
+          </div>
+          <div className="mt-auto border-t border-rule pt-4">
+            <button type="button" onClick={() => deleteEdge(edge.id)} className="h-10 rounded-sheet border border-hot bg-sheet px-4 font-semibold text-hot hover:bg-hot-soft">
+              Delete connection
+            </button>
+          </div>
+        </>
+      )}
+      {!selected && (
+        <>
+          <h2 className="text-[20px] font-semibold leading-7">Scenario</h2>
+          <p className="mb-4 text-[13px] text-pencil">Select a component or connection to edit it. Results arrive in the next step.</p>
+          <div className="border-t border-rule pt-2">
+            <NumberField label="Users" value={settings.totalUsers} min={0} step={1000} onChange={(v) => designStore.setState((s) => ({ settings: { ...s.settings, totalUsers: v } }))} />
+            <NumberField label="Network hop" hint="Milliseconds per connection" value={settings.hopMs} min={0} step={0.5} onChange={(v) => designStore.setState((s) => ({ settings: { ...s.settings, hopMs: v } }))} />
+          </div>
+        </>
+      )}
+    </aside>
+  );
+}

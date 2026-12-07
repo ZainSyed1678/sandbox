@@ -1,0 +1,45 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/base.css";
+
+/* Tokens from DESIGN.md (Engineering Pad). */
+@font-face { font-family: "Overpass"; font-weight: 100 900; font-display: swap; src: url("/fonts/overpass-latin.woff2") format("woff2"); }
+@font-face { font-family: "Overpass Mono"; font-weight: 300 700; font-display: swap; src: url("/fonts/overpass-mono-latin.woff2") format("woff2"); }
+
+@theme {
+  --color-pad: #eef2ea;
+  --color-pad-raised: #f5f7f2;
+  --color-sheet: #fbfcf9;
+  --color-grid: #c9d6c4;
+  --color-grid-major: #b3c4ad;
+  --color-rule: #c9d6c4;
+  --color-ink: #1e2a23;
+  --color-pencil: #56625a;
+  --color-pen: #2346a8;
+  --color-pen-deep: #1b3787;
+  --color-pen-soft: #e3e9f6;
+  --color-hot: #b42318;
+  --color-hot-soft: #f6e3e0;
+  --font-ui: "Overpass", system-ui, sans-serif;
+  --font-figures: "Overpass Mono", ui-monospace, monospace;
+  --radius-sheet: 3px;
+}
+
+html, body { height: 100%; }
+body { font: 400 14px/20px var(--font-ui); color: var(--color-ink); background: var(--color-pad); }
+::selection { background: var(--color-pen-soft); }
+:focus-visible { outline: 2px solid var(--color-pen); outline-offset: 2px; }
+button, input, select { font: inherit; color: inherit; }
+
+/* The pad: 20px grid with a stronger 100px grid; the canvas pans and zooms over it. */
+.pad .react-flow__pane { cursor: default; }
+.pad { background-color: var(--color-pad); }
+.pad .react-flow, .pad .react-flow__background { background-color: transparent; }
+
+/* Edges: 1px ink, selected in pen blue. */
+.react-flow__edge-path { stroke: var(--color-ink); stroke-width: 1; }
+.react-flow__edge.selected .react-flow__edge-path { stroke: var(--color-pen); stroke-width: 2; }
+.react-flow__connection-path { stroke: var(--color-pen); stroke-width: 1; stroke-dasharray: 4 3; }
+
+/* Handles: small square ink terminals on the card edges. */
+.react-flow__handle { width: 9px; height: 9px; border-radius: 1px; background: var(--color-sheet); border: 1px solid var(--color-ink); }
+.react-flow__handle:hover, .react-flow__handle.connectingto { background: var(--color-pen); border-color: var(--color-pen); }
