@@ -63,10 +63,10 @@ Every rule applies to reads and writes separately unless a decision says otherwi
 ## Advice layer (D10, D19)
 - **Unconstrained pass** (`potential.ts`): the same forward pass with unlimited capacities (kills stay) ⇒ `potential` demand and load per node and SQL pool.
 - **Bottlenecks** (`bottlenecks.ts`): highest current and potential load; `HIDDEN_BOTTLENECK` when they differ.
-- **SPOFs** (`spofs.ts`): kill each candidate, re-run `core` (traffic + success only, no recursion), list clients and classes that drop to 0.
+- **SPOFs** (`spofs.ts`): kill each candidate, re-run `flow` (effective ratios, forward pass, success pass only; no recursion) with that one node's capacity or SQL entry changed, list clients and classes that drop to 0.
 - **Recommendations** (`recommend.ts`): size each node from potential demand at τ (`settings.targetUtilization`, default 0.7), with `monthlyCostDeltaUsd` (D20e). SQL: cheapest size + replicas that meets τ, only when over target (D21).
 
 ## Cost (D20)
 - `cost.ts`: `nodeCost` = instances × price (SQL: (1 + R) × price; DNS flat; client 0). Depends only on the design, never on traffic or kill switches. `cost.monthlyUsd` sums every node.
-- **Performance:** passes index outgoing edges once; SPOF re-runs reuse the topological order. `npm run bench` guards the 100 ms target.
+- **Performance:** `prepare` builds what a kill can't change once per analysis (capacity and SQL tables, demand, topological order, roles, outgoing edges); SPOF re-runs copy the capacity and SQL tables with one entry changed and share the rest. Edges are visited in their original order, so results are identical to a full re-run. `npm run bench` guards the 100 ms target.
 

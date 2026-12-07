@@ -9,21 +9,22 @@ const CLASSES = ["reads", "writes"] as const;
  * n is a SPOF ⇔ some client sends class k, succeeds with k > 0 in the baseline, and gets 0 with n killed.
  *
  * Candidates (not already killed): nodes with instances = 1, every DNS (single provider, D7), every
- * SQL primary (primary-only kill). Clients never. `successOf` must not detect SPOFs itself (no recursion).
- * ponytail: one full re-run per candidate. Fine for the 200-node benchmark target; revisit if it isn't.
+ * SQL primary (primary-only kill). Clients never. `successOf` gets the candidate as it would be killed and
+ * returns client success for the design with that one change; it must not detect SPOFs itself (no recursion).
+ * One traffic-and-success re-run per candidate (D19f benchmark: 200 nodes / 400 edges).
  */
 export function findSpofs(
   model: Model,
   demand: Record<string, Flow>,
   baseline: Record<string, Success>,
-  successOf: (model: Model) => Record<string, Success>,
+  successOf: (killed: ModelNode) => Record<string, Success>,
 ): Spof[] {
   const clientIds = Object.keys(demand).sort(byId);
   const spofs: Spof[] = [];
   for (const node of [...model.nodes].sort((a, b) => byId(a.id, b.id))) {
     const candidate = asCandidate(node);
     if (!candidate) continue;
-    const success = successOf({ ...model, nodes: model.nodes.map((n) => (n.id === node.id ? candidate.killed : n)) });
+    const success = successOf(candidate.killed);
     const affected: Spof["affected"] = [];
     for (const clientId of clientIds) {
       for (const k of CLASSES) {

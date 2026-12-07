@@ -32,8 +32,13 @@ export function rolesOf(nodes: ModelNode[]): Roles {
  *   queue: same (consumers pull), but no live weight ⇒ the configured split stays (dead consumers back up).
  *   DNS:   no health checks.
  */
-export function effectiveRatios(nodes: ModelNode[], edges: Edge[], down: Set<string> = new Set()): Record<string, PerClass<number>> {
-  const { lbIds, queueIds, dnsIds, hitRates } = rolesOf(nodes);
+export function effectiveRatios(
+  nodes: ModelNode[],
+  edges: Edge[],
+  down: Set<string> = new Set(),
+  roles: Roles = rolesOf(nodes), // D10c re-runs pass the roles in: a kill never changes them
+): Record<string, PerClass<number>> {
+  const { lbIds, queueIds, dnsIds, hitRates } = roles;
   const checked = (id: string) => lbIds.has(id) && !dnsIds.has(id); // LBs health-check; DNS doesn't (D17)
   const splits = (id: string) => lbIds.has(id) || queueIds.has(id);
   const carried = (edge: Edge, k: (typeof CLASSES)[number]) => (edge.carries === "both" || edge.carries === k ? edge.ratio : 0);

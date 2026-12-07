@@ -19,12 +19,12 @@ export function forwardPass(
   ratios: Record<string, PerClass<number>>,
   demand: Record<string, Flow>,
   sql: Record<string, SqlParams> = {},
+  outgoing: Map<string, Edge[]> = outgoingEdges(edges), // D10c re-runs pass it in: a kill never changes edges
 ): ForwardResult {
   const offered: Record<string, Flow> = {};
   for (const id of order) offered[id] = { ...(demand[id] ?? { reads: 0, writes: 0 }) };
 
   const result: ForwardResult = { nodes: {}, edges: {} };
-  const outgoing = outgoingEdges(edges);
   for (const id of order) {
     const sqlParams = sql[id];
     const node = sqlParams ? sqlAccept(offered[id]!, sqlParams) : ordinary(offered[id]!, capacity[id]!); // D16: SQL has two pools

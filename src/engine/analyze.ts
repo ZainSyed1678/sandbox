@@ -2,6 +2,7 @@ import { findBottlenecks, hiddenBottleneckWarnings } from "./bottlenecks";
 import { completenessNotices } from "./completeness";
 import { nodeCost } from "./cost";
 import { effectiveRatios, rolesOf } from "./effective";
+import { outgoingEdges } from "./order";
 import { clientDemand } from "./demand";
 import { forwardPass } from "./forward";
 import { potentialPass } from "./potential";
@@ -35,10 +36,16 @@ export function analyze(input: unknown): Result {
 function run(model: Model): AnalysisResult {
   const { settings, nodes, edges } = model;
   const notices = completenessNotices(model);
-  const { capacity, baseMs, clients, sql, demand, order, ratios, forward, roles, success } = core(model);
+  const design = prepare(model);
+  const { capacity, baseMs, clients, sql, demand, order, roles } = design;
+  const { ratios, forward, success } = flow(design, capacity, sql);
   const potential = potentialPass(order, capacity, edges, ratios, demand, sql);
   const latency = latencyPass(order, forward, baseMs, edges, settings, roles);
-  const spofs = findSpofs(model, demand, success, (m) => core(m, order).success); // kills don't change edges ⇒ same order
+  // D10c: each candidate changes one node's capacity or SQL entry; everything else is shared with the baseline.
+  const spofs = findSpofs(model, demand, success, (killed) => {
+    const one = entriesFor(killed);
+    return flow(design, { ...capacity, [killed.id]: one.capacity }, one.sql ? { ...sql, [killed.id]: one.sql } : sql).success;
+  });
 
   const byNodeId = new Map(nodes.map((n) => [n.id, n]));
   const nodeResults: AnalysisResult["nodes"] = {};
@@ -90,34 +97,54 @@ function run(model: Model): AnalysisResult {
   };
 }
 
-/**
- * Traffic and success only: everything a SPOF re-run needs (D10c). Latency, potential, warnings and
- * SPOFs are left out, so a simulation never starts more simulations.
- */
-function core(model: Model, knownOrder?: string[]) {
+/** Everything about the design that a kill can't change, built once and shared by the SPOF re-runs (D10c). */
+function prepare(model: Model) {
   const { settings, nodes, edges } = model;
   const capacity: Record<string, number> = {};
   const baseMs: Record<string, number> = {};
   const clients: Record<string, ClientParams> = {};
   const sql: Record<string, SqlParams> = {};
   for (const node of nodes) {
-    capacity[node.id] = !is(node, "source") && node.killed ? 0 : capacityOf(node); // D9a: killed ⇒ capacity 0
-    if (is(node, "sqlStore")) {
-      const { readReplicas, replicationCost } = node.params;
-      sql[node.id] = { readReplicas, replicationCost, capacity: capacity[node.id]!, primaryKilled: node.primaryKilled === true };
-    }
+    const entries = entriesFor(node);
+    capacity[node.id] = entries.capacity;
+    if (entries.sql) sql[node.id] = entries.sql;
     baseMs[node.id] = is(node, "source") || is(node, "resolver") ? 0 : REGISTRY[node.type].baseLatencyMs; // D7: no DNS wait
     if (is(node, "source")) clients[node.id] = node.params;
   }
+  return {
+    nodes,
+    edges,
+    capacity,
+    baseMs,
+    clients,
+    sql,
+    demand: clientDemand(settings.totalUsers, clients),
+    order: topoOrder(nodes.map((n) => n.id), edges).order,
+    roles: rolesOf(nodes),
+    outgoing: outgoingEdges(edges),
+  };
+}
 
-  const demand = clientDemand(settings.totalUsers, clients);
-  const order = knownOrder ?? topoOrder(nodes.map((n) => n.id), edges).order;
-  const down = new Set(nodes.filter((n) => capacity[n.id] === 0).map((n) => n.id)); // D18b: down ⇔ capacity 0
-  const ratios = effectiveRatios(nodes, edges, down);
-  const forward = forwardPass(order, capacity, edges, ratios, demand, sql);
-  const roles = rolesOf(nodes);
-  const success = successPass(order, forward, edges, roles);
-  return { capacity, baseMs, clients, sql, demand, order, ratios, forward, roles, success };
+/** A node's capacity and, for SQL, its pool settings, with its kill switches applied (D9a, D18a). */
+function entriesFor(node: ModelNode): { capacity: number; sql?: SqlParams } {
+  const capacity = !is(node, "source") && node.killed ? 0 : capacityOf(node); // D9a: killed ⇒ capacity 0
+  if (!is(node, "sqlStore")) return { capacity };
+  const { readReplicas, replicationCost } = node.params;
+  return { capacity, sql: { readReplicas, replicationCost, capacity, primaryKilled: node.primaryKilled === true } };
+}
+
+/**
+ * Traffic and success only: everything a SPOF re-run needs (D10c). Latency, potential, warnings and
+ * SPOFs are left out, so a simulation never starts more simulations.
+ */
+function flow(design: ReturnType<typeof prepare>, capacity: Record<string, number>, sql: Record<string, SqlParams>) {
+  const { nodes, edges, demand, order, roles, outgoing } = design;
+  const down = new Set<string>();
+  for (const id in capacity) if (capacity[id] === 0) down.add(id); // D18b: down ⇔ capacity 0
+  const ratios = effectiveRatios(nodes, edges, down, roles);
+  const forward = forwardPass(order, capacity, edges, ratios, demand, sql, outgoing);
+  const success = successPass(order, forward, edges, roles, outgoing);
+  return { ratios, forward, success };
 }
 
 function capacityOf(node: ModelNode): number {

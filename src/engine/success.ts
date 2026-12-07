@@ -24,10 +24,10 @@ export function successPass(
   forward: ForwardResult,
   edges: Edge[],
   { lbIds, queueIds, hitRates }: Roles,
+  outgoing: Map<string, Edge[]> = outgoingEdges(edges), // D10c re-runs pass it in: a kill never changes edges
 ): Record<string, Success> {
   const success: Record<string, Success> = {};
 
-  const outgoing = outgoingEdges(edges);
   for (const id of [...order].reverse()) {
     const isLb = lbIds.has(id);
     const route = isLb ? { reads: 0, writes: 0 } : { reads: 1, writes: 1 };
