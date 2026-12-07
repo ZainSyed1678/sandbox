@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "model": {
+    "settings": {
+      "totalUsers": 6000,
+      "hopMs": 1,
+      "fastFailMs": 1
+    },
+    "nodes": [
+      {
+        "id": "client1",
+        "type": "client",
+        "params": {
+          "userShare": 1,
+          "requestsPerUserPerMin": 6,
+          "readRatio": 0.8
+        }
+      },
+      {
+        "id": "api1",
+        "type": "api",
+        "params": {
+          "instances": 1,
+          "size": "M"
+        }
+      },
+      {
+        "id": "db1",
+        "type": "sql",
+        "params": {
+          "size": "M",
+          "readReplicas": 0,
+          "replicationCost": 1
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "client1->api1",
+        "source": "client1",
+        "target": "api1",
+        "ratio": 1,
+        "carries": "both"
+      },
+      {
+        "id": "api1->db1",
+        "source": "api1",
+        "target": "db1",
+        "ratio": 1,
+        "carries": "both"
+      }
+    ]
+  },
+  "layout": {
+    "positions": {
+      "client1": {
+        "x": 0,
+        "y": 120
+      },
+      "api1": {
+        "x": 260,
+        "y": 120
+      },
+      "db1": {
+        "x": 520,
+        "y": 120
+      }
+    },
+    "viewport": {
+      "x": 120,
+      "y": 180,
+      "zoom": 0.9
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "text": "One API server takes every request: 600 req/s against 500 it can handle, so 1 in 6 fail. Try 2 instances.",
+        "x": 220,
+        "y": 360
+      },
+      {
+        "id": "note2",
+        "text": "Only the 500 requests api1 accepts reach the database, so db1 looks healthy. Fix api1 and watch db1's load rise.",
+        "x": 520,
+        "y": -80
+      }
+    ],
+    "readOnly": false
+  }
+}

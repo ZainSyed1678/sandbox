@@ -4,6 +4,7 @@ import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { latencyText, num, share, total, usd } from "./describe";
 import { NumberInput } from "./Inspector";
 import { useDocumentActions } from "./Persistence";
+import { TEMPLATES } from "../templates";
 
 /** 1,234 ⇒ 1,200: two significant figures, so the slider lands on round numbers. */
 const nice = (x: number) => {
@@ -23,11 +24,11 @@ export function TopBar() {
   const demand = r ? Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0) : null;
   const s = r?.overall.successCombined ?? null;
   const latency = r ? latencyText(r.overall) : "n/a";
-  const { exportDesign, importFile, newDesign } = useDocumentActions();
+  const { exportDesign, importFile, newDesign, openTemplate } = useDocumentActions();
 
   return (
     <header className="flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
-      <div className="flex min-w-0 flex-1 items-center gap-6 px-5">
+      <div className="flex min-w-0 flex-1 items-center gap-4 px-5">
         <h1 className="whitespace-nowrap text-[16px] font-bold leading-5">System Design Sandbox</h1>
         <div className="flex items-center gap-2 whitespace-nowrap text-[12px] text-pencil">
           <label htmlFor="users-slider">Users</label>
@@ -40,7 +41,7 @@ export function TopBar() {
             value={Math.log10(Math.max(users, 100))}
             aria-valuetext={`${num(users)} users`}
             onChange={(e) => setUsers(nice(10 ** e.currentTarget.valueAsNumber))}
-            className="w-[140px] accent-pen"
+            className="w-[110px] accent-pen"
           />
           <NumberInput
             value={users}
@@ -62,6 +63,20 @@ export function TopBar() {
           >
             {readOnly && <span aria-hidden>✓ </span>}Read-only
           </button>
+          <select
+            aria-label="Open a template"
+            className={`${button} w-[124px] pr-2`}
+            value=""
+            onChange={(e) => {
+              const template = TEMPLATES.find((t) => t.id === e.currentTarget.value);
+              if (template) openTemplate(template);
+            }}
+          >
+            <option value="" disabled>Templates</option>
+            {TEMPLATES.map((t) => (
+              <option key={t.id} value={t.id}>{t.title}: {t.lesson}</option>
+            ))}
+          </select>
           <button type="button" className={button} onClick={newDesign}>New design</button>
           <label className={`${button} flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-pen`}>
             Import

@@ -86,7 +86,20 @@ Each milestone ends with: tests green, typecheck clean, review, **one commit**. 
   - Accept: store and document tests green; `npm run typecheck` clean; benchmark unchanged; checked in the browser: kill and restore an API behind an LB and a SQL primary, Restore All, reload keeps kills and notes, read-only blocks editing but not the users number or kills.
 
 ## Phase 3: Review and content
-- Rule-based review, 4 templates, URL share link.
+Order agreed with the user: templates first (they are the golden graphs and review fixtures), then review, then the share link. The LLM review stays in Later.
+- **M16:** Templates (D25, recorded at the start of M16).
+  - The four SPEC templates (Monolith; Classic 3-tier; Read-heavy with Cache and CDN → Object Storage; Async API → Queue → Workers → DB) as D23 saved documents loaded through `parseDocument`, each at a user count where something worth explaining happens, with M15 notes.
+  - Templates menu in the top bar; replaces the current design after a confirmation, like New design.
+  - Accept: golden tests with hand-calculated headline numbers per template (busiest part, share succeeding, cost) written before running; any engine disagreement is stopped and raised, not "fixed" in the test; typecheck clean; benchmark unchanged; each template opened in the browser.
+- **M17:** Rule-based review (D26, recorded at the start of M17).
+  - Pure functions in `src/review/` reading the model and the analysis result; the engine is untouched. Findings carry a severity, an explanation and the components they concern.
+  - Only what the numbers can't show (user decision): read-heavy client with no cache, a client straight to a database, workers fed synchronously instead of through a queue, DNS spreading to servers with no LB. SPOFs stay with the engine's simulated list (D10c); no replica-based SPOF rule.
+  - Review section in the results panel, each finding linked to its components.
+  - Accept: every rule has a firing test and a non-firing test; the four templates produce the findings D26 states; typecheck clean; checked in the browser.
+- **M18:** Share link (D27, recorded at the start of M18).
+  - The D23 document compressed with the browser's `CompressionStream` and put in the URL fragment (`#d=…`), so it never reaches a server; no new dependency. Opening it goes through `parseDocument` (D23b) with a length guard.
+  - Opening a link (user decision): if the pad already has a design, confirm before replacing it; the shared design opens read-only (D24b), and the reader can switch read-only off to edit their copy.
+  - Accept: encode/decode round-trip and rejection tests; typecheck clean; checked in the browser: copy link, open in a fresh tab, confirmation when a design exists, broken link lists its problems.
 
 ## Later
 - LLM review (rate-limited server route) → LLM advisor/generator → guided scenarios → Learn page → auth → v2 engine features (retries, time-based simulation, multi-region, TTL, failover).

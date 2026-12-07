@@ -117,6 +117,14 @@ export function verdict(model: Model, r: AnalysisResult): { sentence: string; wo
   if (at >= 1 - EPS) {
     const offered = total(r.nodes[top.nodeId]!.offered);
     const cap = capacityOf(leadNode)!;
+    // Over capacity yet no user fails: only a consumer behind a queue (D15b), whose drops are backlog.
+    if (allSucceed) {
+      const name = many ? group : top.nodeId;
+      return {
+        sentence: `${lead}, but ${name} ${many ? "get" : "gets"} ${num(offered)} msg/s${each} and can handle ${num(cap)}, so ${many ? "their" : "its"} backlog grows by ${num(offered - cap)} msg/s${each}.`,
+        working: [`${num(offered)} ÷ ${num(cap)} = ${pct(at)}${each}`, `${num(offered)} − ${num(cap)} = ${num(offered - cap)} msg/s added to the backlog${each}`, sent],
+      };
+    }
     const name = many ? group[0]!.toUpperCase() + group.slice(1) : top.nodeId;
     return {
       sentence: `${name} ${many ? "get" : "gets"} ${num(offered)} req/s${each} but can handle ${num(cap)}, so ${failShare(s)} of requests fail.`,

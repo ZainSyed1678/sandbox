@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "model": {
+    "settings": {
+      "totalUsers": 12000,
+      "hopMs": 1,
+      "fastFailMs": 1
+    },
+    "nodes": [
+      {
+        "id": "client1",
+        "type": "client",
+        "params": {
+          "userShare": 1,
+          "requestsPerUserPerMin": 6,
+          "readRatio": 0.8
+        }
+      },
+      {
+        "id": "dns1",
+        "type": "dns",
+        "params": {}
+      },
+      {
+        "id": "lb1",
+        "type": "lb",
+        "params": {
+          "instances": 1,
+          "size": "M"
+        }
+      },
+      {
+        "id": "api1",
+        "type": "api",
+        "params": {
+          "instances": 1,
+          "size": "M"
+        }
+      },
+      {
+        "id": "api2",
+        "type": "api",
+        "params": {
+          "instances": 1,
+          "size": "M"
+        }
+      },
+      {
+        "id": "api3",
+        "type": "api",
+        "params": {
+          "instances": 1,
+          "size": "M"
+        }
+      },
+      {
+        "id": "cache1",
+        "type": "cache",
+        "params": {
+          "instances": 1,
+          "size": "M",
+          "hitRate": 0.8
+        }
+      },
+      {
+        "id": "db1",
+        "type": "sql",
+        "params": {
+          "size": "M",
+          "readReplicas": 1,
+          "replicationCost": 1
+        }
+      },
+      {
+        "id": "cdn1",
+        "type": "cdn",
+        "params": {
+          "instances": 1,
+          "size": "M",
+          "hitRate": 0.9
+        }
+      },
+      {
+        "id": "storage1",
+        "type": "objectStorage",
+        "params": {
+          "instances": 1,
+          "size": "M"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "client1->dns1",
+        "source": "client1",
+        "target": "dns1",
+        "ratio": 1,
+        "carries": "both"
+      },
+      {
+        "id": "dns1->lb1",
+        "source": "dns1",
+        "target": "lb1",
+        "ratio": 1,
+        "carries": "both"
+      },
+      {
+        "id": "lb1->api1",
+        "source": "lb1",
+        "target": "api1",
+        "ratio": 1,
+        "carries": "both"
+      },
+      {
+        "id": "lb1->api2",
+        "source": "lb1",
+        "target": "api2",
+        "ratio": 1,
+        "carries": "both"
+      },
+      {
+        "id": "lb1->api3",
+        "source": "lb1",
+        "target": "api3",
+        "ratio": 1,
+        "carries": "both"
+      },
+      {
+        "id": "api1->cache1",
+        "source": "api1",
+        "target": "cache1",
+        "ratio": 1,
+        "carries": "reads"
+      },
+      {
+        "id": "api1->db1",
+        "source": "api1",
+        "target": "db1",
+        "ratio": 1,
+        "carries": "writes"
+      },
+      {
+        "id": "api2->cache1",
+        "source": "api2",
+        "target": "cache1",
+        "ratio": 1,
+        "carries": "reads"
+      },
+      {
+        "id": "api2->db1",
+        "source": "api2",
+        "target": "db1",
+        "ratio": 1,
+        "carries": "writes"
+      },
+      {
+        "id": "api3->cache1",
+        "source": "api3",
+        "target": "cache1",
+        "ratio": 1,
+        "carries": "reads"
+      },
+      {
+        "id": "api3->db1",
+        "source": "api3",
+        "target": "db1",
+        "ratio": 1,
+        "carries": "writes"
+      },
+      {
+        "id": "cache1->db1",
+        "source": "cache1",
+        "target": "db1",
+        "ratio": 1,
+        "carries": "reads"
+      },
+      {
+        "id": "client1->cdn1",
+        "source": "client1",
+        "target": "cdn1",
+        "ratio": 1,
+        "carries": "reads"
+      },
+      {
+        "id": "cdn1->storage1",
+        "source": "cdn1",
+        "target": "storage1",
+        "ratio": 1,
+        "carries": "both"
+      }
+    ]
+  },
+  "layout": {
+    "positions": {
+      "client1": {
+        "x": 0,
+        "y": 240
+      },
+      "dns1": {
+        "x": 260,
+        "y": 240
+      },
+      "lb1": {
+        "x": 560,
+        "y": 240
+      },
+      "api1": {
+        "x": 820,
+        "y": 0
+      },
+      "api2": {
+        "x": 820,
+        "y": 240
+      },
+      "api3": {
+        "x": 820,
+        "y": 480
+      },
+      "db1": {
+        "x": 1340,
+        "y": 240
+      },
+      "cache1": {
+        "x": 1080,
+        "y": 0
+      },
+      "cdn1": {
+        "x": 260,
+        "y": 720
+      },
+      "storage1": {
+        "x": 520,
+        "y": 720
+      }
+    },
+    "viewport": {
+      "x": 50,
+      "y": 130,
+      "zoom": 0.55
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "text": "Cache-aside: the APIs read from cache1 and go to db1 only on a miss (20%). Writes go straight to db1. Same users as the 3-tier: the replica drops from 120% to 43%.",
+        "x": 1280,
+        "y": 480
+      },
+      {
+        "id": "note2",
+        "text": "Static files come from the CDN: 9 in 10 reads are answered there, so object storage sees 96 req/s.",
+        "x": 780,
+        "y": 740
+      }
+    ],
+    "readOnly": false
+  }
+}

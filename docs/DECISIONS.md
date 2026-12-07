@@ -983,3 +983,33 @@ Everything else **loads**, including designs that analysis reports as invalid fo
 - Kill / restore a node and a SQL primary; restore returns an identical model; clients cannot be killed; Restore All clears every flag; kills survive a document round-trip.
 - Read-only refuses every edit listed in (b) and allows users, kills, restores and selection.
 - Notes: add, edit, move, delete; ids reuse gaps; round-trip in the layout; old documents without notes load; malformed notes dropped; reset and load replace notes and readOnly.
+
+## D25 — Templates
+
+**Status:** Accepted (user decisions, M16)
+
+### (a) What a template is
+- A D23 saved document (`version: 1`, model, layout with positions and notes) kept in `src/templates/`, loaded through `parseDocument` exactly like an import. No template-only code path.
+- Opened from a Templates menu in the top bar, after the same confirmation as New design; it replaces the design and opens **editable** (`readOnly: false`).
+- Every client: 6 requests per user per minute, 80% reads, so req/s = users ÷ 10. All sizes M unless stated; hop 1 ms, fastFail 1 ms.
+
+### (b) The four templates (each with one lesson)
+| Template | Design | Users | Lesson |
+|---|---|---|---|
+| Monolith | client1 → api1 (1 × M) → db1 (M) | 6,000 | One server is the first wall |
+| Classic 3-tier | client1 → dns1 → lb1 → api1, api2, api3 (1 × M each) → db1 (M + 1 replica) | 12,000 | Replication cost makes the replica pool the bottleneck |
+| Read-heavy | the 3-tier, plus cache-aside cache1 (M, hit 0.8): api → cache1 (reads), cache1 → db1 (reads), api → db1 (writes); plus client1 → cdn1 (reads, hit 0.9) → storage1 | 12,000 | A cache takes the reads off the database |
+| Async | client1 → api1 (2 × M) → db1 (reads); api1 → queue1 (writes) → worker1 (1 × M) → db1 | 6,000 | Overloaded workers build a backlog without failing users |
+
+- Read-heavy reaches the CDN by a second edge from the same client (`carries: reads`): D1 makes a client's edges fan-out, so each page read also loads one static asset. A second client would split the users (D3).
+- 3-tier and Read-heavy share a user count so the cache's effect is directly comparable.
+
+### (c) Golden numbers (hand-calculated, D1–D5, D15, D16, D20)
+- **Monolith, 6,000:** 600 req/s (480 r / 120 w). api1 600 ÷ 500 = 120%, d = 1/6; db1 receives 500 ⇒ 50%. Overall success 5/6. Current bottleneck api1 (1.2). Cost 100 + 200 = **$300**.
+- **3-tier, 12,000:** 1,200 req/s (960 r / 240 w). LB 1,200 ÷ 10,000 = 12%; each API 400 ÷ 500 = 80%. db1 primary 240 writes ÷ 1,000 = 24%; replica pool 960 reads + 240 × 1 × 1 replication = 1,200 ÷ 1,000 = 120%, d = 1/6. Read success 5/6, write success 1, overall (800 + 240) ÷ 1,200 = 13/15. `REPLICATION_PRESSURE` (40 writes/s dropped). Current bottleneck db1 replicas (1.2). Cost 5 + 40 + 3 × 100 + 2 × 200 = **$745**.
+- **Read-heavy, 12,000:** same demand. cache1 offered 960 reads ÷ 50,000; db1 receives 960 × 0.2 = 192 miss reads + 240 writes; primary 24%; replica pool 192 + 240 = 432 ÷ 1,000 = 43.2%. cdn1 offered 960 reads; storage1 receives 96. Overall success 1. Current bottleneck: the APIs tie at 0.8 ⇒ api1 (ascending id). No `DOUBLE_COUNT_READS`. Cost 745 + 80 + 100 + 40 = **$965**.
+- **Async, 6,000:** 600 req/s (480 r / 120 w). api1 600 ÷ 1,000 = 60%; queue1 120 ÷ 10,000; worker1 120 ÷ 100 = 120%, accepts 100, `QUEUE_BACKLOG` at 20 msg/s; db1 480 + 100 = 580 ÷ 1,000 = 58%. Overall success 1 (consume is async, D15b). Current bottleneck worker1 (1.2). Cost 200 + 60 + 100 + 200 = **$560**.
+
+### Tests
+- Each template parses through `parseDocument`, analyses `ok`, and matches every number in (c).
+- Opening a template replaces the design (store `load`) and leaves it editable.

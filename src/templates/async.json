@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "model": {
+    "settings": {
+      "totalUsers": 6000,
+      "hopMs": 1,
+      "fastFailMs": 1
+    },
+    "nodes": [
+      {
+        "id": "client1",
+        "type": "client",
+        "params": {
+          "userShare": 1,
+          "requestsPerUserPerMin": 6,
+          "readRatio": 0.8
+        }
+      },
+      {
+        "id": "api1",
+        "type": "api",
+        "params": {
+          "instances": 2,
+          "size": "M"
+        }
+      },
+      {
+        "id": "queue1",
+        "type": "queue",
+        "params": {
+          "instances": 1,
+          "size": "M"
+        }
+      },
+      {
+        "id": "worker1",
+        "type": "worker",
+        "params": {
+          "instances": 1,
+          "size": "M"
+        }
+      },
+      {
+        "id": "db1",
+        "type": "sql",
+        "params": {
+          "size": "M",
+          "readReplicas": 0,
+          "replicationCost": 1
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "client1->api1",
+        "source": "client1",
+        "target": "api1",
+        "ratio": 1,
+        "carries": "both"
+      },
+      {
+        "id": "api1->db1",
+        "source": "api1",
+        "target": "db1",
+        "ratio": 1,
+        "carries": "reads"
+      },
+      {
+        "id": "api1->queue1",
+        "source": "api1",
+        "target": "queue1",
+        "ratio": 1,
+        "carries": "writes"
+      },
+      {
+        "id": "queue1->worker1",
+        "source": "queue1",
+        "target": "worker1",
+        "ratio": 1,
+        "carries": "both"
+      },
+      {
+        "id": "worker1->db1",
+        "source": "worker1",
+        "target": "db1",
+        "ratio": 1,
+        "carries": "both"
+      }
+    ]
+  },
+  "layout": {
+    "positions": {
+      "client1": {
+        "x": 0,
+        "y": 120
+      },
+      "api1": {
+        "x": 260,
+        "y": 120
+      },
+      "queue1": {
+        "x": 520,
+        "y": 360
+      },
+      "worker1": {
+        "x": 780,
+        "y": 360
+      },
+      "db1": {
+        "x": 1040,
+        "y": 120
+      }
+    },
+    "viewport": {
+      "x": 80,
+      "y": 160,
+      "zoom": 0.75
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "text": "Writes are queued and answered at once; worker1 saves them later. It gets 120 jobs/s but handles 100, so a backlog grows by 20 a second, yet every user succeeds.",
+        "x": 500,
+        "y": 600
+      },
+      {
+        "id": "note2",
+        "text": "Reads go straight to the database and stay fast.",
+        "x": 520,
+        "y": -80
+      }
+    ],
+    "readOnly": false
+  }
+}

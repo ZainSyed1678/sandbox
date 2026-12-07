@@ -4,6 +4,7 @@ import { useReactFlow } from "@xyflow/react";
 import { useEffect } from "react";
 import { parseDocument, toDocument, type SavedDocument } from "../store/document";
 import { designStore } from "../store/useDesign";
+import type { Template } from "../templates";
 
 const KEY = "sds:design";
 const SAVE_DELAY_MS = 400;
@@ -62,6 +63,15 @@ export function useDocumentActions() {
       const parsed = parseDocument(await file.text());
       if (parsed.ok) open(parsed.doc);
       else designStore.getState().setProblem({ title: `${file.name} couldn't be imported. Your design is unchanged.`, errors: parsed.errors.map((e) => e.message) });
+    },
+    /** D25a: a template is a saved document; it replaces the design (after a confirmation if there is one) and opens editable. */
+    openTemplate(template: Template) {
+      const s = designStore.getState();
+      const hasDesign = s.nodes.length > 0 || s.notes.length > 0;
+      if (hasDesign && !window.confirm(`Open the ${template.title} template? The current design will be replaced. Export it first if you want to keep a copy.`)) return;
+      const parsed = parseDocument(JSON.stringify(template.document));
+      if (parsed.ok) open(parsed.doc);
+      else s.setProblem({ title: `The ${template.title} template couldn't be opened.`, errors: parsed.errors.map((e) => e.message) });
     },
     newDesign() {
       if (!window.confirm("Start a new design? The current one will be cleared. Export it first if you want to keep a copy.")) return;

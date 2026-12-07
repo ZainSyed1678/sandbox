@@ -25,7 +25,7 @@ export function NoteNode({ data }: NodeProps<NoteCard>) {
             aria-label={`Note ${note.id}`}
             rows={3}
             onChange={(e) => designStore.getState().updateNote(note.id, e.currentTarget.value)}
-            className="nodrag block w-full resize-y bg-transparent outline-none placeholder:text-pencil"
+            className="nodrag block min-h-[60px] w-full resize-none bg-transparent outline-none [field-sizing:content] placeholder:text-pencil"
           />
           <button
             type="button"

@@ -160,3 +160,17 @@ describe("killed components (D24a: now reachable from the panel)", () => {
     expect(workedLines(model, r, "db1")).toEqual(["down: requests fail fast"]);
   });
 });
+
+describe("an overloaded worker behind a queue (D15b): backlog, not failure", () => {
+  it("6,000 users: worker1 gets 120 msg/s, handles 100, backlog +20/s; every request succeeds", () => {
+    const worker: ModelNode = { id: "worker1", type: "worker", params: { instances: 1, size: "M" } };
+    const queue: ModelNode = { id: "queue1", type: "queue", params: { instances: 1, size: "M" } };
+    const { model, r } = run(6000, [client, api("api1", 2), queue, worker, sql("M")], [
+      edge("client1", "api1"), { ...edge("api1", "db1"), carries: "reads" }, { ...edge("api1", "queue1"), carries: "writes" }, edge("queue1", "worker1"), edge("worker1", "db1"),
+    ]);
+    expect(verdict(model, r)).toEqual({
+      sentence: "Every request succeeds, but worker1 gets 120 msg/s and can handle 100, so its backlog grows by 20 msg/s.",
+      working: ["120 ÷ 100 = 120%", "120 − 100 = 20 msg/s added to the backlog", "600 req/s sent → 100% succeed"],
+    });
+  });
+});
