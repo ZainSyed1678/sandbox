@@ -18,7 +18,9 @@ Formulas live in [docs/DECISIONS.md](docs/DECISIONS.md); milestones in [docs/ROA
 | M8: Failure injection | ✅ Done |
 | M9: Bottlenecks, SPOFs, scaling | ✅ Done |
 | M10: Cost | ✅ Done |
-| UI mockup (throwaway, before M12) | ⬜ Next |
+| M10b: SQL recommendation fix (D21) | ⬜ Next |
+| M11: CDN, API Gateway, Object Storage | ⬜ |
+| UI mockup (throwaway) | 🟡 Redesigned (Engineering Pad), uncommitted; frontend comes last |
 
 ---
 
@@ -706,3 +708,33 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 ### Direction change (agreed with the user)
 - Before more engine features, build a **throwaway UI mockup** (`mockups/ui-v1.html`) to see what the product will look like: undersized 3-tier, real engine numbers precomputed for a few user counts and kill scenarios, palette left / canvas centre / results right / users slider on top. No tests; reviewed visually, then committed. Full process resumes at M12.
 - **M11 (CDN, API Gateway, Object Storage) moves after Phase 2**: registry entries add nothing visible until there is a palette.
+
+## UI mockup v1 (throwaway, before M12)
+- `mockups/ui-v1.html`: palette left, canvas centre, results panel right; top bar with design toggle (as drawn / recommendations applied), users slider (10k / 30k / 60k), failure picker and headline KPIs (success, mean latency, monthly cost).
+- Numbers are real: `mockups/generate.ts` runs `analyze()` for 2 designs × 3 user counts × 4 failures and writes `mockups/ui-v1.data.js` (bundled with rolldown, which ships with Vitest; no new dependency).
+- Serve with the `mockup` entry in `.claude/launch.json` (`python -m http.server` on 127.0.0.1:4173); the page loads its data file, so open it over http rather than as a file snapshot.
+- Findings from the first look:
+  - **Engine (D19d):** on the scaled design (db L + 3 replicas at 70%), the SQL rule picks the smallest primary for the writes (M), then 24 replicas at M: **+$3,400/mo** for a database already at target. Smallest-size-first ignores replica cost. Needs a decision; not changed.
+  - **UI:** a SQL node with a killed primary showed only "down" while replicas still served reads; the card now shows "primary down" plus replica load.
+  - **UI:** the red BOTTLENECK chip appears even when the busiest node is under target (67%); worth softening in M13.
+
+## M10b: SQL recommendation fix
+
+### Step 1: D21 recorded
+- The mockup exposed D19d's flaw (M + 24 replicas, +$3,400/mo, for a database already at τ). D21: recommend only when over τ; then pick the cheapest feasible (size, replicas) by D20 prices; ties ⇒ fewer instances, then smaller size. Infeasible cases keep D19d's nulls.
+- Direction change (user): engine features first, the frontend last. M11 moves back before Phase 2.
+
+### Step 2: Cheapest feasible SQL design
+- Tests first: `recommend.test.ts` "D21 SQL recommendation" (9 tests, hand-calculated). 3 failed before the code: cheapest beats smallest (M + 1 ⇒ L + 3, +$1,200, not M + 24), and two within-target cases (M + 2; the scaled 3-tier L + 3 at exactly τ). The tie-break and infeasible cases happened to agree with D19d.
+- `recommend.ts`: `sqlRecommendation` returns null when the current design meets τ; otherwise tries S, M, L with the fewest replicas that meet τ and keeps the cheapest (ties ⇒ fewer instances, then smaller size). No feasible size ⇒ D19d's nulls.
+- 298 tests across 21 files, typecheck clean, benchmark ✓ (median ~84 ms).
+- Mockup data regenerated: the scaled 3-tier at 30k users no longer gets a recommendation; at 60k it needs L + 24 replicas (+$8,400), because 1,200 writes leave each L replica only 200 ops/s for reads.
+
+## UI mockup redesign: Engineering Pad (2026-12-07)
+- `/impeccable` critique of `mockups/ui-v1.html`: 18/40, 30 findings (`.impeccable/critique/`). Chose: canvas shows the system, engineering-instrument tone, full redesign + P0/P1, engine-behaviour findings handled in the UI for now.
+- `PRODUCT.md` written (students, self-study; success = can explain why; WCAG 2.2 AA). Direction picked on the decision page: **Engineering Pad** (pale ruled pad, graphite ink, one blue pen for selection and proposed fixes, amber/red only for load and failure, Overpass + Overpass Mono self-hosted in `mockups/fonts/`).
+- Rebuilt `mockups/ui-v1.html`: verdict sentence + worked calculations beside every load figure; canvas 1:1 on the 20px grid; 0–200% load bar with 70% and 100% ticks; tied fixes grouped; preview fixes in blue pen; failure banner with Restore; SPOFs taken from the intact design; latency shown as "unbounded"/"n/a" instead of a confident number; one-column read-only phone view. Deep links `#preview=1`, `#kill=api1|lb|db`, `#design=scaled`, `#users=0|1|2`.
+- Finish review: disposition "fix", 7 material fixes, all applied and recaptured (`.impeccable/review/`). Checked all 24 design × users × failure states and node panels: no runtime errors.
+- `DESIGN.md` + `.impeccable/design.json` recorded from the build.
+- Not met: on a 390px phone the Apply button is below the first screen and 43% of the canvas shows (check wants 50%); accepted because the phone view is read-only.
+- Engine follow-ups (D22 candidates, not started): SPOFs/recommendations during an active failure, blended latency including fast fails, upstream-capped load.

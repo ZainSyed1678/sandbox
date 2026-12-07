@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System Design Sandbox</title>
+<!-- Throwaway mockup. Numbers are real engine output, precomputed by mockups/generate.ts into ui-v1.data.js. -->
+<script src="ui-v1.data.js"></script>
+<style>
+  @font-face { font-family: "Overpass"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("fonts/overpass-latin.woff2") format("woff2"); }
+  @font-face { font-family: "Overpass Mono"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/overpass-mono-latin.woff2") format("woff2"); }
+  :root {
+    --pad: #eef2ea; --pad-raised: #f5f7f2; --sheet: #fbfcf9; --grid: #c9d6c4; --grid-major: #b3c4ad; --rule: #c9d6c4; --track: #dbe3d6;
+    --ink: #1e2a23; --pencil: #56625a; --pen: #2346a8; --pen-soft: #e3e9f6;
+    --warm: #9a5c00; --hot: #b42318; --hot-soft: #f6e3e0; --down: #6b746e;
+    --ui: "Overpass", system-ui, sans-serif; --figures: "Overpass Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scrollbar-color: var(--grid-major) transparent; scrollbar-width: thin; }
+  body { font: 400 14px/20px var(--ui); color: var(--ink); background: var(--pad); height: 100vh; display: grid; grid-template-rows: 60px 1fr; }
+  ::selection { background: var(--pen-soft); color: var(--ink); }
+  :focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
+  button, select, input { font: inherit; color: inherit; }
+  .fig { font-family: var(--figures); font-variant-numeric: tabular-nums; }
+  .hot { color: var(--hot); } .warm { color: var(--warm); } .pen { color: var(--pen); } .quiet { color: var(--pencil); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* Overpass has no arrow glyphs, so arrows are drawn. */
+  .arr { display: inline-block; width: 1.1em; height: .7em; vertical-align: .05em; fill: none; stroke: currentColor; stroke-width: 1.25; }
+  .arr.back { transform: scaleX(-1); }
+
+  /* ---- scenario bar ---- */
+  header { display: flex; align-items: center; border-bottom: 1px solid var(--rule); background: var(--pad-raised); min-width: 0; }
+  .scenario { flex: 1; display: flex; align-items: center; gap: 24px; padding: 0 20px; min-width: 0; }
+  .brand { font: 700 16px/20px var(--ui); white-space: nowrap; }
+  .ctl { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--pencil); white-space: nowrap; }
+  .seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--pencil); border-radius: 3px; background: var(--sheet); }
+  .seg button { border: 0; border-radius: 2px; background: var(--sheet); padding: 3px 12px 1px; font: 600 13px/20px var(--ui); color: var(--ink); cursor: pointer; }
+  .seg button:hover { background: var(--pen-soft); }
+  .seg button[aria-pressed="true"] { background: var(--pen); color: #fff; }
+  input[type=range] { width: 120px; accent-color: var(--pen); }
+  .readout { font: 600 14px/20px var(--figures); color: var(--ink); background: var(--sheet); border: 1px solid var(--pencil); border-radius: 3px; height: 30px; padding: 5px 8px 3px; min-width: 76px; text-align: right; }
+  select { font: 600 13px/20px var(--ui); color: var(--ink); background: var(--sheet); border: 1px solid var(--pencil); border-radius: 3px; height: 30px; padding: 0 6px; }
+  select:hover { border-color: var(--ink); }
+  .result { width: 360px; align-self: stretch; border-left: 1px solid var(--rule); display: flex; justify-content: space-between; align-items: center; padding: 0 20px; flex: none; }
+  .result b { display: block; font: 600 16px/20px var(--figures); }
+  .result span { font-size: 12px; line-height: 16px; color: var(--pencil); }
+
+  /* ---- work areas ---- */
+  main { display: grid; grid-template-columns: 180px 1fr 360px; min-height: 0; }
+  nav { border-right: 1px solid var(--rule); padding: 0 20px 20px; overflow: auto; }
+  nav h2 { font: 600 14px/20px var(--ui); padding: 16px 0 4px; }
+  nav ul { list-style: none; }
+  nav li { height: 36px; display: flex; align-items: center; gap: 10px; margin: 0 -8px; padding: 0 8px; border-radius: 3px; }
+  nav li.later { color: var(--pencil); }
+  nav li.later small { margin-left: auto; font-size: 12px; }
+  .glyph { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.25; flex: none; }
+  nav .hint { font-size: 12px; line-height: 16px; color: var(--pencil); margin-top: 16px; }
+
+  .pad { position: relative; overflow: hidden; background-color: var(--pad);
+    background-image: linear-gradient(var(--grid-major) 1px, transparent 1px), linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+      linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px; }
+  /* The stage sits on whole 20px cells so components land on the grid. */
+  .stage { position: absolute; z-index: 0; transform-origin: 0 0; }
+  .stage > svg { position: absolute; inset: 0; overflow: visible; }
+  .edge { fill: none; stroke: var(--ink); stroke-width: 1; }
+  .edge.idle { stroke: var(--pencil); stroke-dasharray: 2 4; }
+  .edge.failing { stroke: var(--hot); stroke-dasharray: 6 4; }
+  .elabel, .worked, .penline { position: absolute; font: 400 12px/16px var(--figures); font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--pad); padding: 0 2px; pointer-events: none; }
+  .elabel.right { transform: translateX(-100%); }
+  .elabel.failing { color: var(--hot); }
+  .elabel.idle { color: var(--pencil); }
+  .worked { margin-left: -2px; }
+  .penline { margin-left: -2px; font-weight: 600; color: var(--pen); }
+
+  .node { position: absolute; height: 120px; background: var(--sheet); border: 1px solid var(--ink); border-radius: 3px; padding: 10px 11px; display: flex; flex-direction: column; cursor: pointer; text-align: left; }
+  .node:hover { background: #fff; }
+  .node[aria-pressed="true"] { outline: 2px solid var(--pen); outline-offset: 3px; }
+  .node.stack::before, .node.stack::after { content: ""; position: absolute; inset: -1px; border: 1px solid var(--ink); border-radius: 3px; background: var(--sheet); z-index: -1; }
+  .node.stack::before { transform: translate(4px, 4px); } .node.stack::after { transform: translate(8px, 8px); z-index: -2; }
+  .node.warm, .node.warm.stack::before, .node.warm.stack::after { border-color: var(--warm); }
+  .node.hot, .node.hot.stack::before, .node.hot.stack::after { border-color: var(--hot); }
+  .node.down { border: 1px dashed var(--down); background: var(--pad-raised); }
+  .node .head { display: flex; align-items: center; gap: 8px; }
+  .node h3 { font: 600 16px/20px var(--ui); }
+  .node .note { font-size: 12px; line-height: 16px; color: var(--pencil); margin-top: 4px; }
+  .load { margin-top: auto; }
+  .load .row { display: flex; justify-content: space-between; font: 600 12px/16px var(--figures); }
+  /* Load track reads 0–200%: ticks at the 70% target and at 100% (full). Past 100% the fill is hatched: those requests are dropped. */
+  .bar { position: relative; height: 6px; background: var(--track); margin: 4px 0 2px; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
+  .node.warm .bar i { background: var(--warm); }
+  .node.hot .bar i { background: var(--hot); }
+  .bar i.over, .legend s.over { background: repeating-linear-gradient(135deg, var(--hot) 0 2px, var(--hot-soft) 2px 4px); }
+  .bar .tick { position: absolute; top: -3px; height: 12px; border-left: 1px solid var(--ink); }
+  .bar .tick.target { border-left-style: dotted; }
+  .bar .brk { position: absolute; right: -3px; top: -4px; width: 6px; height: 14px; background: var(--sheet); border-left: 1px solid var(--hot); border-right: 1px solid var(--hot); transform: skewX(-20deg); }
+  .spof { position: absolute; height: 28px; font: 600 12px/16px var(--ui); white-space: nowrap; }
+  .spof::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 8px; border: 1px solid var(--ink); border-bottom: 0; }
+  .spof.confirmed { color: var(--hot); } .spof.confirmed::after { border-color: var(--hot); }
+
+  .failure { position: absolute; left: 20px; right: 20px; top: 16px; display: flex; align-items: center; gap: 16px; padding: 8px 12px; background: var(--hot-soft); border: 1px solid var(--hot); border-radius: 3px; z-index: 2; }
+  .failure p { flex: 1; } .failure b { color: var(--hot); }
+  .legend { position: absolute; left: 20px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 12px; background: var(--pad-raised); border: 1px solid var(--rule); border-radius: 3px; font-size: 12px; line-height: 16px; color: var(--pencil); }
+  .legend s { display: inline-block; width: 16px; height: 6px; margin-right: 6px; vertical-align: 1px; }
+
+  /* ---- results column ---- */
+  aside { border-left: 1px solid var(--rule); background: var(--pad-raised); padding: 20px; overflow: auto; display: flex; flex-direction: column; }
+  .verdict { font: 600 20px/28px var(--ui); margin-bottom: 16px; text-wrap: pretty; }
+  .working { font: 400 12px/20px var(--figures); font-variant-numeric: tabular-nums; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 8px 0; }
+  .aside-note { font-size: 13px; line-height: 20px; color: var(--pencil); margin-top: 8px; }
+  aside h2 { font: 600 14px/20px var(--ui); margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--rule); }
+  aside h2 + * { margin-top: 8px; }
+  .fix { padding: 6px 0; cursor: pointer; }
+  .fix + .fix { border-top: 1px dashed var(--rule); }
+  .fix:hover .what { text-decoration: underline; text-underline-offset: 3px; }
+  .fix .top { display: flex; justify-content: space-between; gap: 12px; }
+  .fix .what { font-weight: 600; }
+  .why { display: block; font-size: 13px; line-height: 20px; color: var(--pencil); }
+  .why .fig { font-size: 12px; }
+  .delta { font: 600 14px/20px var(--figures); white-space: nowrap; }
+  .empty { color: var(--pencil); }
+  .compare { width: 100%; border-collapse: collapse; font: 400 13px/20px var(--figures); }
+  .compare td { padding: 2px 0; } .compare td:first-child { font-family: var(--ui); color: var(--pencil); }
+  .compare td:last-child { text-align: right; }
+  .actions { margin-top: auto; position: sticky; bottom: -20px; margin-bottom: -20px; padding: 16px 0 20px; background: var(--pad-raised); border-top: 1px solid var(--rule); display: flex; gap: 12px; flex-wrap: wrap; }
+  .btn { font: 600 14px/20px var(--ui); height: 40px; padding: 2px 16px 0; border-radius: 3px; border: 1px solid var(--pen); cursor: pointer; white-space: nowrap; }
+  .btn.primary { background: var(--pen); color: #fff; } .btn.primary:hover { background: #1b3787; }
+  .btn.secondary { background: var(--sheet); color: var(--pen); } .btn.secondary:hover, .btn.secondary[aria-pressed="true"] { background: var(--pen-soft); }
+  .btn.danger { background: var(--sheet); color: var(--hot); border-color: var(--hot); } .btn.danger:hover { background: var(--hot-soft); }
+  .btn.plain { background: var(--sheet); color: var(--ink); border-color: var(--pencil); } .btn.plain:hover { border-color: var(--ink); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .back { align-self: flex-start; background: none; border: 0; color: var(--pen); font-weight: 600; cursor: pointer; padding: 0; margin-bottom: 12px; }
+  .back:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .subtitle { font-size: 13px; line-height: 20px; color: var(--pencil); margin: -12px 0 16px; }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; }
+  dt { color: var(--pencil); } dd { font-family: var(--figures); font-variant-numeric: tabular-nums; text-align: right; }
+  .story { font-size: 14px; line-height: 20px; }
+  .narrow-note { display: none; }
+
+  @media (max-width: 900px) {
+    body { height: auto; display: block; }
+    header { flex-wrap: wrap; }
+    .scenario { flex-wrap: wrap; gap: 12px 16px; padding: 12px 16px; }
+    .result { width: 100%; border-left: 0; border-top: 1px solid var(--rule); padding: 8px 16px; }
+    main { display: block; }
+    nav { display: none; }
+    .narrow-note { display: block; padding: 10px 16px; font-size: 12px; line-height: 16px; color: var(--pencil); border-bottom: 1px solid var(--rule); background: var(--pad-raised); }
+    .pad { overflow-x: auto; padding: 20px 0 80px; }
+    .stage { position: relative; margin: 0 auto; }
+    .failure { position: relative; left: 0; right: 0; top: 0; margin: 0 12px 20px; }
+    .legend { left: 12px; right: 12px; }
+    aside { border-left: 0; border-top: 1px solid var(--rule); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .node, .btn, .seg button { transition: background-color .15s ease-out, border-color .15s ease-out; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="scenario">
+    <div class="brand">System Design Sandbox</div>
+    <div class="ctl"><span id="designLabel">Design</span>
+      <div class="seg" role="group" aria-labelledby="designLabel">
+        <button type="button" data-design="drawn">As drawn</button>
+        <button type="button" data-design="scaled">With fixes</button>
+      </div>
+    </div>
+    <div class="ctl"><label for="users">Users</label>
+      <input type="range" id="users" min="0" max="2" step="1">
+      <output class="readout" id="usersOut" for="users"></output>
+      <span class="fig" id="rps" style="color: var(--ink)"></span>
+    </div>
+    <div class="ctl"><label for="kill">Failure</label>
+      <select id="kill">
+        <option value="none">None</option>
+        <option value="api1">api1 fails</option>
+        <option value="lb">lb fails</option>
+        <option value="db">db primary fails</option>
+      </select>
+    </div>
+  </div>
+  <div class="result" id="result" aria-label="Result"></div>
+</header>
+<main>
+  <nav aria-label="Components">
+    <h2>Traffic</h2>
+    <ul><li><svg class="glyph"><use href="#g-traffic"/></svg>Client</li><li><svg class="glyph"><use href="#g-traffic"/></svg>DNS</li><li><svg class="glyph"><use href="#g-traffic"/></svg>Load balancer</li><li class="later"><svg class="glyph"><use href="#g-traffic"/></svg>CDN<small>later</small></li></ul>
+    <h2>Compute</h2>
+    <ul><li><svg class="glyph"><use href="#g-compute"/></svg>API server</li><li><svg class="glyph"><use href="#g-compute"/></svg>Worker</li></ul>
+    <h2>Data</h2>
+    <ul><li><svg class="glyph"><use href="#g-data"/></svg>SQL database</li><li><svg class="glyph"><use href="#g-data"/></svg>NoSQL store</li><li><svg class="glyph"><use href="#g-data"/></svg>Cache</li></ul>
+    <h2>Messaging</h2>
+    <ul><li><svg class="glyph"><use href="#g-queue"/></svg>Queue</li></ul>
+    <p class="hint">In the real app you drag components onto the pad and connect them. This mockup shows one design; its results are real engine output, computed ahead of time.</p>
+  </nav>
+  <section class="pad" id="pad" aria-label="Canvas">
+    <p class="narrow-note">Read-only view. Editing a design works on a laptop or desktop.</p>
+    <div class="stage" id="stage"><svg id="edges" aria-hidden="true"></svg></div>
+    <div class="legend" aria-hidden="true">
+      <span><s style="background: var(--ink)"></s>under 70%</span><span><s style="background: var(--warm)"></s>70–99%</span><span><s class="over"></s>over 100%: dropped</span>
+      <span>bar runs 0–200%, ticks at the 70% target and 100%</span>
+    </div>
+  </section>
+  <aside id="panel" aria-label="Results"></aside>
+</main>
+<div class="sr" aria-live="polite" id="live"></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="g-traffic" viewBox="0 0 20 20"><path d="M3 10h14M13 6l4 4-4 4"/></symbol>
+  <symbol id="g-compute" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12"/><path d="M3 8h14M6 12h4"/></symbol>
+  <symbol id="g-data" viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="7" ry="2.5"/><path d="M3 5v10c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V5M3 10c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></symbol>
+  <symbol id="g-queue" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14M6 5v10M10 5v10M14 5v10"/></symbol>
+</defs></svg>
+
+<script>
+const USERS = [10000, 30000, 60000];
+const TARGET = 0.7;
+const PER_INSTANCE = { lb: { S: 5000, M: 10000, L: 20000 }, api: { S: 250, M: 500, L: 1000 }, sql: { S: 500, M: 1000, L: 2000 } };
+const SIZE = { S: "small", M: "medium", L: "large" };
+const TYPE = { client: ["Client", "g-traffic"], lb: ["Load balancer", "g-traffic"], api: ["API server", "g-compute"], sql: ["SQL database", "g-data"] };
+const KILLABLE = { api1: "api1", lb: "lb", db: "db primary" };
+// [x, y, width]: every value a multiple of 20 so components sit on the pad grid at 1:1.
+const LAYOUTS = {
+  wide: { w: 880, h: 740, flow: "h", pos: { client: [0, 340, 120], lb: [220, 340, 140], api1: [460, 120, 140], api2: [460, 340, 140], api3: [460, 560, 140], db: [700, 340, 140] } },
+  tall: { w: 360, h: 1300, flow: "v", pos: { client: [60, 0, 240], lb: [60, 220, 240], api1: [60, 440, 240], api2: [60, 660, 240], api3: [60, 880, 240], db: [60, 1100, 240] } },
+};
+const narrow = window.matchMedia("(max-width: 900px)");
+const layout = () => LAYOUTS[narrow.matches ? "tall" : "wide"];
+const state = { design: "drawn", users: 1, kill: "none", selected: null, preview: false };
+
+// ---- formatting (the engine never rounds; only the page does) ----
+const num = (n) => Math.round(n).toLocaleString("en-US");
+const loadPct = (x) => (x === null || x === undefined ? "no capacity" : `${Math.floor(x * 100 + 1e-9)}%`); // floor: never round across the 70% / 100% lines
+const share = (x) => `${Math.floor(x * 100 + 1e-9)}%`;
+const ms = (x) => (x < 10 ? `${x.toFixed(1)} ms` : `${num(x)} ms`);
+const usd = (x) => `$${num(x)}`;
+const delta = (x) => (x === null ? "no fix modelled" : `${x < 0 ? "−" : "+"}${usd(Math.abs(x))}/mo`);
+const total = (f) => f.reads + f.writes;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const ARROW = `<svg class="arr" viewBox="0 0 14 8" aria-hidden="true"><path d="M0 4h13M10 1l3 3-3 3"/></svg>`;
+/** Escaped text with "→" drawn as an SVG arrow (the fonts have no arrow glyph). */
+const txt = (s) => esc(s).replace(/→/g, `${ARROW}<span class="sr">to</span>`);
+
+const get = (design = state.design, kill = state.kill) => MOCK_STATES[`${design}|${USERS[state.users]}|${kill}`];
+const levelOf = (n) => (n.status === "down" ? "down" : n.status === "idle" || n.offeredLoad === null ? "idle" : n.offeredLoad >= 1 - 1e-9 ? "hot" : n.offeredLoad >= TARGET - 1e-9 ? "warm" : "ok");
+const capacityOf = (node) => node.type === "sql" ? PER_INSTANCE.sql[node.params.size] : node.params.instances * PER_INSTANCE[node.type][node.params.size];
+const configOf = (node) => node.type === "client" ? `${num(USERS[state.users])} users`
+  : node.type === "sql" ? `${SIZE[node.params.size]}${node.params.readReplicas ? ` + ${node.params.readReplicas} replicas` : ", no replicas"}`
+  : `${node.params.instances} × ${SIZE[node.params.size]}`;
+const killLabel = (k) => KILLABLE[k];
+const WORDS = ["", "one", "two", "three", "four", "five"];
+const span = (ids) => (ids.length > 1 ? `${ids[0]}–${ids[ids.length - 1]}` : ids[0]);
+
+/** "The three API servers" for tied nodes of one type, else their ids. */
+function groupName(ids, model) {
+  const nodes = ids.map((id) => model.nodes.find((n) => n.id === id));
+  if (nodes.length > 1 && nodes.every((n) => n.type === nodes[0].type)) return `The ${WORDS[nodes.length] || nodes.length} ${TYPE[nodes[0].type][0]}s`;
+  return ids.join(", ");
+}
+
+/** Worked load lines for one node, as a student would write them. */
+function workedLines(node, res) {
+  if (node.type === "client") return [`${num(USERS[state.users])} users → ${num(total(res.offered))} req/s`];
+  if (node.type === "sql" && res.pools) {
+    const p = res.pools.primary, r = res.pools.replicas, cap = PER_INSTANCE.sql[node.params.size];
+    const lines = [p.status === "down" ? "primary: down, writes fail" : `primary ${num(total(p.offered))} ÷ ${num(cap)} = ${loadPct(p.offeredLoad)}`];
+    if (r) lines.push(`replicas ${num(total(r.offered))}`, `÷ (${node.params.readReplicas} × ${num(cap)}) = ${loadPct(r.offeredLoad)}`);
+    return lines;
+  }
+  if (res.status === "down") return ["down: requests fail fast"];
+  if (res.status === "idle") return ["no traffic"];
+  const lines = [`${num(total(res.offered))} ÷ ${num(capacityOf(node))} = ${loadPct(res.offeredLoad)}`];
+  if (res.dropFraction > 0) lines.push(`→ ${num(total(res.offered) * res.dropFraction)} req/s dropped`);
+  return lines;
+}
+
+function verdictAndWorking(model, r) {
+  const o = r.overall, demand = total(r.clients.client.demand), s = o.successCombined;
+  const sent = `${num(demand)} req/s sent → ${share(s)} succeed`;
+  if (state.kill !== "none") {
+    const k = killLabel(state.kill);
+    if (s === 0) return [`Outage: ${k} is down and nothing takes its place, so every request fails.`, [`${k}: capacity 0 → every request fails fast`, sent]];
+    if (o.success.writes === 0 && o.success.reads > 0) {
+      const R = model.nodes.find((n) => n.id === "db").params.readReplicas;
+      return [`The db primary is down: reads still work through the ${R} replicas, but every write fails.`, [`writes: 0% succeed (no primary)`, `reads: ${share(o.success.reads)} succeed`, sent]];
+    }
+    if (s >= 0.999) return [`${k} is down, but the rest absorb its traffic: every request still succeeds.`, [sent]];
+    return [`${k} is down, so ${share(1 - s)} of requests fail.`, [sent]];
+  }
+  const top = r.bottlenecks.current;
+  if (!top) return ["No traffic reaches the design.", []];
+  const ids = model.nodes.filter((n) => r.nodes[n.id].offeredLoad !== null && Math.abs(r.nodes[n.id].offeredLoad - top.offeredLoad) < 1e-9).map((n) => n.id);
+  const lead = model.nodes.find((n) => n.id === ids[0]), res = r.nodes[ids[0]];
+  const each = ids.length > 1 ? " each" : "";
+  if (top.offeredLoad >= 1 - 1e-9) {
+    if (lead.type === "sql" && top.pool) {
+      return [`The database's ${top.pool} take more than they can handle, so ${share(1 - s)} of requests fail.`, [...workedLines(lead, res), sent]];
+    }
+    const cap = capacityOf(lead), offered = total(res.offered);
+    const verb = ids.length > 1 ? "get" : "gets";
+    return [`${groupName(ids, model)} ${verb} ${num(offered)} req/s${each} but can handle ${num(cap)}, so ${share(1 - s)} of requests fail.`,
+      [`${num(offered)} ÷ ${num(cap)} = ${loadPct(res.offeredLoad)}${each}`, `${num(offered)} − ${num(cap)} = ${num(offered - cap)} req/s dropped${each}`, sent]];
+  }
+  const name = top.pool ? `the database's ${top.pool}` : groupName(ids, model).replace(/^The /, "the ");
+  const run = (ids.length > 1 || top.pool) ? "run" : "runs";
+  const above = top.offeredLoad > TARGET + 1e-9;
+  if (top.offeredLoad >= TARGET - 1e-9) return [`Every request succeeds, but ${name} ${run} ${above ? `at ${loadPct(top.offeredLoad)}, above the 70% target` : "right at the 70% target"}, so any more traffic makes waits grow fast.`, [...workedLines(lead, res), sent]];
+  return [`Every request succeeds. The busiest part, ${name}, ${run} at ${loadPct(top.offeredLoad)}, under the 70% target.`, [...workedLines(lead, res), sent]];
+}
+
+function render() {
+  const { model, result: r } = get();
+  renderBar(r);
+  renderCanvas(model, r);
+  state.selected ? renderNode(model, r, state.selected) : renderOverview(model, r);
+  const actions = document.querySelector("#panel .actions");
+  if (actions && !actions.children.length) actions.remove();
+}
+
+function renderBar(r) {
+  document.querySelectorAll("[data-design]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.design === state.design)));
+  const users = document.getElementById("users");
+  users.value = state.users;
+  users.setAttribute("aria-valuetext", `${num(USERS[state.users])} users`);
+  document.getElementById("usersOut").textContent = num(USERS[state.users]);
+  document.getElementById("rps").textContent = `= ${num(total(r.clients.client.demand))} req/s`;
+  document.getElementById("kill").value = state.kill;
+  const o = r.overall, s = o.successCombined;
+  const sCls = s >= 0.999 ? "" : s >= 0.9 ? "warm" : "hot";
+  const latency = s === 0 ? ["n/a", "every request fails fast"] : o.unreliable ? ["unbounded", "a component is saturated"] : [ms(o.latencyCombinedMs), "average latency"];
+  document.getElementById("result").innerHTML = `
+    <div><b class="${sCls}">${share(s)}</b><span>of requests succeed</span></div>
+    <div><b class="${o.unreliable || s === 0 ? "hot" : ""}">${latency[0]}</b><span>${latency[1]}</span></div>
+    <div><b>${usd(r.cost.monthlyUsd)}</b><span>per month</span></div>`;
+}
+
+/** Load bar on a 0–200% track: solid to 100%, hatched beyond (dropped), a break mark past 200%. */
+function loadBar(x) {
+  const pct = Math.min(Math.max(x ?? 0, 0), 2) * 50;
+  return `<div class="bar"><i style="width:${Math.min(pct, 50)}%"></i>${pct > 50 ? `<i class="over" style="left:50%;width:${pct - 50}%"></i>` : ""}
+    <span class="tick target" style="left:35%"></span><span class="tick" style="left:50%"></span>${x > 2 ? `<span class="brk"></span>` : ""}</div>`;
+}
+
+function place(stage, cls, x, y, html) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.style.left = `${x}px`; el.style.top = `${y}px`;
+  el.innerHTML = html;
+  stage.appendChild(el);
+  return el;
+}
+
+function renderCanvas(model, r) {
+  const L = layout(), stage = document.getElementById("stage"), svg = document.getElementById("edges");
+  stage.style.width = `${L.w}px`; stage.style.height = `${L.h}px`;
+  stage.querySelectorAll(":scope > :not(svg)").forEach((el) => el.remove());
+  svg.innerHTML = `<defs><marker id="ar" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4 0 8" fill="context-stroke"/></marker></defs>`;
+  const outs = {}, ins = {};
+  model.edges.forEach((e) => { outs[e.source] = (outs[e.source] || 0) + 1; ins[e.target] = (ins[e.target] || 0) + 1; });
+  const pad = document.getElementById("pad");
+  pad.querySelector(".failure")?.remove();
+
+  for (const e of model.edges) {
+    const res = r.edges[e.id], [sx, sy, sw] = L.pos[e.source], [tx, ty, tw] = L.pos[e.target], H = 120;
+    const rps = total(res.traffic);
+    const target = r.nodes[e.target];
+    const removed = res.status && (res.status.reads === "targetDown" || res.status.writes === "targetDown");
+    const failing = !removed && rps > 0 && (target.status === "down" || (state.kill === "db" && e.target === "db"));
+    const kind = failing ? "failing" : rps === 0 ? "idle" : "";
+    let d, lx, ly, right = false;
+    if (L.flow === "h") {
+      const x1 = sx + sw, y1 = sy + H / 2, x2 = tx, y2 = ty + H / 2;
+      if (y1 === y2) { d = `M${x1},${y1}H${x2}`; [lx, ly, right] = ins[e.target] > 1 ? [x2 - 10, y1 - 20, true] : [x1 + 6, y1 - 20, false]; }
+      else if (outs[e.source] > 1) { const mx = x1 + 40; d = `M${x1},${y1}H${mx}V${y2}H${x2}`; [lx, ly, right] = [mx - 6, y2 - 20, true]; }
+      else { const mx = x2 - 40; d = `M${x1},${y1}H${mx}V${y2}H${x2}`; [lx, ly] = [mx + 6, y1 - 20]; }
+    } else {
+      // Phone: one column. Fan-out runs down a rail on the left, fan-in down a rail on the right.
+      if (outs[e.source] > 1) { const y2 = ty + H / 2; d = `M${sx},${sy + H / 2}H${sx - 30}V${y2}H${tx}`; [lx, ly] = [sx - 24, ty - 20]; }
+      else if (ins[e.target] > 1) { const y1 = sy + H / 2; d = `M${sx + sw},${y1}H${sx + sw + 30}V${ty + H / 2}H${tx + tw}`; [lx, ly, right] = [sx + sw, sy + H + 8, true]; }
+      else { const cx = sx + sw / 2; d = `M${cx},${sy + H}V${ty}`; [lx, ly, right] = [cx - 6, sy + H + 44, true]; }
+    }
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("class", `edge ${kind}`);
+    path.setAttribute("marker-end", "url(#ar)");
+    svg.appendChild(path);
+    place(stage, `elabel ${removed ? "idle" : kind} ${right ? "right" : ""}`, lx, ly,
+      removed ? "removed by health check" : failing ? txt(`${num(rps)} req/s → failing`) : `${num(rps)} req/s`);
+  }
+
+  const intactSpofs = get(state.design, "none").result.spofs;
+  const drawn = get("drawn").model;
+  for (const n of model.nodes) {
+    const res = r.nodes[n.id], [x, y, w] = L.pos[n.id], level = n.type === "client" ? "" : levelOf(res);
+    const primaryDown = res.pools?.primary.status === "down";
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = `node ${level === "ok" || level === "idle" ? "" : level} ${n.params.instances > 1 ? "stack" : ""}`;
+    el.style.left = `${x}px`; el.style.top = `${y}px`; el.style.width = `${w}px`;
+    el.setAttribute("aria-pressed", String(state.selected === n.id));
+    const shown = primaryDown ? res.pools.replicas?.offeredLoad ?? null : res.offeredLoad;
+    const tone = level === "hot" ? "hot" : level === "warm" ? "warm" : "";
+    const loadRow = n.type === "client" ? `<div class="row"><span>${num(total(r.clients.client.demand))} req/s</span></div>`
+      : res.status === "down" ? `<div class="row"><span>down</span><span>0 handled</span></div>${loadBar(0)}`
+      : `<div class="row ${tone}"><span>${primaryDown ? "replicas only" : "load"}</span><span>${loadPct(shown)}</span></div>${loadBar(shown)}`;
+    el.innerHTML = `<div class="head"><svg class="glyph" aria-hidden="true"><use href="#${TYPE[n.type][1]}"/></svg><h3>${n.id}</h3></div>
+      <p class="note">${TYPE[n.type][0]}<br>${n.type === "client" ? configOf(n) : esc(configOf(n))}</p><div class="load">${loadRow}</div>`;
+    el.setAttribute("aria-label", `${n.id}, ${TYPE[n.type][0]}, ${n.type === "client" ? "traffic source" : res.status === "down" ? "down" : `load ${loadPct(shown)}`}`);
+    el.onclick = (ev) => { ev.stopPropagation(); state.selected = state.selected === n.id ? null : n.id; render(); };
+    stage.appendChild(el);
+
+    // Worked load under the component; red when requests are dropped.
+    const lines = workedLines(n, res);
+    place(stage, `worked ${tone}`, x, y + 128, lines.map(txt).join("<br>"));
+
+    // Blue pen: proposed fixes (preview) or what the fixes changed.
+    let pen = null;
+    const intactRec = get(state.design, "none").result.nodes[n.id].recommendation;
+    if (state.design === "drawn" && state.preview && intactRec) pen = [`→ ${recWhat(intactRec)}`, delta(intactRec.monthlyCostDeltaUsd)];
+    if (state.design === "scaled") { const c = changeOf(drawn.nodes.find((d) => d.id === n.id), n); if (c) pen = [`changed: ${c}`]; }
+    if (pen) place(stage, "penline", x, y + 128 + lines.length * 16 + 4, pen.map(txt).join("<br>"));
+
+    // Single point of failure: ruled bracket above the component, from the intact design.
+    const spof = intactSpofs.find((s) => s.nodeId === n.id);
+    if (spof) {
+      const confirmed = state.kill === n.id && r.overall.successCombined < 1;
+      const a = place(stage, `spof ${confirmed ? "confirmed" : ""}`, x, y - 34,
+        confirmed ? "Single point of failure: confirmed" : spof.part === "primary" ? "Single point of failure (primary)" : "Single point of failure");
+      a.style.width = `${w}px`;
+    }
+  }
+
+  if (state.kill !== "none") {
+    const f = document.createElement("div");
+    f.className = "failure";
+    f.innerHTML = `<p>Simulating a failure: <b>${killLabel(state.kill)} is down</b>. ${share(r.overall.successCombined)} of requests succeed.</p><button type="button" class="btn plain" id="restoreAll">Restore</button>`;
+    pad.insertBefore(f, stage);
+    f.querySelector("#restoreAll").onclick = (ev) => { ev.stopPropagation(); state.kill = "none"; render(); };
+  }
+  fit();
+}
+
+function recWhat(rec) {
+  if (rec.kind === "instances") return `${rec.needed} instances`;
+  if (rec.size.needed === null) return "needs write sharding (not modelled)";
+  return `${SIZE[rec.size.needed]}${rec.replicas.needed ? ` + ${rec.replicas.needed} replicas` : ", no replicas"}`;
+}
+function changeOf(before, after) {
+  if (!before || after.type === "client") return null;
+  if (after.type === "sql") {
+    const parts = [];
+    if (before.params.size !== after.params.size) parts.push(`${SIZE[before.params.size]} → ${SIZE[after.params.size]}`);
+    if (before.params.readReplicas !== after.params.readReplicas) parts.push(`${before.params.readReplicas} → ${after.params.readReplicas} replicas`);
+    return parts.join(", ") || null;
+  }
+  return before.params.instances !== after.params.instances ? `${before.params.instances} → ${after.params.instances} instances` : null;
+}
+
+/** 1:1 whenever it fits; the stage origin snaps to the 20px grid. Scales down only on a pad that is genuinely too small. */
+function fit() {
+  const pad = document.getElementById("pad"), stage = document.getElementById("stage"), L = layout();
+  if (narrow.matches) { stage.style.left = stage.style.top = ""; stage.style.transform = ""; stage.style.zoom = Math.min(1, pad.clientWidth / L.w); return; }
+  stage.style.zoom = "";
+  const s = Math.min(1, (pad.clientWidth - 20) / L.w, (pad.clientHeight - 80) / L.h);
+  const snap = (v) => Math.max(0, Math.floor(v / 20) * 20);
+  stage.style.left = `${snap((pad.clientWidth - L.w * s) / 2)}px`;
+  stage.style.top = `${snap((pad.clientHeight - 60 - L.h * s) / 2)}px`;
+  stage.style.transform = s < 1 ? `scale(${s})` : "";
+}
+
+/** One fix row; tied identical fixes (e.g. three API servers) share a row. */
+function fixItem(n, rec, ids = [n.id]) {
+  const res = get(state.design, "none").result.nodes[n.id];
+  const d = res.potential.demand, D = total(d), k = ids.length;
+  let why;
+  if (rec.kind === "instances") why = `<span class="fig">round up (${num(D)} ÷ ${num(capacityOf(n) / n.params.instances * TARGET)}) = ${rec.needed}</span>${k > 1 ? ` instances each` : ""}`;
+  else why = `Cheapest size for <span class="fig">${num(d.reads)}</span> reads and <span class="fig">${num(d.writes)}</span> writes/s at the 70% target.`;
+  if (res.offeredLoad !== null && res.potential.offeredLoad !== null && res.potential.offeredLoad > res.offeredLoad + 1e-9)
+    why += ` Now <span class="fig">${loadPct(res.offeredLoad)}</span>; <span class="fig">${loadPct(res.potential.offeredLoad)}</span> once the parts before it are fixed.`;
+  if (k > 1 && rec.monthlyCostDeltaUsd !== null) why += ` <span class="fig">${delta(rec.monthlyCostDeltaUsd)}</span> each.`;
+  const cost = rec.monthlyCostDeltaUsd === null ? null : rec.monthlyCostDeltaUsd * k;
+  return `<div class="fix" tabindex="0" data-node="${n.id}"><div class="top"><span class="what">${span(ids)}: ${recWhat(rec)}${k > 1 ? " each" : ""}</span><span class="delta">${delta(cost)}</span></div><span class="why">${why}</span></div>`;
+}
+
+function renderOverview(model, r) {
+  const [verdict, working] = verdictAndWorking(model, r);
+  const intact = get(state.design, "none").result;
+  const recNodes = model.nodes.filter((n) => intact.nodes[n.id].recommendation);
+  const groups = [];
+  for (const n of recNodes) {
+    const rec = intact.nodes[n.id].recommendation;
+    const g = groups.find((g) => rec.kind === "instances" && g.rec.kind === "instances" && g.n.type === n.type && g.rec.needed === rec.needed
+      && g.rec.monthlyCostDeltaUsd === rec.monthlyCostDeltaUsd && total(intact.nodes[g.n.id].potential.demand) === total(intact.nodes[n.id].potential.demand));
+    g ? g.ids.push(n.id) : groups.push({ n, rec, ids: [n.id] });
+  }
+  const recSum = recNodes.reduce((s, n) => s + (intact.nodes[n.id].recommendation.monthlyCostDeltaUsd ?? 0), 0);
+  const killNote = state.kill !== "none" ? " (intact design)" : "";
+  const spofs = intact.spofs;
+  const issues = [...r.notices, ...r.warnings];
+  let compare = "";
+  if (state.design === "scaled") {
+    const before = get("drawn").result;
+    const changed = model.nodes.map((n) => [n.id, changeOf(get("drawn").model.nodes.find((d) => d.id === n.id), n)]).filter(([, c]) => c);
+    compare = `<h2>What the fixes changed</h2>
+      <table class="compare"><tbody>
+        <tr><td>Requests succeeding</td><td>${txt(`${share(before.overall.successCombined)} → ${share(r.overall.successCombined)}`)}</td></tr>
+        <tr><td>Monthly cost</td><td>${txt(`${usd(before.cost.monthlyUsd)} → ${usd(r.cost.monthlyUsd)}`)}</td></tr>
+        ${changed.map(([id, c]) => `<tr><td>${id}</td><td class="pen">${txt(c)}</td></tr>`).join("")}
+      </tbody></table>`;
+  }
+  const panel = document.getElementById("panel");
+  panel.innerHTML = `
+    <p class="verdict">${esc(verdict)}</p>
+    ${working.length ? `<div class="working" aria-label="Working">${working.map(txt).join("<br>")}</div>` : ""}
+    ${r.overall.unreliable && r.overall.successCombined > 0 ? `<p class="aside-note">No latency figure: a saturated component's queue keeps growing, so there is no stable average.</p>` : ""}
+    ${compare}
+    <h2>Fix it: capacity${killNote}</h2>
+    ${groups.length ? groups.map((g) => fixItem(g.n, g.rec, g.ids)).join("") : `<p class="empty">No capacity change needed: every component is at or under the 70% target.</p>`}
+    <h2>Resilience${killNote}</h2>
+    ${spofs.length ? spofs.map((s) => `<div class="fix" tabindex="0" data-node="${s.nodeId}"><div class="top"><span class="what">${s.nodeId}${s.part === "primary" ? " primary" : ""}: single point of failure</span></div>
+      <span class="why">${s.part === "primary" ? "One primary takes every write. Failover is not modelled yet." : "Runs as one copy. Run two or more so one can fail."} If it fails, ${[...new Set(s.affected.map((a) => a.class))].join(" and ")} stop.</span></div>`).join("")
+      : `<p class="empty">No single points of failure: every component has a second copy.</p>`}
+    <h2>Monthly cost</h2>
+    <p class="fig">${usd(r.cost.monthlyUsd)}/mo</p>
+    <p class="why"><span class="fig">${model.nodes.filter((n) => r.nodes[n.id].monthlyCostUsd > 0).map((n) => `${n.id} ${usd(r.nodes[n.id].monthlyCostUsd)}`).join(" + ")}</span></p>
+    ${issues.length ? `<h2>Also check</h2>${issues.map((i) => `<p class="why">${esc(i.message)}</p>`).join("")}` : ""}
+    <div class="actions">${state.design === "drawn"
+        ? (recNodes.length ? `<p class="why" style="width:100%"><span class="fig">${txt(`${usd(r.cost.monthlyUsd)}/mo now → ${usd(r.cost.monthlyUsd + recSum)}/mo`)}</span> with the fixes</p><button type="button" class="btn primary" id="apply">Apply fixes (${delta(recSum)})</button><button type="button" class="btn secondary" id="preview" aria-pressed="${state.preview}">${state.preview ? "Hide preview" : "Preview on canvas"}</button>` : "")
+        : `<button type="button" class="btn plain" id="unapply">Back to the design as drawn</button>`}</div>`;
+  document.getElementById("live").textContent = verdict;
+  panel.querySelectorAll("[data-node]").forEach((el) => {
+    const open = () => { state.selected = el.dataset.node; render(); };
+    el.onclick = open; el.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } };
+  });
+  const on = (id, fn) => { const b = document.getElementById(id); if (b) b.onclick = fn; };
+  on("apply", () => { state.design = "scaled"; state.preview = false; render(); });
+  on("preview", () => { state.preview = !state.preview; render(); });
+  on("unapply", () => { state.design = "drawn"; render(); });
+}
+
+function killedStory(model, r, id) {
+  if (id === "lb") return "lb is down. Every request reaching it fails fast, and nothing takes its place.";
+  if (id === "db") {
+    const R = model.nodes.find((n) => n.id === "db").params.readReplicas;
+    return R ? `The db primary is down. Writes fail; reads continue through the ${R} replicas, which now get no new writes, so they may be stale.` : "The db primary is down and there are no replicas, so every database request fails.";
+  }
+  const others = model.edges.filter((e) => e.source === "lb" && e.target !== id).map((e) => `${e.target} ${num(total(r.edges[e.id].traffic))}`);
+  return others.length ? `${id} is down. The load balancer's health check removed it; the others now take ${others.join(" and ")} req/s.` : `${id} is down and nothing takes its place.`;
+}
+
+function renderNode(model, r, id) {
+  const n = model.nodes.find((x) => x.id === id), res = r.nodes[id], lat = res.latency;
+  const killedHere = state.kill === id;
+  const rec = get(state.design, "none").result.nodes[id].recommendation;
+  const panel = document.getElementById("panel");
+  const kill = n.type === "client" ? "" : KILLABLE[id]
+    ? `<button type="button" class="btn ${killedHere ? "plain" : "danger"}" id="killBtn">${killedHere ? "Restore" : n.type === "sql" ? "Fail the primary" : `Fail ${id}`}</button>`
+    : `<button type="button" class="btn danger" disabled>Fail ${id}</button><p class="why">Only api1, lb and the db primary have precomputed failures in this mockup.</p>`;
+  let body;
+  if (n.type === "client") {
+    const c = r.clients.client;
+    body = `<dl><dt>Users</dt><dd>${num(USERS[state.users])}</dd><dt>Requests sent</dt><dd>${num(c.demand.reads)} reads + ${num(c.demand.writes)} writes/s</dd>
+      <dt>Succeed</dt><dd>${share(c.successCombined)}</dd><dt>Latency</dt><dd>${c.successCombined === 0 ? "n/a" : r.overall.unreliable ? "unbounded" : ms(c.latencyCombinedMs)}</dd></dl>`;
+  } else if (res.status === "down" || (killedHere && n.type === "sql")) {
+    body = `<p class="story">${esc(killedStory(model, r, id))}</p>`;
+  } else {
+    const wait = lat.saturated ? "unbounded (saturated)" : ms(lat.meanMs);
+    const tails = lat.percentileStatus === "stable" ? `${ms(lat.p50Ms)} / ${ms(lat.p95Ms)}` : "not stable";
+    body = `<div class="working">${workedLines(n, res).map(txt).join("<br>")}</div>
+      <h2>Traffic</h2>
+      <dl><dt>Arriving</dt><dd>${num(res.offered.reads)} reads + ${num(res.offered.writes)} writes/s</dd>
+        <dt>Handled</dt><dd>${num(res.accepted.reads)} + ${num(res.accepted.writes)}</dd>
+        <dt>Dropped</dt><dd class="${res.dropFraction > 0 ? "hot" : ""}">${share(res.dropFraction)}</dd>
+        <dt>If everything upstream kept up</dt><dd>${loadPct(res.potential.offeredLoad)}</dd></dl>
+      <h2>Time</h2>
+      <dl><dt>Each request waits here</dt><dd>${wait}</dd><dt>Typical / slow (p50 / p95)</dt><dd>${tails}</dd>
+        <dt>From here to the end</dt><dd>${lat.unreliable?.reads ? "unbounded" : ms(lat.endToEndMs.reads)}</dd></dl>`;
+  }
+  panel.innerHTML = `
+    <button type="button" class="back" id="back"><svg class="arr back" viewBox="0 0 14 8" aria-hidden="true"><path d="M0 4h13M10 1l3 3-3 3"/></svg> Overview</button>
+    <p class="verdict">${id}</p>
+    <p class="subtitle">${TYPE[n.type][0]} · ${configOf(n)}</p>
+    ${body}
+    ${n.type === "client" ? "" : `<h2>Fix it</h2>${rec ? fixItem(n, rec) : `<p class="empty">No change needed at 70% target load.</p>`}
+    <h2>Monthly cost</h2><p class="fig">${usd(res.monthlyCostUsd)}/mo</p>`}
+    <div class="actions">${kill}</div>`;
+  document.getElementById("live").textContent = `${id} selected`;
+  document.getElementById("back").onclick = () => { state.selected = null; render(); };
+  const kb = document.getElementById("killBtn");
+  if (kb) kb.onclick = () => { state.kill = killedHere ? "none" : id; render(); };
+}
+
+// ---- wiring ----
+document.querySelectorAll("[data-design]").forEach((b) => (b.onclick = () => { state.design = b.dataset.design; state.preview = false; render(); }));
+document.getElementById("users").oninput = (e) => { state.users = Number(e.target.value); render(); };
+document.getElementById("kill").onchange = (e) => { state.kill = e.target.value; render(); };
+document.getElementById("pad").onclick = (e) => { if (e.target.closest(".failure")) return; if (state.selected) { state.selected = null; render(); } };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (state.selected || state.preview)) { state.selected = null; state.preview = false; render(); } });
+window.onresize = fit;
+narrow.addEventListener("change", render);
+// Deep links for review captures, e.g. #kill=api1 or #preview=1&users=2
+const h = new URLSearchParams(location.hash.slice(1));
+if (h.has("design")) state.design = h.get("design");
+if (h.has("users")) state.users = Number(h.get("users"));
+if (h.has("kill")) state.kill = h.get("kill");
+if (h.has("preview")) state.preview = true;
+render();
+</script>
+</body>
+</html>
