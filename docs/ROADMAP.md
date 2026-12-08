@@ -101,5 +101,24 @@ Order agreed with the user: templates first (they are the golden graphs and revi
   - Opening a link (user decision): if the pad already has a design, confirm before replacing it; the shared design opens read-only (D24b), and the reader can switch read-only off to edit their copy.
   - Accept: encode/decode round-trip and rejection tests; typecheck clean; checked in the browser: copy link, open in a fresh tab, confirmation when a design exists, broken link lists its problems.
 
+## Phase 4: Build and LLM help
+Order agreed with the user: make the production build work first (the LLM route is the first server code), then the LLM review, then the generator. Guided scenarios move to Phase 5.
+- **M19:** Production build and hardening (no new decision unless the build forces one).
+  - `npm run build` passes and `npm start` serves the app; fix whatever the build finds (server/client boundaries, browser-only APIs during prerender).
+  - Autosave survives `localStorage` being full or disabled: the write failure is reported once in the problem banner instead of throwing.
+  - A killed node's panel stops describing traffic it doesn't get ("Each request spends here", "Dropped 100%" of 0), test first in `describe.ts`.
+  - Accept: build output shown; tests green; typecheck clean; benchmark unchanged; the built app checked in the browser.
+- **M20:** LLM review (D28, recorded at the start of M20).
+  - A Next.js route (`app/api/review/route.ts`) receives the design, validates it like an import, and runs `analyze()` and `review()` on the server itself, so the prompt uses numbers the server computed, not ones the browser sent.
+  - Model from one config value (SPEC: Claude Sonnet 5.5). The answer is structured JSON; a validator drops any point that names a component not in the design or a figure the engine didn't report, and the page lists what was dropped (user decision). It may not contradict the rule findings or the SPOF list.
+  - Abuse protection (SPEC): per-IP limit (~10 reviews/day), a global daily spend cap, and a cache by design hash. Kept in memory behind a small store interface for now (user decision), so a database can replace it later; safe on a single server only.
+  - The API client is injected: tests use a fake and need no key; the browser check uses `ANTHROPIC_API_KEY` from `.env.local` (user decision). The key never reaches the browser.
+  - "Ask for a review" in the results panel, below the rule findings, with loading, limit-reached and failure states.
+  - Accept: prompt-building, validation, hashing, limit and cap tests (fake clock, fake client) written first; typecheck clean; build passes; one real review checked in the browser.
+- **M21:** LLM generator (D29, recorded at the start of M21).
+  - Describe an app in a sentence or two; the model returns a D23 document that goes through `parseDocument`, is laid out, and opens on the pad after the usual confirmation. An answer that doesn't parse lists its problems and changes nothing.
+  - Same route protections, store and injected client as M20.
+  - Accept: tests for the output schema, the rejection paths and the layout, with a fake client; typecheck clean; build passes; one real generation checked in the browser.
+
 ## Later
-- LLM review (rate-limited server route) → LLM advisor/generator → guided scenarios → Learn page → auth → v2 engine features (retries, time-based simulation, multi-region, TTL, failover).
+- Phase 5: guided scenarios → Learn page → auth and cloud saves (Supabase; the M20 limit store moves to Postgres) → v2 engine features (retries, time-based simulation, multi-region, TTL, failover).
