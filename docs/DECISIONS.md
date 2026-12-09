@@ -1063,3 +1063,38 @@ Everything else **loads**, including designs that analysis reports as invalid fo
 ### Tests
 - Round-trip: each template encodes and decodes to the same document `parseDocument` gives; the payload uses only the base64url alphabet; it is shorter than the JSON.
 - `BAD_LINK` for invalid characters and for valid base64url that isn't deflate data; `NOT_JSON` and `UNSUPPORTED_VERSION` for well-encoded bad documents; `TOO_LARGE` for an over-long payload (refused before decoding) and for a small payload that expands past 1 MB; encoding refuses a document whose payload would pass the limit.
+
+## D28 — Scenarios and goal checks
+
+**Status:** Accepted (user decisions at the Phase 5 plan; details M20)
+
+### (a) Scenario
+- `{ id, title, kind: "guided" | "challenge", brief, start, solution, steps }`. `start` and `solution` are D23 documents, loaded through `parseDocument` like a template (D25a). Each step is `{ title, instruction, goals, hints }`.
+- A challenge has exactly one step. Every step has at least one goal and at least one hint. A scenario that breaks these rules, or whose documents don't parse, is invalid content: `validateScenario` lists every problem (tests run it on every scenario that ships).
+- A step is done when every one of its goals passes. Moving between steps, hints and the solution are the player's job (M21).
+
+### (b) Goals (closed set)
+A goal never uses the pad's current user count or failures. Before checking, every `killed` and `primaryKilled` flag is removed, `totalUsers` is set to the goal's `users`, and only the goal's `kill` list (whole nodes, D9a) is applied. So a student can't pass by moving the slider or killing things.
+
+| Check | Fields | Passes when |
+|---|---|---|
+| `success` | `users`, `atLeast` (whole percent), `kill?` (node ids) | the overall share succeeding, floored to a whole percent as displayed, is ≥ `atLeast` |
+| `cost` | `atMost` (USD/month) | the monthly cost is ≤ `atMost` (cost doesn't depend on users or kills, D9, D20) |
+| `noSpof` | `users` | the SPOF list (D10c) is empty |
+| `noBacklog` | `users` | there is no `QUEUE_BACKLOG` warning (D15b) |
+| `uses` | `type` (component type) | the design has at least one component of that type (no analysis) |
+
+- A goal that needs analysis fails, saying why, when the design is invalid ("The design has errors to fix first."), when no requests are made (`success`: null), or when a `kill` id isn't in the design ("api9 isn't in the design.").
+- Flooring before comparing means the sentence and the tick always agree: 13/15 = 86.67% shows "86%" and passes `atLeast: 86`, fails `atLeast: 87`.
+- Each goal has a fixed sentence saying what is asked, and each check returns a sentence with the real numbers, formatted as in the results panel.
+
+### (c) Golden checks (hand-calculated from D25c and D1–D10)
+- Monolith: `success` 6,000 users at least 99 ⇒ fails, "83% succeed at 6,000 users" (5/6). At 4,000 users: 400 req/s, api1 80%, db1 40%, nothing dropped ⇒ 100%, passes.
+- 3-tier at 12,000: 13/15 ⇒ passes `atLeast` 86, fails 87.
+- 3-tier with api1 killed at 9,000 users: 900 req/s (720 r / 180 w); lb1 sends everything to api2 and api3, 450 each ÷ 500 = 90%; db1 primary 180 ÷ 1,000; replicas 720 + 180 = 900 ÷ 1,000 = 90% ⇒ 100% succeed, passes `atLeast` 99. Killing `api9` fails: not in the design.
+- Monolith `cost`: $300 ⇒ passes `atMost` 300, fails 299.
+- Monolith `noSpof` at 6,000: api1 (one instance) and db1's primary are SPOFs ⇒ fails, naming both. Passes: client1 → lb1 (2 × M) → api1, api2 (1 × M each) → nosql1 (2 × M) at 1,000 users: killing either API leaves the other (D9b), and lb1 and nosql1 have two instances, so no candidate.
+- Async `noBacklog` at 6,000: worker1 gets 120 msg/s and handles 100 ⇒ fails, "worker1's backlog grows by 20 msg/s". At 4,000: 80 msg/s ÷ 100 ⇒ passes.
+- `uses` cache: 3-tier fails ("There is no cache in the design."); Read-heavy passes (cache1).
+- A pad with users and kills of its own grades exactly as the clean design: the 3-tier at 2,000 users with api1 and db1 killed still gives 86% at 12,000.
+
