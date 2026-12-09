@@ -864,3 +864,4 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - `npm test`: 419 passed, 30 files. `npm run typecheck`: clean. `npm run build`: passes. `npm run bench`: median 66.8 ms.
 - Not verified: nothing in the browser (no UI yet); grading speed on large designs (each analysed goal is one `analyze()` run; scenario designs are small).
 - Noticed, not changed: D27c says the Share button shows "Link copied"; the button says "Copied".
+- **After M20 (user decision):** D27c now says the Share button shows "Copied", matching the button; the code is unchanged.

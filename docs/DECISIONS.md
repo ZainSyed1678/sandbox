@@ -1058,7 +1058,7 @@ Everything else **loads**, including designs that analysis reports as invalid fo
 - Decoding problems: `BAD_LINK` (not base64url, or not deflate data) and `TOO_LARGE`; then `parseDocument`'s own codes (`NOT_JSON`, `UNSUPPORTED_VERSION`, schema codes).
 
 ### (c) Creating
-- **Share link** in the top bar encodes the current design, copies the link to the clipboard and says "Link copied". If the clipboard is refused, the link is shown to copy by hand.
+- **Share link** in the top bar encodes the current design, copies the link to the clipboard and says "Copied" (user decision after M20: short enough for the top bar). If the clipboard is refused, the link is shown to copy by hand.
 
 ### Tests
 - Round-trip: each template encodes and decodes to the same document `parseDocument` gives; the payload uses only the base64url alphabet; it is shorter than the JSON.
