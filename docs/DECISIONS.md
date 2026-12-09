@@ -1106,3 +1106,18 @@ A goal never uses the pad's current user count or failures. Before checking, eve
 - **Leaving:** **Leave scenario** ends it and keeps the pad as it is. Opening a template, importing, opening a share link or starting a new design also ends it.
 - **Progress:** `localStorage` key `sds:scenario` holds the active scenario (id, step, hints shown, the kept design while comparing) and the finished ids. It is read leniently: an unknown scenario id, a step out of range or a malformed field drops that part. A refused write is reported once, as D23c. Finished scenarios show a ✓ in the menu.
 
+### (e) Shipped scenarios (M22; hand-calculated from D1–D5, D15, D20 and the registry)
+Every client is 6 requests a minute per user, 80% reads: `users ÷ 10` req/s. Medium capacities: API 500, SQL 1,000 (large 2,000), worker 100, cache 50,000, LB 10,000. Each scenario's start fails its step(s); its solution passes every goal.
+
+- **First steps** (guided, 1,000 users; M21). Start: client1 alone, unconnected ⇒ unfinished. Solution: client1 → lb1 → api1, api2 (1 × M each). Step 1 (`uses` api; ≥ 99%): 100 ÷ 500 ⇒ 100%. Step 2 (≥ 95% with api1 down): api2 alone 100 ÷ 500 ⇒ 100%.
+- **Scale the monolith** (challenge; M21). Start: the Monolith template, 83% at 6,000 (D28c), $300. Solution: api1 2 × M: 600 ÷ 1,000; db1 600 ÷ 1,000 ⇒ 100%; $400 ≤ $800.
+- **Too many readers** (guided). Start: client1 → api1 (5 × M) → db1 (M, no replicas), 20,000 users.
+  - Step 1 (`uses` cache; ≥ 99% at 20,000): start 2,000 req/s; api1 2,000 ÷ 2,500; db1 2,000 ÷ 1,000 drops half ⇒ **50%**, and no cache.
+  - Step 2 (≥ 99% at 40,000): 4,000 req/s (3,200 r / 800 w).
+  - Solution: api1 (10 × M) → cache1 (M, hit 0.8, carries reads) → db1 (large, carries reads, the miss edge); api1 → db1 (carries writes). At 20,000: api1 2,000 ÷ 5,000; cache1 1,600; misses 320; db1 320 + 400 = 720 ÷ 2,000 ⇒ 100%. At 40,000: api1 4,000 ÷ 5,000; cache1 3,200; misses 640; db1 640 + 800 = 1,440 ÷ 2,000 ⇒ 100%.
+- **Cut the bill** (challenge, 3,000 users = 300 req/s). Goals: ≥ 99% at 3,000 with api1 down; at most $500.
+  - Start: client1 → lb1 (1 × M) → api1, api2, api3 (1 × L each) → db1 (L, 2 replicas). With api1 down: api2 and api3 take 150 each ÷ 1,000; db1 primary 60 writes, replicas 240 + 2 × 60 = 360 ÷ 4,000 ⇒ 100%, passes. Cost $40 + 3 × $200 + 3 × $400 = **$1,840**, fails.
+  - Solution: lb1 (1 × M) → api1, api2 (1 × M each) → db1 (M, no replicas). With api1 down: api2 300 ÷ 500; db1 300 ÷ 1,000 ⇒ 100%. Cost $40 + $200 + $200 = **$440**.
+- **The backlog that never drains** (challenge, 9,000 users = 900 req/s: 720 r / 180 w). Start: the Async template at 9,000 users. Goals: no backlog at 9,000; ≥ 99% at 9,000; at most $700.
+  - Start: worker1 gets 180 msg/s and handles 100 ⇒ fails, "worker1's backlog grows by 80 msg/s." Users still succeed (D15b): api1 900 ÷ 1,000, queue1 180, db1 720 + 100 = 820 ÷ 1,000 ⇒ 100%. Cost $200 + $60 + $100 + $200 = $560.
+  - Solution: worker1 at 2 × M (200 msg/s): no backlog; db1 720 + 180 = 900 ÷ 1,000 ⇒ 100%; cost **$660**.

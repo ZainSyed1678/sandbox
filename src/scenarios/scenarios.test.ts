@@ -175,6 +175,71 @@ describe("M21 sample scenarios (start fails, solution passes; hand-calculated)",
   });
 });
 
+describe("M22 scenarios (D28e, hand-calculated)", () => {
+  const model = (d: unknown) => {
+    const parsed = parseDocument(JSON.stringify(d));
+    if (!parsed.ok) throw new Error("did not parse");
+    return parsed.doc.model;
+  };
+  const find = async (id: string) => {
+    const s = (await import("./index")).SCENARIOS.find((x) => x.id === id);
+    if (!s) throw new Error(`no scenario ${id}`);
+    return s;
+  };
+  it("five scenarios ship, both kinds, in menu order", async () => {
+    const { SCENARIOS } = await import("./index");
+    expect(SCENARIOS.map((s) => [s.id, s.kind])).toEqual([
+      ["first-steps", "guided"],
+      ["scale-monolith", "challenge"],
+      ["too-many-readers", "guided"],
+      ["cut-the-bill", "challenge"],
+      ["backlog", "challenge"],
+    ]);
+  });
+  it("Too many readers: start 50% at 20,000 with no cache; solution 100% at 20,000 and 40,000", async () => {
+    const s = await find("too-many-readers");
+    const [one, two] = [s.steps[0]!, s.steps[1]!];
+    expect(gradeStep(model(s.start), one).results).toEqual([
+      { goal: "The design has a cache", pass: false, detail: "There is no cache in the design." },
+      { goal: "At least 99% of requests succeed at 20,000 users", pass: false, detail: "50% succeed at 20,000 users." },
+    ]);
+    expect(gradeStep(model(s.start), two).done).toBe(false);
+    expect(gradeStep(model(s.solution), one).results.map((r) => [r.pass, r.detail])).toEqual([
+      [true, "cache1 is a cache."],
+      [true, "100% succeed at 20,000 users."],
+    ]);
+    expect(gradeStep(model(s.solution), two).results).toEqual([
+      { goal: "At least 99% of requests succeed at 40,000 users", pass: true, detail: "100% succeed at 40,000 users." },
+    ]);
+  });
+  it("Cut the bill: start survives api1 down but costs $1,840; solution $440", async () => {
+    const s = await find("cut-the-bill");
+    const step = s.steps[0]!;
+    expect(gradeStep(model(s.start), step).results.map((r) => [r.pass, r.detail])).toEqual([
+      [true, "100% succeed at 3,000 users with api1 down."],
+      [false, "It costs $1,840 a month."],
+    ]);
+    expect(gradeStep(model(s.solution), step).results).toEqual([
+      { goal: "At least 99% of requests succeed at 3,000 users with api1 down", pass: true, detail: "100% succeed at 3,000 users with api1 down." },
+      { goal: "Costs at most $500 a month", pass: true, detail: "It costs $440 a month." },
+    ]);
+  });
+  it("The backlog that never drains: start backlog 80 msg/s (users still 100%, $560); solution worker1 2 × M, $660", async () => {
+    const s = await find("backlog");
+    const step = s.steps[0]!;
+    expect(gradeStep(model(s.start), step).results.map((r) => [r.pass, r.detail])).toEqual([
+      [false, "worker1's backlog grows by 80 msg/s."],
+      [true, "100% succeed at 9,000 users."],
+      [true, "It costs $560 a month."],
+    ]);
+    expect(gradeStep(model(s.solution), step).results).toEqual([
+      { goal: "No queue backlog grows at 9,000 users", pass: true, detail: "Every queue's consumers keep up." },
+      { goal: "At least 99% of requests succeed at 9,000 users", pass: true, detail: "100% succeed at 9,000 users." },
+      { goal: "Costs at most $700 a month", pass: true, detail: "It costs $660 a month." },
+    ]);
+  });
+});
+
 describe("D28b unfinished designs (found in the M21 browser check)", () => {
   it("an API server that client1 isn't connected to doesn't count: the result is incomplete", () => {
     const m: Model = {

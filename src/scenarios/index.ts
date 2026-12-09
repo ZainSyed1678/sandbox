@@ -1,10 +1,11 @@
 // D28: the scenarios that ship. Documents are D23 saved documents, untrusted until parsed (like templates, D25a).
+import asyncTemplate from "../templates/async.json";
 import monolith from "../templates/monolith.json";
 import type { Scenario } from "./scenarios";
 
 const M = (instances: number) => ({ instances, size: "M" });
 const client = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };
-const edge = (source: string, target: string) => ({ id: `${source}->${target}`, source, target, ratio: 1, carries: "both" });
+const edge = (source: string, target: string, carries = "both") => ({ id: `${source}->${target}`, source, target, ratio: 1, carries });
 const settings = (totalUsers: number) => ({ totalUsers, hopMs: 1, fastFailMs: 1 });
 const layout = (positions: Record<string, { x: number; y: number }>) => ({ positions, viewport: null, notes: [], readOnly: false });
 
@@ -65,4 +66,124 @@ const scaleMonolith: Scenario = {
   ],
 };
 
-export const SCENARIOS: Scenario[] = [firstSteps, scaleMonolith];
+const sql = (size: string, readReplicas: number) => ({ size, readReplicas, replicationCost: 1 });
+
+/** D28e: reads swamp a database with no cache; then the traffic doubles. */
+const tooManyReaders: Scenario = {
+  id: "too-many-readers",
+  title: "Too many readers",
+  kind: "guided",
+  brief: "20,000 users, mostly reading. Every read goes to the database, and half the requests fail.",
+  start: {
+    version: 1,
+    model: {
+      settings: settings(20000),
+      nodes: [client, { id: "api1", type: "api", params: M(5) }, { id: "db1", type: "sql", params: sql("M", 0) }],
+      edges: [edge("client1", "api1"), edge("api1", "db1")],
+    },
+    layout: layout({ client1: { x: 0, y: 200 }, api1: { x: 260, y: 200 }, db1: { x: 780, y: 200 } }),
+  },
+  solution: {
+    version: 1,
+    model: {
+      settings: settings(40000),
+      nodes: [
+        client,
+        { id: "api1", type: "api", params: M(10) },
+        { id: "cache1", type: "cache", params: { ...M(1), hitRate: 0.8 } },
+        { id: "db1", type: "sql", params: sql("L", 0) },
+      ],
+      edges: [edge("client1", "api1"), edge("api1", "cache1", "reads"), edge("api1", "db1", "writes"), edge("cache1", "db1", "reads")],
+    },
+    layout: layout({ client1: { x: 0, y: 200 }, api1: { x: 260, y: 200 }, cache1: { x: 520, y: 60 }, db1: { x: 780, y: 200 } }),
+  },
+  steps: [
+    {
+      title: "Cache the reads",
+      instruction: "Put a cache in front of the database so at least 99% of requests succeed at 20,000 users.",
+      goals: [{ kind: "uses", type: "cache" }, { kind: "success", users: 20000, atLeast: 99 }],
+      hints: [
+        "Select db1: it gets 2,000 req/s and handles 1,000. 1,600 of them are reads.",
+        "Add a cache. Connect api1 → cache1 carrying reads, cache1 → db1 carrying reads (the misses), and set api1 → db1 to carry writes only.",
+      ],
+    },
+    {
+      title: "Twice the readers",
+      instruction: "The audience doubles. Keep at least 99% of requests succeeding at 40,000 users.",
+      goals: [{ kind: "success", users: 40000, atLeast: 99 }],
+      hints: [
+        "At 40,000 users api1 gets 4,000 req/s: give it enough instances (500 each).",
+        "db1 still gets 640 misses and 800 writes, 1,440 req/s. A large database handles 2,000.",
+      ],
+    },
+  ],
+};
+
+/** D28e: an over-built design; keep it surviving a crash for much less. */
+const cutTheBill: Scenario = {
+  id: "cut-the-bill",
+  title: "Cut the bill",
+  kind: "challenge",
+  brief: "3,000 users on a design built for far more. It costs $1,840 a month. Keep it surviving a crash for at most $500.",
+  start: {
+    version: 1,
+    model: {
+      settings: settings(3000),
+      nodes: [
+        client,
+        { id: "lb1", type: "lb", params: M(1) },
+        ...["api1", "api2", "api3"].map((id) => ({ id, type: "api", params: { instances: 1, size: "L" } })),
+        { id: "db1", type: "sql", params: sql("L", 2) },
+      ],
+      edges: [edge("client1", "lb1"), ...["api1", "api2", "api3"].flatMap((id) => [edge("lb1", id), edge(id, "db1")])],
+    },
+    layout: layout({ client1: { x: 0, y: 200 }, lb1: { x: 260, y: 200 }, api1: { x: 520, y: 40 }, api2: { x: 520, y: 200 }, api3: { x: 520, y: 360 }, db1: { x: 780, y: 200 } }),
+  },
+  solution: {
+    version: 1,
+    model: {
+      settings: settings(3000),
+      nodes: [client, { id: "lb1", type: "lb", params: M(1) }, { id: "api1", type: "api", params: M(1) }, { id: "api2", type: "api", params: M(1) }, { id: "db1", type: "sql", params: sql("M", 0) }],
+      edges: [edge("client1", "lb1"), ...["api1", "api2"].flatMap((id) => [edge("lb1", id), edge(id, "db1")])],
+    },
+    layout: layout({ client1: { x: 0, y: 200 }, lb1: { x: 260, y: 200 }, api1: { x: 520, y: 80 }, api2: { x: 520, y: 320 }, db1: { x: 780, y: 200 } }),
+  },
+  steps: [
+    {
+      title: "Spend less",
+      instruction: "At least 99% of requests succeed at 3,000 users with api1 down, for at most $500 a month.",
+      goals: [{ kind: "success", users: 3000, atLeast: 99, kill: ["api1"] }, { kind: "cost", atMost: 500 }],
+      hints: [
+        "Monthly cost, at the bottom of the right-hand column, lists what each part costs. 300 req/s is small: look at what each part can handle.",
+        "Two medium API servers survive one crash (300 ÷ 500), and one medium database with no replicas handles 300 of its 1,000.",
+      ],
+    },
+  ],
+};
+
+/** D28e: the Async template at 9,000 users; the worker falls behind. */
+const backlog: Scenario = {
+  id: "backlog",
+  title: "The backlog that never drains",
+  kind: "challenge",
+  brief: "Every user's request succeeds, but the worker can't keep up: unprocessed jobs pile up forever. Fix it for at most $700 a month.",
+  start: { ...asyncTemplate, model: { ...asyncTemplate.model, settings: settings(9000) } },
+  solution: {
+    ...asyncTemplate,
+    model: {
+      ...asyncTemplate.model,
+      settings: settings(9000),
+      nodes: asyncTemplate.model.nodes.map((n) => (n.id === "worker1" ? { ...n, params: { ...n.params, instances: 2 } } : n)),
+    },
+  },
+  steps: [
+    {
+      title: "Drain the queue",
+      instruction: "No backlog at 9,000 users, at least 99% of requests succeeding, for at most $700 a month.",
+      goals: [{ kind: "noBacklog", users: 9000 }, { kind: "success", users: 9000, atLeast: 99 }, { kind: "cost", atMost: 700 }],
+      hints: ["Select worker1: 180 messages arrive each second and it handles 100.", "Give worker1 a second instance: 2 × 100 = 200 msg/s, for $100 more."],
+    },
+  ],
+};
+
+export const SCENARIOS: Scenario[] = [firstSteps, scaleMonolith, tooManyReaders, cutTheBill, backlog];
