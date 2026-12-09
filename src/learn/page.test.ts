@@ -50,7 +50,7 @@ describe("D29f sample lesson (Monolith, D29e numbers)", () => {
     for (const l of LESSONS) expect(validateLesson(l), l.id).toEqual([]);
     expect(new Set(LESSONS.map((l) => l.id)).size).toBe(LESSONS.length);
   });
-  it("Monolith: the three stops read with the engine's numbers", () => {
+  it("Monolith: the four stops read with the engine's numbers", () => {
     const l = LESSONS.find((x) => x.id === "monolith")!;
     const texts = l.stops.map((_, i) => {
       const pad = padAt(l, i);
@@ -61,6 +61,7 @@ describe("D29f sample lesson (Monolith, D29e numbers)", () => {
       ["4,000 users", "At 4,000 users the client sends 400 requests a second. api1 runs at 80% and db1 at 40%: 100% succeed, for $300 a month."],
       ["6,000 users", "At 6,000 users, 600 req/s reach api1, more than it can handle: it runs at 120% and drops the rest. db1 only sees 500 (50%). 83% succeed."],
       ["4,000 users, api1 down", "With api1 down, the 400 req/s that arrive have nowhere else to go: 0% succeed and db1 gets 0. A single server is a single point of failure."],
+      ["6,000 users", "Latency here is a queueing estimate, not a measurement, and there are no retries: a dropped request is simply lost. Real clients retry, which adds load just when a server is already full."],
     ]);
   });
 });

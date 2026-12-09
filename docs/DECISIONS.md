@@ -1166,3 +1166,34 @@ The static build has no server, so the lesson's document crosses pages in the br
 - **Walkthrough:** lesson title and summary, "Stop n of m", the stop's title, its filled text (D29b), its users and any failures in words ("4,000 users, api1 down"), **Back** and **Next** (Back disabled at stop 1, Next at the last). A stop whose model can't be analysed shows the D28b sentence instead of the text (validation keeps that out of shipped lessons).
 - **Open in the sandbox:** sends the lesson's document as written (its own users, no stop's kills), editable (D29d). If `sessionStorage` refuses the write, the walkthrough says so and stays on `/learn`. In the sandbox, a handoff that doesn't parse is reported in the problem banner and the pad is unchanged; declining the confirmation keeps the pad and drops the handoff.
 - **Sample content:** one lesson ships with M24 so the page can be checked: the Monolith, with the D29e stops. M25 adds the rest.
+
+### (g) Shipped lessons (M25; hand-calculated from D1–D5, D9, D15–D18, D20, D25c)
+Seven lessons, in this order: the four templates, then three classics the engine can model. Each ends with a stop on what the model leaves out (D8, D16, D15, D5d limits); that stop has no placeholders. Users are 6 requests a minute each, so `users ÷ 10` req/s. A client fans out (D1 rule 3): each connection carrying a class gets all of it, and a request succeeds only if every connection it uses does (D2). A SQL node's load is its busier pool.
+
+- **Monolith** (D29e) gains stop 4, the limits (queueing estimate, no retries).
+- **Classic 3-tier** (template).
+  - 9,000: 900 req/s (720 r / 180 w); lb1 900; each API 300 ÷ 500 = 60%; replicas 720 + 180 = 900 ÷ 1,000; 100%.
+  - 12,000 (D25c): db1 replica pool 1,200 ÷ 1,000 = 120%; APIs 80%; 13/15 ⇒ 86%.
+  - 9,000, api1 down (D28c): lb1 900 to api2 and api3, 450 each = 90%; 100%.
+  - Limits: no replication lag or stale reads; no failover (D16).
+- **Read-heavy** (template).
+  - 12,000 (D25c): cache1 960 reads; db1 192 + 240 = 432 (primary 24%, replicas 43.2% ⇒ 43%); storage1 96; 100%; $965.
+  - 20,000: 2,000 req/s (1,600 r / 400 w); each API 666.7 ÷ 500 = 133%, d = ¼ ⇒ reads and writes ¾ each (CDN path 1) ⇒ 75%. Shown "667", "133%".
+  - 12,000, cache1 down: reads on the API path fail (a dead cache doesn't fall back, D18), so client reads = 0 × 1; writes 1 ⇒ 240 ÷ 1,200 = 20%.
+- **Async processing** (template).
+  - 4,000: 400 req/s (320 r / 80 w); queue1 80; worker1 80 ÷ 100 = 80%; 100%.
+  - 6,000 (D25c): worker1 120, 120%; users 100% (D15b).
+  - 4,000, worker1 down: queue1 keeps the split, worker1 offered 80 (D18c); db1 gets only api1's 320 reads; users 100%.
+  - Limits: steady state, not a timeline; no retries or dead-letter queues.
+- **URL shortener** (new, 20,000 users, 90% reads): client1 → lb1 (1 × M) → api1 (6 × M) → cache1 (M, hit 0.9, reads) → nosql1 (2 × M, reads, the misses); api1 → nosql1 (writes).
+  - 20,000: 2,000 req/s (1,800 r / 200 w); api1 2,000 ÷ 3,000 = 66.7% ⇒ 66%; misses 180; nosql1 180 + 200 = 380 ÷ 8,000 = 4.75% ⇒ 4%; 100%; $40 + $600 + $80 + $320 = **$1,040**.
+  - 80,000: 8,000 req/s (7,200 r / 800 w); lb1 80%; api1 8,000 ÷ 3,000 = 266.7% ⇒ 266%, d = 5/8 ⇒ 37.5% ⇒ 37%; api1 accepts 3,000 (2,700 r / 300 w); nosql1 270 + 300 = 570 ÷ 8,000 = 7.1% ⇒ 7%.
+  - Limits: keys evenly spread, no hot keys (D5d).
+- **News feed** (new, 10,000 users, 80% reads): client1 → lb1 (1 × M) → api1 (10 × M); api1 → cache1 (M, hit 0.8, reads) → nosql1 (2 × M, reads); api1 → queue1 (M, writes) → worker1 (3 × M) → nosql1 with **ratio 10** (fan-out on write: each post into ten feeds).
+  - 10,000: 1,000 req/s (800 r / 200 w); api1 20%; cache1 800, misses 160; queue1 200; worker1 200 ÷ 300; nosql1 160 + 2,000 = 2,160 ÷ 8,000 = 27%; 100%; $40 + $1,000 + $80 + $320 + $60 + $300 = **$1,800**.
+  - 40,000: 4,000 req/s (3,200 r / 800 w); api1 80%; worker1 800 ÷ 300 = 266.7% ⇒ 266% (backlog), users 100% (D15b).
+  - Limits: one ratio per connection; no mix of fan-out on write and on read.
+- **Image hosting** (new, 20,000 users, 90% reads): client1 → cdn1 (M, hit 0.9, reads) → storage1 (object storage, 1 × M); client1 → lb1 (1 × M, writes) → api1 (2 × M) → storage1 and db1 (SQL L, no replicas).
+  - 20,000: 2,000 req/s (1,800 r / 200 w); cdn1 1,800 ÷ 100,000 = 1.8% ⇒ 1%; api1 200 ÷ 1,000 = 20%; 100%; $100 + $40 + $40 + $200 + $400 = **$780**.
+  - 800,000: 80,000 req/s (72,000 r / 8,000 w); cdn1 72%; lb1 80%; api1 8,000 ÷ 1,000 = 800%, accepts 1,000, writes succeed ⅛; storage1 7,200 + 1,000 = 8,200 ÷ 40,000 = 20.5% ⇒ 20%; db1 50%; reads 1 ⇒ (72,000 + 1,000) ÷ 80,000 = 91.25% ⇒ 91%.
+  - Limits: no CDN geography, no per-object limits, no bandwidth pricing (D8).

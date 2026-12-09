@@ -1,8 +1,21 @@
 // D29: the lessons that ship. Documents are D23 saved documents, untrusted until parsed (like templates, D25a).
+// Text never holds a number the engine computes: those are placeholders (D29b). Numbers in D29e and D29g.
+import asyncTemplate from "../templates/async.json";
 import monolith from "../templates/monolith.json";
+import readHeavy from "../templates/read-heavy.json";
+import threeTier from "../templates/three-tier.json";
 import type { Lesson } from "./lessons";
 
-/** D29e: client1 → api1 (1 × M) → db1 (M, no replicas). */
+const LIMITS = "What the model leaves out";
+const M = (instances: number) => ({ instances, size: "M" });
+const client = (readRatio: number) => ({ id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio } });
+const edge = (source: string, target: string, carries = "both", ratio = 1) => ({ id: `${source}->${target}`, source, target, ratio, carries });
+const doc = (totalUsers: number, nodes: unknown[], edges: unknown[], positions: Record<string, { x: number; y: number }>) => ({
+  version: 1,
+  model: { settings: { totalUsers, hopMs: 1, fastFailMs: 1 }, nodes, edges },
+  layout: { positions, viewport: null, notes: [], readOnly: false },
+});
+
 const monolithLesson: Lesson = {
   id: "monolith",
   title: "Monolith",
@@ -28,7 +41,232 @@ const monolithLesson: Lesson = {
       users: 4000,
       kill: ["api1"],
     },
+    {
+      title: LIMITS,
+      text: "Latency here is a queueing estimate, not a measurement, and there are no retries: a dropped request is simply lost. Real clients retry, which adds load just when a server is already full.",
+      highlight: ["api1"],
+    },
   ],
 };
 
-export const LESSONS: Lesson[] = [monolithLesson];
+const threeTierLesson: Lesson = {
+  id: "three-tier",
+  title: "Classic 3-tier",
+  summary: "A load balancer, three servers and a replicated database: scaling out, and a surprising wall.",
+  document: threeTier,
+  stops: [
+    {
+      title: "Spread the requests",
+      text: "At {users} users, lb1 shares {offered:lb1} req/s across three servers: api1 gets {offered:api1} ({load:api1}). {success} succeed.",
+      highlight: ["lb1", "api1", "api2", "api3"],
+      users: 9000,
+    },
+    {
+      title: "The replica is the wall",
+      text: "At {users} users db1 is at {load:db1}: its one replica serves every read and also replays every write. The servers are only at {load:api1}, yet just {success} succeed.",
+      highlight: ["db1"],
+      users: 12000,
+    },
+    {
+      title: "A server fails",
+      text: "With api1 down, lb1 stops sending it requests and shares its {offered:lb1} req/s between the other two: api2 now gets {offered:api2} ({load:api2}). {success} still succeed.",
+      highlight: ["api1", "lb1"],
+      users: 9000,
+      kill: ["api1"],
+    },
+    {
+      title: LIMITS,
+      text: "Replicas here never lag, so reads are never stale, and a failed primary isn't replaced by a replica: writes simply stop. Real databases fail over, with a pause and some risk of lost writes.",
+      highlight: ["db1"],
+    },
+  ],
+};
+
+const readHeavyLesson: Lesson = {
+  id: "read-heavy",
+  title: "Read-heavy",
+  summary: "A cache for pages and a CDN for files take the reads off the database.",
+  document: readHeavy,
+  stops: [
+    {
+      title: "Two paths for reads",
+      text: "Pages go through the servers, files through the CDN. cache1 gets {offered:cache1} reads a second and passes only the misses on, so db1 sees {offered:db1} ({load:db1}). cdn1 sends just {offered:storage1} misses a second to storage1. {success} succeed for {cost} a month.",
+      highlight: ["cache1", "cdn1"],
+      users: 12000,
+    },
+    {
+      title: "The servers are the wall",
+      text: "At {users} users each server gets {offered:api1} req/s ({load:api1}) and drops the excess before the cache can help. cache1 and cdn1 have room to spare; {success} succeed.",
+      highlight: ["api1", "api2", "api3"],
+      users: 20000,
+    },
+    {
+      title: "When the cache fails",
+      text: "With cache1 down, every page read fails: in this model a dead cache doesn't fall back to the database (a real app could, if the database can take the load). Only writes get through: {success} succeed.",
+      highlight: ["cache1"],
+      users: 12000,
+      kill: ["cache1"],
+    },
+    {
+      title: LIMITS,
+      text: "Cache entries never expire here (no TTL) and the hit rate is fixed, not earned by what users ask for. The CDN is one place with one hit rate: no edge locations close to users.",
+      highlight: ["cache1", "cdn1"],
+    },
+  ],
+};
+
+const asyncLesson: Lesson = {
+  id: "async",
+  title: "Async processing",
+  summary: "Writes go on a queue and a worker processes them later: users stop waiting, work can fall behind.",
+  document: asyncTemplate,
+  stops: [
+    {
+      title: "Hand the slow work to a queue",
+      text: "At {users} users api1 answers reads from db1 and puts each write on queue1: {offered:queue1} messages a second. worker1 takes them off at its own pace ({load:worker1}). {success} succeed.",
+      highlight: ["queue1", "worker1"],
+      users: 4000,
+    },
+    {
+      title: "A backlog that never drains",
+      text: "At {users} users {offered:worker1} messages a second arrive and worker1 runs at {load:worker1}. Users still see {success}, because queue1 accepted their writes, but the backlog grows every second.",
+      highlight: ["worker1"],
+      users: 6000,
+    },
+    {
+      title: "No worker at all",
+      text: "With worker1 down, users still see {success}: queue1 takes their writes. Nothing processes them: {offered:worker1} messages a second pile up, and db1 only sees the reads ({offered:db1}).",
+      highlight: ["worker1"],
+      users: 4000,
+      kill: ["worker1"],
+    },
+    {
+      title: LIMITS,
+      text: "The model is a steady state, not a timeline: it shows how fast a backlog grows, not how long it is or how long a job waits. Retries and dead-letter queues aren't modelled either.",
+      highlight: ["queue1"],
+    },
+  ],
+};
+
+/** D29g: cache-aside in front of a key-value store; 90% of requests are redirects. */
+const urlShortener: Lesson = {
+  id: "url-shortener",
+  title: "URL shortener",
+  summary: "Short links: almost every request is a lookup, so a cache and a key-value store carry it.",
+  document: doc(
+    20000,
+    [client(0.9), { id: "lb1", type: "lb", params: M(1) }, { id: "api1", type: "api", params: M(6) }, { id: "cache1", type: "cache", params: { ...M(1), hitRate: 0.9 } }, { id: "nosql1", type: "nosql", params: M(2) }],
+    [edge("client1", "lb1"), edge("lb1", "api1"), edge("api1", "cache1", "reads"), edge("cache1", "nosql1", "reads"), edge("api1", "nosql1", "writes")],
+    { client1: { x: 0, y: 200 }, lb1: { x: 240, y: 200 }, api1: { x: 480, y: 200 }, cache1: { x: 720, y: 60 }, nosql1: { x: 960, y: 200 } },
+  ),
+  stops: [
+    {
+      title: "Almost every request is a redirect",
+      text: "Opening a short link is a read; making one is a write. At {users} users api1 gets {offered:api1} req/s ({load:api1}) and asks cache1 first, so nosql1 sees only misses and new links: {offered:nosql1} req/s ({load:nosql1}). {success} succeed for {cost} a month.",
+      highlight: ["cache1", "nosql1"],
+    },
+    {
+      title: "A traffic spike",
+      text: "At {users} users api1 gets {offered:api1} req/s and runs at {load:api1}: {success} succeed. nosql1 is barely busy ({load:nosql1}). The wall is the servers, which are the cheapest part to add.",
+      highlight: ["api1"],
+      users: 80000,
+    },
+    {
+      title: LIMITS,
+      text: "Every short link is equally popular here: nosql1 spreads keys evenly across its instances. A link that goes viral would put all its reads on one shard, and the model can't show that hot key.",
+      highlight: ["nosql1"],
+    },
+  ],
+};
+
+/** D29g: fan-out on write. The worker's connection to the feed store has ratio 10: each post lands in ten feeds. */
+const newsFeed: Lesson = {
+  id: "news-feed",
+  title: "News feed",
+  summary: "Fan-out on write: each post is copied into every follower's feed, so reading a feed is one lookup.",
+  document: doc(
+    10000,
+    [
+      client(0.8),
+      { id: "lb1", type: "lb", params: M(1) },
+      { id: "api1", type: "api", params: M(10) },
+      { id: "cache1", type: "cache", params: { ...M(1), hitRate: 0.8 } },
+      { id: "queue1", type: "queue", params: M(1) },
+      { id: "worker1", type: "worker", params: M(3) },
+      { id: "nosql1", type: "nosql", params: M(2) },
+    ],
+    [
+      edge("client1", "lb1"),
+      edge("lb1", "api1"),
+      edge("api1", "cache1", "reads"),
+      edge("cache1", "nosql1", "reads"),
+      edge("api1", "queue1", "writes"),
+      edge("queue1", "worker1"),
+      edge("worker1", "nosql1", "both", 10),
+    ],
+    { client1: { x: 0, y: 200 }, lb1: { x: 240, y: 200 }, api1: { x: 480, y: 200 }, cache1: { x: 720, y: 40 }, queue1: { x: 720, y: 360 }, worker1: { x: 960, y: 360 }, nosql1: { x: 1200, y: 200 } },
+  ),
+  stops: [
+    {
+      title: "Reading a feed",
+      text: "At {users} users api1 serves {offered:cache1} feed reads a second from cache1; only the misses reach nosql1. {success} succeed for {cost} a month.",
+      highlight: ["cache1", "nosql1"],
+    },
+    {
+      title: "One post, many feeds",
+      text: "Each post goes on queue1 ({offered:queue1} a second) and worker1 copies it into ten followers' feeds: its connection to nosql1 multiplies by 10. So nosql1 takes {offered:nosql1} requests a second ({load:nosql1}), most of them feed writes.",
+      highlight: ["queue1", "worker1", "nosql1"],
+    },
+    {
+      title: "Four times the users",
+      text: "At {users} users {offered:worker1} posts a second reach worker1 ({load:worker1}): feeds fall behind, yet posting still succeeds ({success}). Fan-out on write makes reading cheap and writing expensive.",
+      highlight: ["worker1"],
+      users: 40000,
+    },
+    {
+      title: LIMITS,
+      text: "Every user here has the same number of followers. Real feeds mix fan-out on write with fan-out on read for accounts with millions of followers; the model has one ratio per connection.",
+      highlight: ["worker1"],
+    },
+  ],
+};
+
+/** D29g: views straight to a CDN in front of object storage; uploads through the servers. */
+const imageHosting: Lesson = {
+  id: "image-hosting",
+  title: "Image hosting",
+  summary: "Views go to a CDN in front of object storage; uploads go through the servers. The two scale apart.",
+  document: doc(
+    20000,
+    [
+      client(0.9),
+      { id: "cdn1", type: "cdn", params: { ...M(1), hitRate: 0.9 } },
+      { id: "storage1", type: "objectStorage", params: M(1) },
+      { id: "lb1", type: "lb", params: M(1) },
+      { id: "api1", type: "api", params: M(2) },
+      { id: "db1", type: "sql", params: { size: "L", readReplicas: 0, replicationCost: 1 } },
+    ],
+    [edge("client1", "cdn1", "reads"), edge("cdn1", "storage1"), edge("client1", "lb1", "writes"), edge("lb1", "api1"), edge("api1", "storage1"), edge("api1", "db1")],
+    { client1: { x: 0, y: 200 }, cdn1: { x: 260, y: 40 }, storage1: { x: 780, y: 40 }, lb1: { x: 260, y: 360 }, api1: { x: 520, y: 360 }, db1: { x: 780, y: 360 } },
+  ),
+  stops: [
+    {
+      title: "Views go to the CDN",
+      text: "At {users} users {offered:cdn1} image views a second go to cdn1 ({load:cdn1}), and only its misses reach storage1. Uploads take the other path: api1 gets {offered:api1} a second ({load:api1}). {success} succeed for {cost} a month.",
+      highlight: ["cdn1"],
+    },
+    {
+      title: "Going viral",
+      text: "At {users} users cdn1 takes {offered:cdn1} views a second ({load:cdn1}) and storage1 is at {load:storage1}: views scale. Uploads don't: api1 gets {offered:api1} a second ({load:api1}) and drops most of them. {success} succeed, because uploads are a small share of requests.",
+      highlight: ["cdn1", "api1"],
+      users: 800000,
+    },
+    {
+      title: LIMITS,
+      text: "One CDN with one hit rate: no edge locations or regions, and object storage has no per-object limits. Real CDN and storage bills are mostly bandwidth, which this model doesn't price.",
+      highlight: ["cdn1", "storage1"],
+    },
+  ],
+};
+
+export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting];
