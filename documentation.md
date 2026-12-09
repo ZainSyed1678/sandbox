@@ -923,3 +923,7 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - `npm test`: 463 passed, 35 files. `npm run typecheck`: clean. `npm run build`: passes. `npm run bench`: median 70.2 ms.
 - Not verified: screen reader; keyboard-only; text read for tone by anyone but me.
 - Phase 6 is complete with M25.
+
+## Phase 7 planned: Engine v2
+- User decisions: retries, failover, cache expiry (TTL) and time-based simulation, in that order; multi-region left for later; every new behaviour opt-in and off by default, so existing designs, links, templates, scenarios, lessons and golden numbers don't change; each feature ends with teaching content.
+- Roadmap: M26 retries (D30), M27 failover (D31), M28 cache expiry (D32), M29 time-based simulation engine (D33), M30 its UI and content. Recorded in `docs/ROADMAP.md`; "Later" now holds multi-region.

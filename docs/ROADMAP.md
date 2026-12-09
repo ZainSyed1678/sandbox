@@ -139,6 +139,28 @@ Free only, all in the browser; every number a lesson shows comes from the engine
   - The four templates annotated, plus three or four new classics the engine can model, for example: a URL shortener (cache-heavy reads), a news feed (fan-out through a queue), image hosting (CDN and object storage), job processing (workers draining a queue). Each lesson says what the model leaves out (D8 limits).
   - Accept: per lesson, golden tests for every stop's numbers, hand-calculated before running; every lesson passes `validateLesson`; each walked through in the browser.
 
+## Phase 7: Engine v2
+Free only, all in the browser; the engine stays pure, deterministic and hand-checkable. User decisions: retries, failover, cache expiry (TTL) and time-based simulation, in that order; multi-region left for later; **every new behaviour is opt-in and off by default**, so saved designs, share links, templates, scenarios, lessons and every existing golden number are unchanged (a test asserts this for each milestone); each feature ends with teaching content that shows it (a lesson stop or a scenario).
+- **M26:** Retries (D30, recorded at the start of M26).
+  - An optional retry count on a client (and on connections out of a server, if the decision finds that teachable): a dropped request is tried again, so success rises while the offered load on the overloaded part multiplies. Steady state: offered = d-weighted geometric sum, hand-checkable; a retry storm shows as load above 100% that more retries make worse. Latency adds the time of the failed tries.
+  - UI: the retry field in the panel, retries shown in the worked sums. Content: a lesson stop or scenario on a retry storm.
+  - Accept: golden tests first (the sum, success, latency, a storm that tips a part over 100%); existing numbers unchanged; typecheck clean; benchmark ≤ 100 ms; checked in the browser.
+- **M27:** Failover (D31).
+  - Opt-in per SQL node: a killed primary promotes a replica, so writes continue on the remaining pool (and the SPOF list, D10c, follows). Opt-in per cache: a dead cache falls back to its origin, so reads continue at the origin's load. Revisits D16 and D18 only where the option is on.
+  - Content: a stop or scenario where failover removes a single point of failure and shows what the fallback costs the origin.
+  - Accept: golden tests first; option off ⇒ identical results; SPOF and recommendation tests updated by hand; checked in the browser.
+- **M28:** Cache expiry (D32).
+  - Opt-in per cache or CDN: a TTL and a key count give the hit rate from the request rate (more traffic ⇒ more hits) instead of a typed-in hit rate. A closed-form steady-state formula, documented with its assumptions (uniform keys, D5d).
+  - Content: a stop showing a cache that gets better under load.
+  - Accept: golden tests first for the formula and its edge cases (no traffic, TTL 0); typed hit rate unchanged when the option is off; checked in the browser.
+- **M29:** Time-based simulation, engine (D33).
+  - A second, pure mode beside the steady-state engine: step through time (for example one-minute steps) with a traffic profile (constant, ramp, spike), carrying state between steps: queue backlog length and job wait, replication lag. Each step reuses the steady-state analysis for its traffic, so the two modes agree when nothing changes over time.
+  - Accept: golden tests first (a backlog that grows then drains, lag that builds under replication pressure, the constant profile matching steady state at every step); benchmark for a long run.
+- **M30:** Time-based simulation, UI and content.
+  - A timeline under the pad: pick a profile, play or scrub; cards and headline results follow the chosen moment; a chart of backlog, lag and success over time.
+  - Content: a lesson or scenario where a backlog drains after a spike, and the Async lesson's "steady state, not a timeline" stop updated to point to it.
+  - Accept: typecheck clean; build passes; played in the browser.
+
 ## Later
-- Free only (user decision): v2 engine features (retries, time-based simulation, multi-region, TTL, failover). Accounts and cloud saves only if a free option is chosen then; the app already saves in the browser and shares by link.
+- Free only (user decision): multi-region (geography, latency between regions, region failure), deferred at the Phase 7 plan. Accounts and cloud saves only if a free option is chosen then; the app already saves in the browser and shares by link.
 - Dropped: LLM review, LLM advisor and generator (they need a paid API key).
