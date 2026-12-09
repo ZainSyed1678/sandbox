@@ -73,7 +73,10 @@ function analyseAt(model: Model, users: number, kill: string[] = []): AnalysisRe
     return (kill.includes(n.id) ? { ...clean, killed: true } : clean) as ModelNode;
   });
   const r = analyze({ ...model, settings: { ...model.settings, totalUsers: users }, nodes });
-  return r.status === "invalid" ? { pass: false, detail: "The design has errors to fix first." } : r;
+  if (r.status === "invalid") return { pass: false, detail: "The design has errors to fix first." };
+  // D28b: an unfinished design (D11 notices) can't pass; e.g. an unconnected client still reports 100%.
+  if (r.status === "incomplete") return { pass: false, detail: `The design isn't finished: ${r.notices[0]!.message}.` };
+  return r;
 }
 
 const graded = (x: AnalysisResult | Graded): x is Graded => "pass" in x;

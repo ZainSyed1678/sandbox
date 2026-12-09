@@ -11,20 +11,20 @@ export const SAVE_REFUSED = {
 };
 
 /** The saved text (null if none), or ok: false if the browser refuses to read storage. */
-export function readSaved(storage: () => Store): { ok: true; text: string | null } | { ok: false } {
+export function readSaved(storage: () => Store, key = SAVE_KEY): { ok: true; text: string | null } | { ok: false } {
   try {
-    return { ok: true, text: storage().getItem(SAVE_KEY) };
+    return { ok: true, text: storage().getItem(key) };
   } catch {
     return { ok: false };
   }
 }
 
 /** A save function that reports the first refusal ("failed"), then "stillFailing" until a write succeeds again. */
-export function createSaver(storage: () => Store) {
+export function createSaver(storage: () => Store, key = SAVE_KEY) {
   let failing = false;
   return (text: string): "saved" | "failed" | "stillFailing" => {
     try {
-      storage().setItem(SAVE_KEY, text);
+      storage().setItem(key, text);
       failing = false;
       return "saved";
     } catch {

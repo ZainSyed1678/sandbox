@@ -6,6 +6,8 @@ import { latencyText, num, share, total, usd } from "./describe";
 import { NumberInput } from "./Inspector";
 import { useDocumentActions } from "./Persistence";
 import { TEMPLATES } from "../templates";
+import { SCENARIOS } from "../scenarios";
+import { useScenario } from "../store/useScenario";
 
 /** 1,234 ⇒ 1,200: two significant figures, so the slider lands on round numbers. */
 const nice = (x: number) => {
@@ -25,7 +27,8 @@ export function TopBar() {
   const demand = r ? Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0) : null;
   const s = r?.overall.successCombined ?? null;
   const latency = r ? latencyText(r.overall) : "n/a";
-  const { exportDesign, importFile, newDesign, openTemplate, shareLink } = useDocumentActions();
+  const { exportDesign, importFile, newDesign, openTemplate, openScenario, shareLink } = useDocumentActions();
+  const finished = useScenario((s) => s.finished);
   const [copied, setCopied] = useState(false);
 
   return (
@@ -66,18 +69,30 @@ export function TopBar() {
             {readOnly && <span aria-hidden>✓ </span>}Read-only
           </button>
           <select
-            aria-label="Open a template"
+            aria-label="Open a template or scenario"
             className={`${button} w-[124px] pr-2`}
             value=""
             onChange={(e) => {
-              const template = TEMPLATES.find((t) => t.id === e.currentTarget.value);
+              const [group, id] = e.currentTarget.value.split(":");
+              const template = group === "t" && TEMPLATES.find((t) => t.id === id);
+              const scenario = group === "s" && SCENARIOS.find((s) => s.id === id);
               if (template) openTemplate(template);
+              if (scenario) openScenario(scenario);
             }}
           >
-            <option value="" disabled>Templates</option>
-            {TEMPLATES.map((t) => (
-              <option key={t.id} value={t.id}>{t.title}: {t.lesson}</option>
-            ))}
+            <option value="" disabled>Open…</option>
+            <optgroup label="Templates">
+              {TEMPLATES.map((t) => (
+                <option key={t.id} value={`t:${t.id}`}>{t.title}: {t.lesson}</option>
+              ))}
+            </optgroup>
+            <optgroup label="Scenarios">
+              {SCENARIOS.map((s) => (
+                <option key={s.id} value={`s:${s.id}`}>
+                  {finished.includes(s.id) ? "✓ " : ""}{s.title} ({s.kind === "guided" ? "guided build" : "challenge"}){finished.includes(s.id) ? ", finished" : ""}
+                </option>
+              ))}
+            </optgroup>
           </select>
           <button type="button" className={button} onClick={newDesign} aria-label="New design" title="Start a new, empty design">New</button>
           <label className={`${button} flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-pen`}>

@@ -147,3 +147,46 @@ describe("D28a scenarios", () => {
     ]);
   });
 });
+
+describe("M21 sample scenarios (start fails, solution passes; hand-calculated)", () => {
+  const model = (d: unknown) => {
+    const parsed = parseDocument(JSON.stringify(d));
+    if (!parsed.ok) throw new Error("did not parse");
+    return parsed.doc.model;
+  };
+  it("every shipped scenario is valid content", async () => {
+    const { SCENARIOS } = await import("./index");
+    for (const s of SCENARIOS) expect(validateScenario(s), s.id).toEqual([]);
+  });
+  it("First steps: a lone client passes neither step; client1 → lb1 → api1, api2 at 1,000 users passes both (100 req/s; api2 alone 100 ÷ 500)", async () => {
+    const s = (await import("./index")).SCENARIOS.find((x) => x.id === "first-steps")!;
+    expect(s.kind).toBe("guided");
+    for (const st of s.steps) expect(gradeStep(model(s.start), st).done, st.title).toBe(false);
+    for (const st of s.steps) expect(gradeStep(model(s.solution), st).done, st.title).toBe(true);
+  });
+  it("Scale the monolith: start 83% at 6,000; solution api1 2 × M: 600 ÷ 1,000, db1 60%, 100%, $400 ≤ $800", async () => {
+    const s = (await import("./index")).SCENARIOS.find((x) => x.id === "scale-monolith")!;
+    expect(s.kind).toBe("challenge");
+    expect(gradeStep(model(s.start), s.steps[0]!).results.map((r) => r.pass)).toEqual([false, true]);
+    expect(gradeStep(model(s.solution), s.steps[0]!).results).toEqual([
+      { goal: "At least 99% of requests succeed at 6,000 users", pass: true, detail: "100% succeed at 6,000 users." },
+      { goal: "Costs at most $800 a month", pass: true, detail: "It costs $400 a month." },
+    ]);
+  });
+});
+
+describe("D28b unfinished designs (found in the M21 browser check)", () => {
+  it("an API server that client1 isn't connected to doesn't count: the result is incomplete", () => {
+    const m: Model = {
+      settings: { totalUsers: 1000, hopMs: 1, fastFailMs: 1 },
+      nodes: [
+        { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } },
+        { id: "api1", type: "api", params: { instances: 1, size: "M" } },
+      ],
+      edges: [],
+    };
+    const g = checkGoal(m, { kind: "success", users: 1000, atLeast: 99 });
+    expect(g.pass).toBe(false);
+    expect(g.detail).toMatch(/^The design isn't finished: .*client1/);
+  });
+});

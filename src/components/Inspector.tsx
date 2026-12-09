@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { ScenarioPanel } from "./ScenarioPanel";
 import type { Carries, ModelNode } from "../engine/types";
 import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { CATALOG } from "./catalog";
@@ -147,6 +148,7 @@ export function Inspector() {
 
   return (
     <aside aria-label="Inspector" className="flex flex-col overflow-auto border-l border-rule bg-pad-raised p-5">
+      <ScenarioPanel />
       {node && (
         <>
           {back}

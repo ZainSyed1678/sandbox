@@ -1084,7 +1084,7 @@ A goal never uses the pad's current user count or failures. Before checking, eve
 | `noBacklog` | `users` | there is no `QUEUE_BACKLOG` warning (D15b) |
 | `uses` | `type` (component type) | the design has at least one component of that type (no analysis) |
 
-- A goal that needs analysis fails, saying why, when the design is invalid ("The design has errors to fix first."), when no requests are made (`success`: null), or when a `kill` id isn't in the design ("api9 isn't in the design.").
+- A goal that needs analysis fails, saying why, when the design is invalid ("The design has errors to fix first."), when it is unfinished (status `incomplete`, D11: "The design isn't finished: " and the first notice; found in the M21 browser check, where an unconnected client counted as 100% succeeding), when no requests are made (`success`: null), or when a `kill` id isn't in the design ("api9 isn't in the design.").
 - Flooring before comparing means the sentence and the tick always agree: 13/15 = 86.67% shows "86%" and passes `atLeast: 86`, fails `atLeast: 87`.
 - Each goal has a fixed sentence saying what is asked, and each check returns a sentence with the real numbers, formatted as in the results panel.
 
@@ -1097,4 +1097,12 @@ A goal never uses the pad's current user count or failures. Before checking, eve
 - Async `noBacklog` at 6,000: worker1 gets 120 msg/s and handles 100 ⇒ fails, "worker1's backlog grows by 20 msg/s". At 4,000: 80 msg/s ÷ 100 ⇒ passes.
 - `uses` cache: 3-tier fails ("There is no cache in the design."); Read-heavy passes (cache1).
 - A pad with users and kills of its own grades exactly as the clean design: the 3-tier at 2,000 users with api1 and db1 killed still gives 86% at 12,000.
+
+### (d) The player (M21)
+- **Opening:** the top bar's select gains a Scenarios group under the Templates group (the bar has no room for a second menu); its placeholder reads "Open…". Picking a scenario confirms if the pad has a design (as D25a), loads its `start` document editable, and begins at step 1 with no hints shown.
+- **Brief panel:** at the top of the right-hand column while a scenario is active: title, brief, "Step n of m", the step's instruction, and each goal with a live tick and its sentence (`gradeStep` on the current design).
+- **Steps:** when every goal of a step passes, the panel says the step is done and offers **Next step**, so the student sees the result before it moves on. Finishing the last step marks the scenario finished.
+- **Help:** **Show a hint** reveals the step's hints one at a time. Once every hint is shown, **Compare with the solution** keeps the student's design, opens the reference solution read-only, and offers **Back to my design**, which restores it exactly (including read-only off). While the solution is open, steps can't be completed.
+- **Leaving:** **Leave scenario** ends it and keeps the pad as it is. Opening a template, importing, opening a share link or starting a new design also ends it.
+- **Progress:** `localStorage` key `sds:scenario` holds the active scenario (id, step, hints shown, the kept design while comparing) and the finished ids. It is read leniently: an unknown scenario id, a step out of range or a malformed field drops that part. A refused write is reported once, as D23c. Finished scenarios show a ✓ in the menu.
 

@@ -5,6 +5,10 @@ import { useEffect } from "react";
 import { parseDocument, toDocument, type SavedDocument } from "../store/document";
 import { decodeShare, encodeShare } from "../store/share";
 import { createSaver, readSaved, SAVE_REFUSED } from "../store/storage";
+import { parseProgress, SCENARIO_KEY } from "../store/scenario";
+import { scenarioStore } from "../store/useScenario";
+import { SCENARIOS } from "../scenarios";
+import type { Scenario } from "../scenarios/scenarios";
 import { designStore } from "../store/useDesign";
 import type { Template } from "../templates";
 
@@ -31,6 +35,7 @@ async function openFromLink(setViewport: SetViewport) {
   if (hasDesign && !window.confirm("Open the shared design? It replaces the design on your pad. Export yours first if you want to keep a copy.")) return;
   s.load({ ...decoded.doc, layout: { ...decoded.doc.layout, readOnly: true } });
   s.setProblem(null);
+  scenarioStore.getState().leave(); // D28d: opening another design ends a scenario
   void setViewport(decoded.doc.layout.viewport ?? HOME);
 }
 
@@ -52,6 +57,13 @@ export function Autosave() {
         designStore.getState().setProblem({ title: "Your saved design couldn't be opened, so the pad starts empty. It is kept until you change something.", errors: parsed.errors.map((e) => e.message) });
       }
     }
+    // D28d: scenario progress, read leniently and saved on every change.
+    const progress = readSaved(() => localStorage, SCENARIO_KEY);
+    if (progress.ok && progress.text !== null) scenarioStore.getState().restore(parseProgress(progress.text, SCENARIOS));
+    const saveProgress = createSaver(() => localStorage, SCENARIO_KEY);
+    const unsubscribeProgress = scenarioStore.subscribe(({ active, finished }) => {
+      if (saveProgress(JSON.stringify({ active, finished })) === "failed") designStore.getState().setProblem(SAVE_REFUSED);
+    });
     // D27b: a share link opens after the saved design has been read, so the question can name what it replaces.
     void openFromLink(setViewport);
     const onHash = () => void openFromLink(setViewport);
@@ -68,6 +80,7 @@ export function Autosave() {
     return () => {
       clearTimeout(timer);
       unsubscribe();
+      unsubscribeProgress();
       window.removeEventListener("hashchange", onHash);
     };
   }, [setViewport]);
@@ -77,7 +90,14 @@ export function Autosave() {
 /** Export, Import and New design for the top bar. */
 export function useDocumentActions() {
   const { setViewport } = useReactFlow();
+  const show = (doc: SavedDocument) => {
+    designStore.getState().load(doc);
+    designStore.getState().setProblem(null);
+    void setViewport(doc.layout.viewport ?? HOME);
+  };
+  /** Another design replaces the pad: any scenario ends (D28d). */
   const open = (doc: SavedDocument) => {
+    scenarioStore.getState().leave();
     designStore.getState().load(doc);
     designStore.getState().setProblem(null);
     void setViewport(doc.layout.viewport ?? HOME);
@@ -122,8 +142,34 @@ export function useDocumentActions() {
         return false;
       }
     },
+    /** D28d: confirm if the pad has a design, open the start document editable, begin at step 1. */
+    openScenario(scenario: Scenario) {
+      const s = designStore.getState();
+      const hasDesign = s.nodes.length > 0 || s.notes.length > 0;
+      if (hasDesign && !window.confirm(`Start the ${scenario.title} scenario? The current design will be replaced. Export it first if you want to keep a copy.`)) return;
+      const parsed = parseDocument(JSON.stringify(scenario.start));
+      if (!parsed.ok) {
+        s.setProblem({ title: `The ${scenario.title} scenario couldn't be opened.`, errors: parsed.errors.map((e) => e.message) });
+        return;
+      }
+      show({ ...parsed.doc, layout: { ...parsed.doc.layout, readOnly: false } });
+      scenarioStore.getState().start(scenario.id);
+    },
+    /** D28d: keep the student's design, open the reference solution read-only. */
+    compareSolution(scenario: Scenario) {
+      const parsed = parseDocument(JSON.stringify(scenario.solution));
+      if (!parsed.ok) return;
+      scenarioStore.getState().compare(toDocument(designStore.getState()));
+      show({ ...parsed.doc, layout: { ...parsed.doc.layout, readOnly: true } });
+    },
+    /** D28d: put the student's design back exactly as it was. */
+    backToMine() {
+      const kept = scenarioStore.getState().back();
+      if (kept) show(kept);
+    },
     newDesign() {
       if (!window.confirm("Start a new design? The current one will be cleared. Export it first if you want to keep a copy.")) return;
+      scenarioStore.getState().leave();
       designStore.getState().reset();
       designStore.getState().setProblem(null);
       void setViewport(HOME);
