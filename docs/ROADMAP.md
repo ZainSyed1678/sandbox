@@ -124,6 +124,21 @@ Free only, all in the browser; grading uses the engine's numbers, never an AI. U
   - Four or five scenarios across both kinds, for example: scale the monolith, survive a server dying, cut the bill, a million readers, a backlog that never drains.
   - Accept: per scenario, golden tests that the starting design fails and the reference solution passes each goal, with hand-calculated numbers written before running; each played in the browser.
 
+## Phase 6: Learn classic architectures
+Free only, all in the browser; every number a lesson shows comes from the engine, never written by hand into the prose. User decisions: its own page (`/learn`), separate from the sandbox; the four templates annotated plus three or four new classic designs the engine can model; each lesson a guided walkthrough (numbered stops that highlight parts and set users or kill a part to show what happens); a lesson can be opened in the sandbox as an editable copy. No reading progress is kept, and lessons don't link to scenarios.
+- **M23:** Lesson format and walkthrough (D29, recorded at the start of M23).
+  - Pure module in `src/learn/`: a lesson is an id, title, one-line summary, a D23 document (shown read-only), and ordered stops. Each stop has a title, text, the components it highlights, and optionally its own user count and kills.
+  - A stop's numbers are computed like a goal (D28b): kill flags cleared, the stop's users and kills applied, the engine run; the text can name a closed set of live values (success, cost, a node's load) so prose and numbers can't drift apart.
+  - `validateLesson` lists every problem: documents that don't parse, highlights or kills naming components that aren't there, a lesson with no stops.
+  - Accept: tests written first, with hand-calculated numbers, for stop analysis and validation; typecheck clean; benchmark unchanged.
+- **M24:** The Learn page.
+  - `/learn` lists the lessons; a lesson shows its design read-only on a pad with the walkthrough beside it: Back and Next, the current stop's highlights on the cards, the pad's users and kills following the stop, its live numbers. A link between the sandbox's top bar and `/learn` both ways.
+  - **Open in the sandbox** copies the lesson's design to the pad as an editable design, with the usual confirmation when the pad has one (how the design crosses from `/learn` to the sandbox is decided in D29; the static build has no server).
+  - Accept: typecheck clean; build passes with the new route; a lesson walked through and opened in the sandbox in the browser.
+- **M25:** Lesson content.
+  - The four templates annotated, plus three or four new classics the engine can model, for example: a URL shortener (cache-heavy reads), a news feed (fan-out through a queue), image hosting (CDN and object storage), job processing (workers draining a queue). Each lesson says what the model leaves out (D8 limits).
+  - Accept: per lesson, golden tests for every stop's numbers, hand-calculated before running; every lesson passes `validateLesson`; each walked through in the browser.
+
 ## Later
-- Free only (user decision): Learn page (annotated classic architectures, reusing templates, notes and read-only mode) → v2 engine features (retries, time-based simulation, multi-region, TTL, failover). Accounts and cloud saves only if a free option is chosen then; the app already saves in the browser and shares by link.
+- Free only (user decision): v2 engine features (retries, time-based simulation, multi-region, TTL, failover). Accounts and cloud saves only if a free option is chosen then; the app already saves in the browser and shares by link.
 - Dropped: LLM review, LLM advisor and generator (they need a paid API key).

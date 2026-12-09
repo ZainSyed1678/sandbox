@@ -895,3 +895,7 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - `npm test`: 434 passed, 31 files. `npm run typecheck`: clean. `npm run build`: passes. `npm run bench`: median 73.0 ms.
 - Not verified: First steps and Scale the monolith were not replayed (unchanged since the M21 check; their tests pass); screen reader; the real confirm dialog.
 - Phase 5 is complete with M22.
+
+## Phase 6 planned: Learn classic architectures
+- User decisions: `/learn` as its own page; the four templates annotated plus three or four new classics; lessons as guided walkthroughs (numbered stops that highlight parts and set users or kills); "Open in the sandbox" copies a lesson to the pad as an editable design. No reading progress, no links to scenarios.
+- Roadmap: M23 lesson format and walkthrough (D29), M24 the Learn page, M25 lesson content. Recorded in `docs/ROADMAP.md`; "Later" now holds only the v2 engine features.
