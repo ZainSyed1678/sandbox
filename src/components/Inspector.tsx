@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { ScenarioPanel } from "./ScenarioPanel";
 import type { Carries, ModelNode } from "../engine/types";
 import { designStore, useAnalysis, useDesign } from "../store/useDesign";
@@ -11,15 +11,19 @@ const box = "h-[30px] rounded-sheet border border-pencil bg-sheet px-2 text-[14p
 const input = `${box} w-[96px] text-right font-figures`;
 const choice = `${box} min-w-[96px] text-left font-ui`;
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/** A labelled control. The control's name is the label alone; the hint is its description (not part of the name). */
+type ControlIds = { id: string; "aria-describedby"?: string };
+function Field({ label, hint, children }: { label: string; hint?: string; children: (ids: ControlIds) => ReactNode }) {
+  const id = useId();
+  const hintId = `${id}-hint`;
   return (
-    <label className="flex items-center justify-between gap-3 py-1.5">
+    <div className="flex items-center justify-between gap-3 py-1.5">
       <span>
-        {label}
-        {hint && <span className="block text-[12px] leading-4 text-pencil">{hint}</span>}
+        <label htmlFor={id}>{label}</label>
+        {hint && <span id={hintId} className="block text-[12px] leading-4 text-pencil">{hint}</span>}
       </span>
-      {children}
-    </label>
+      {children(hint ? { id, "aria-describedby": hintId } : { id })}
+    </div>
   );
 }
 
@@ -27,8 +31,8 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
  * A number box that only commits finite values within its bounds, so the store never holds NaN.
  * It keeps its own text while typing ("1" then "12"), and follows the store when the value changes elsewhere.
  */
-export function NumberInput({ value, min, max, step = 1, onChange, className = input, label }: {
-  value: number; min: number; max?: number; step?: number; onChange: (v: number) => void; className?: string; label?: string;
+export function NumberInput({ value, min, max, step = 1, onChange, className = input, label, ids }: {
+  value: number; min: number; max?: number; step?: number; onChange: (v: number) => void; className?: string; label?: string; ids?: ControlIds;
 }) {
   const [text, setText] = useState(String(value));
   useEffect(() => {
@@ -43,6 +47,7 @@ export function NumberInput({ value, min, max, step = 1, onChange, className = i
       max={max}
       step={step}
       aria-label={label}
+      {...ids}
       onChange={(e) => {
         setText(e.currentTarget.value);
         const v = e.currentTarget.valueAsNumber;
@@ -57,7 +62,7 @@ function NumberField({ label, hint, value, min, max, step = 1, onChange }: {
 }) {
   return (
     <Field label={label} {...(hint ? { hint } : {})}>
-      <NumberInput value={value} min={min} {...(max === undefined ? {} : { max })} step={step} onChange={onChange} />
+      {(ids) => <NumberInput ids={ids} value={value} min={min} {...(max === undefined ? {} : { max })} step={step} onChange={onChange} />}
     </Field>
   );
 }
@@ -65,11 +70,13 @@ function NumberField({ label, hint, value, min, max, step = 1, onChange }: {
 function SizeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <Field label="Size">
-      <select className={choice} value={value} onChange={(e) => onChange(e.currentTarget.value)}>
-        <option value="S">Small</option>
-        <option value="M">Medium</option>
-        <option value="L">Large</option>
-      </select>
+      {(ids) => (
+        <select {...ids} className={choice} value={value} onChange={(e) => onChange(e.currentTarget.value)}>
+          <option value="S">Small</option>
+          <option value="M">Medium</option>
+          <option value="L">Large</option>
+        </select>
+      )}
     </Field>
   );
 }
@@ -178,11 +185,13 @@ export function Inspector() {
           <fieldset disabled={readOnly} className="border-t border-rule pt-2">
             <NumberField label="Weight" hint="Share when the source splits traffic" value={edge.ratio} min={0} step={0.5} onChange={(v) => updateEdge(edge.id, { ratio: v })} />
             <Field label="Carries">
-              <select className={choice} value={edge.carries} onChange={(e) => updateEdge(edge.id, { carries: e.currentTarget.value as Carries })}>
-                <option value="both">Reads and writes</option>
-                <option value="reads">Reads only</option>
-                <option value="writes">Writes only</option>
-              </select>
+              {(ids) => (
+                <select {...ids} className={choice} value={edge.carries} onChange={(e) => updateEdge(edge.id, { carries: e.currentTarget.value as Carries })}>
+                  <option value="both">Reads and writes</option>
+                  <option value="reads">Reads only</option>
+                  <option value="writes">Writes only</option>
+                </select>
+              )}
             </Field>
           </fieldset>
           {r && <EdgeReport r={r} edge={edge} />}
