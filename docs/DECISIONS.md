@@ -1121,3 +1121,40 @@ Every client is 6 requests a minute per user, 80% reads: `users ÷ 10` req/s. Me
 - **The backlog that never drains** (challenge, 9,000 users = 900 req/s: 720 r / 180 w). Start: the Async template at 9,000 users. Goals: no backlog at 9,000; ≥ 99% at 9,000; at most $700.
   - Start: worker1 gets 180 msg/s and handles 100 ⇒ fails, "worker1's backlog grows by 80 msg/s." Users still succeed (D15b): api1 900 ÷ 1,000, queue1 180, db1 720 + 100 = 820 ÷ 1,000 ⇒ 100%. Cost $200 + $60 + $100 + $200 = $560.
   - Solution: worker1 at 2 × M (200 msg/s): no backlog; db1 720 + 180 = 900 ÷ 1,000 ⇒ 100%; cost **$660**.
+
+## D29 — Lessons (the Learn page)
+
+**Status:** Accepted (user decisions at the Phase 6 plan; details M23)
+
+### (a) Lesson
+- `{ id, title, summary, document, stops }`. `document` is a D23 document, untrusted until parsed (like a template, D25a), always shown read-only. Each stop is `{ title, text, highlight, users?, kill? }`: `highlight` lists the components the stop is about (may be empty), `users` and `kill` set the pad for that stop.
+- A stop is shown on the design with every `killed` and `primaryKilled` flag removed, `totalUsers` set to the stop's `users` (or the document's own when absent) and only the stop's `kill` list applied (whole nodes, D9a). This is the same rule as a goal (D28b), shared in one function, `modelAt`; M24 puts the resulting model on the pad, so the pad and the text always agree.
+
+### (b) Live values in the text
+Prose never contains a number the engine computes. A stop's text names live values with placeholders from a closed set, filled from the analysis of that stop's model and formatted as the results panel shows them:
+
+| Placeholder | Value | Example |
+|---|---|---|
+| `{users}` | the stop's user count | "4,000" |
+| `{success}` | overall share succeeding, floored | "83%" |
+| `{cost}` | monthly cost | "$300" |
+| `{load:<id>}` | the node's offered load ÷ capacity, floored; "down" when the node is down | "120%" |
+| `{offered:<id>}` | requests (or messages) per second arriving at the node | "600" |
+
+- The author writes the units around them ("{offered:api1} req/s"). Text without braces is fixed prose.
+- `stopAt(model, stop)` returns the stop's model, its analysis and the filled text, or a problem when the stop's model is invalid ("The design has errors to fix first.") or unfinished ("The design isn't finished: " and the first notice), the D28b sentences. It never throws.
+
+### (c) Validation
+`validateLesson` lists every problem; tests run it on every lesson that ships, so a broken lesson can't ship:
+- the document doesn't parse; the lesson has no stops;
+- a `highlight`, `kill` or placeholder id isn't in the design; a placeholder name isn't in the table;
+- a stop's model is invalid or unfinished (shipped lessons show finished designs).
+
+### (d) Opening a lesson in the sandbox
+The static build has no server, so the lesson's document crosses pages in the browser: **Open in the sandbox** writes it to `sessionStorage` under `sds:open` and navigates to `/`. On load the sandbox reads and removes the key, opens the document through `parseDocument` editable (read-only off), with the D25a confirmation when the pad has a design, and ends any scenario (D28d). `sessionStorage` keeps it to this tab and leaves no trace after; a URL fragment (D27) was not used because that link would open read-only and could be bookmarked as if it were a share.
+
+### (e) Golden checks (Monolith, D25c: client1 → api1 (1 × M) → db1 (M, no replicas), 6 requests a minute per user)
+- 4,000 users: 400 req/s; api1 400 ÷ 500 = 80%; db1 400 ÷ 1,000 = 40%; 100% succeed; $300.
+- 6,000 users (the document's own, no `users` given): 600 req/s; api1 600 ÷ 500 = 120%, accepts 500; db1 gets 500, 50%; 5/6 ⇒ 83%.
+- api1 killed at 4,000: api1 "down" with 400 arriving; db1 gets 0; 0% succeed. Cost still $300 (D9).
+- A document saved with api1 killed shows stop 4,000 exactly as the clean design (80%, 100%).
