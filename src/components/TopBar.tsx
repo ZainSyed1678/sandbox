@@ -35,6 +35,7 @@ export function TopBar() {
     <header className="flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
       <div className="flex min-w-0 flex-1 items-center gap-4 px-5">
         <h1 className="whitespace-nowrap text-[16px] font-bold leading-5">System Design Sandbox</h1>
+        <a href="/learn" className="whitespace-nowrap text-[13px] font-semibold text-pen underline-offset-2 hover:underline">Learn</a>
         <div className="flex items-center gap-2 whitespace-nowrap text-[12px] text-pencil">
           <label htmlFor="users-slider">Users</label>
           <input

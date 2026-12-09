@@ -4,6 +4,7 @@ import { useReactFlow } from "@xyflow/react";
 import { useEffect } from "react";
 import { parseDocument, toDocument, type SavedDocument } from "../store/document";
 import { decodeShare, encodeShare } from "../store/share";
+import { takeHandoff } from "../store/handoff";
 import { createSaver, readSaved, SAVE_REFUSED } from "../store/storage";
 import { parseProgress, SCENARIO_KEY } from "../store/scenario";
 import { scenarioStore } from "../store/useScenario";
@@ -40,6 +41,26 @@ async function openFromLink(setViewport: SetViewport) {
 }
 
 /**
+ * D29d/f: a lesson sent from /learn. Read once and removed; a pad with a design asks first; opens editable and ends any scenario.
+ */
+function openFromLesson(setViewport: SetViewport) {
+  const text = takeHandoff(() => sessionStorage);
+  if (text === null) return;
+  const parsed = parseDocument(text);
+  const s = designStore.getState();
+  if (!parsed.ok) {
+    s.setProblem({ title: "The lesson's design couldn't be opened. Your design is unchanged.", errors: parsed.errors.map((e) => e.message) });
+    return;
+  }
+  const hasDesign = s.nodes.length > 0 || s.notes.length > 0;
+  if (hasDesign && !window.confirm("Open the lesson's design? It replaces the design on your pad. Export yours first if you want to keep a copy.")) return;
+  s.load({ ...parsed.doc, layout: { ...parsed.doc.layout, readOnly: false } });
+  s.setProblem(null);
+  scenarioStore.getState().leave();
+  void setViewport(parsed.doc.layout.viewport ?? HOME);
+}
+
+/**
  * D23c autosave: read the saved design once, then write after every change (debounced).
  * Nothing is written before the read, and a rejected save stays untouched until the user changes something.
  */
@@ -64,7 +85,8 @@ export function Autosave() {
     const unsubscribeProgress = scenarioStore.subscribe(({ active, finished }) => {
       if (saveProgress(JSON.stringify({ active, finished })) === "failed") designStore.getState().setProblem(SAVE_REFUSED);
     });
-    // D27b: a share link opens after the saved design has been read, so the question can name what it replaces.
+    // D27b, D29d: a share link or a lesson opens after the saved design has been read, so the question can name what it replaces.
+    openFromLesson(setViewport);
     void openFromLink(setViewport);
     const onHash = () => void openFromLink(setViewport);
     window.addEventListener("hashchange", onHash);

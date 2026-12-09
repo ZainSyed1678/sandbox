@@ -1,6 +1,7 @@
 "use client";
 
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import { createContext, useContext } from "react";
 import type { ModelNode } from "../engine/types";
 import { useAnalysis } from "../store/useDesign";
 import { CATALOG, configLine, Glyph } from "./catalog";
@@ -8,6 +9,9 @@ import { levelOf, num, pct, total, workedLines, type Level } from "./describe";
 import { LoadBar, toneOf, Txt } from "./Figures";
 
 export type CardNode = Node<{ model: ModelNode }, "component">;
+
+/** D29f: the ids a lesson stop is about; their cards get a dashed pen outline. Empty in the sandbox. */
+export const Highlighted = createContext<ReadonlySet<string>>(new Set());
 
 const BORDER: Record<Level, string> = { ok: "border-ink", idle: "border-ink", warm: "border-warm", hot: "border-hot", down: "border-dashed border-down" };
 
@@ -18,6 +22,7 @@ const BORDER: Record<Level, string> = { ok: "border-ink", idle: "border-ink", wa
 export function ComponentNode({ data, selected }: NodeProps<CardNode>) {
   const node = data.model;
   const { model, result } = useAnalysis();
+  const highlighted = useContext(Highlighted).has(node.id);
   const info = CATALOG[node.type];
   const stacked = "instances" in node.params && node.params.instances > 1;
   const isClient = node.type === "client";
@@ -51,7 +56,7 @@ export function ComponentNode({ data, selected }: NodeProps<CardNode>) {
         </>
       )}
       <div
-        className={`card relative flex h-[120px] flex-col rounded-sheet border px-[11px] py-[10px] ${level === "down" ? "bg-pad-raised" : "bg-sheet"} ${BORDER[level]} ${selected ? "outline-2 outline-offset-3 outline-pen" : ""}`}
+        className={`card relative flex h-[120px] flex-col rounded-sheet border px-[11px] py-[10px] ${level === "down" ? "bg-pad-raised" : "bg-sheet"} ${BORDER[level]} ${selected ? "outline-2 outline-offset-3 outline-pen" : highlighted ? "outline-2 outline-offset-4 outline-dashed outline-pen" : ""}`}
       >
         <div className="flex items-center gap-2">
           <Glyph family={info.family} />

@@ -2,7 +2,7 @@
 import type { AnalysisResult, Model } from "../engine/types";
 import { num, pct, share, total, usd } from "../components/describe";
 import { analyseAt, modelAt } from "../scenarios/scenarios";
-import { parseDocument } from "../store/document";
+import { parseDocument, type SavedDocument } from "../store/document";
 
 export { modelAt };
 
@@ -83,4 +83,28 @@ export function validateLesson(lesson: Lesson): string[] {
     problems.push(...own.map((p) => `Stop ${i + 1} ("${stop.title}"): ${p}`));
   });
   return problems;
+}
+
+/** D29f: what the Learn pad shows at stop `index`: the stop's model with the lesson's layout, read-only, without the document's notes. */
+export function padAt(lesson: Lesson, index: number): { ok: true; doc: SavedDocument; result: AnalysisResult; text: string } | { ok: false; problem: string } {
+  const parsed = parseDocument(JSON.stringify(lesson.document));
+  if (!parsed.ok) return { ok: false, problem: "The lesson's design doesn't open." };
+  const stop = lesson.stops[index];
+  if (!stop) return { ok: false, problem: "The lesson has no such stop." };
+  const view = stopAt(parsed.doc.model, stop);
+  if (!view.ok) return view;
+  return { ok: true, doc: { ...parsed.doc, model: view.model, layout: { ...parsed.doc.layout, notes: [], readOnly: true } }, result: view.result, text: view.text };
+}
+
+/** D29f: the stop's users and failures in words: "4,000 users, api1 down". */
+export function situation(model: Model): string {
+  const down = model.nodes.filter((n) => "killed" in n && n.killed).map((n) => n.id);
+  const list = down.length <= 1 ? down.join("") : `${down.slice(0, -1).join(", ")} and ${down.at(-1)}`;
+  return `${num(model.settings.totalUsers)} users${down.length ? `, ${list} down` : ""}`;
+}
+
+/** D29f: the lesson named by the URL fragment, or the first. */
+export function lessonFromHash(hash: string, lessons: Lesson[]): Lesson {
+  const id = hash.replace(/^#/, "");
+  return lessons.find((l) => l.id === id) ?? lessons[0]!;
 }

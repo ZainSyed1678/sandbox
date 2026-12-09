@@ -37,7 +37,8 @@ function ConnectionLine({ fromX, fromY, toX, toY }: ConnectionLineComponentProps
 const GRID = 20;
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 
-function Canvas() {
+/** The pad. `lesson`: the Learn page's pad (D29f), which has nothing to restore or edit, so no banners. */
+export function Canvas({ lesson = false }: { lesson?: boolean }) {
   const nodes = useDesign((s) => s.nodes);
   const positions = useDesign((s) => s.positions);
   const edges = useDesign((s) => s.edges);
@@ -163,10 +164,12 @@ function Canvas() {
           <span>bar runs 0–200%, ticks at 70% and 100%</span>
         </div>
       )}
-      <div className="absolute inset-x-5 top-4 z-10 flex flex-col gap-2">
-        <ProblemBanner />
-        <FailureBanner />
-      </div>
+      {!lesson && (
+        <div className="absolute inset-x-5 top-4 z-10 flex flex-col gap-2">
+          <ProblemBanner />
+          <FailureBanner />
+        </div>
+      )}
       {nodes.length === 0 && (
         <p className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto max-w-[360px] -translate-y-1/2 border border-rule bg-pad-raised px-4 py-3 text-center text-pencil">
           Start with a Client from the palette, then add what it talks to.
