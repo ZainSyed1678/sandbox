@@ -49,14 +49,26 @@ function usersOf(model: Model, clientId: string): number {
 
 const nodeOf = (model: Model, id: string) => model.nodes.find((n) => n.id === id)!;
 
+/** Down with nothing still serving. A killed primary makes a SQL node "down" while its replicas still serve reads (D18a). */
+function fullyDown(node: ModelNode, res: NodeResult): boolean {
+  const replicasServe = node.type === "sql" && !node.killed && res.pools?.replicas;
+  return res.status === "down" && !replicasServe;
+}
+
+/** The Dropped row. A down node has d = 1 by definition (D4), which only means something if requests arrive. */
+export const droppedText = (res: NodeResult) => (total(res.offered) === 0 ? "none arriving" : lost(res.dropFraction));
+
+/** The time rows for a fully down node: every request costs fastFailMs (D4: d = 1 ⇒ L' = fastFailMs). null when it runs. */
+export function downTime(model: Model, r: AnalysisResult, id: string): string | null {
+  return fullyDown(nodeOf(model, id), r.nodes[id]!) ? `fails fast: ${ms(model.settings.fastFailMs)}` : null;
+}
+
 /** The load sum for one node, as a student would write it. */
 export function workedLines(model: Model, r: AnalysisResult, id: string): string[] {
   const node = nodeOf(model, id);
   const res = r.nodes[id]!;
   if (node.type === "client") return [`${num(usersOf(model, id))} users → ${num(total(r.clients[id]?.demand ?? { reads: 0, writes: 0 }))} req/s`];
-  // A killed primary makes the node "down" while its replicas still serve reads (D18a), so check the pools first.
-  const replicasServe = node.type === "sql" && !node.killed && res.pools?.replicas;
-  if (res.status === "down" && !replicasServe) return ["down: requests fail fast"];
+  if (fullyDown(node, res)) return ["down: requests fail fast"];
   if (res.status === "idle") return ["no traffic"];
   if (node.type === "sql" && res.pools?.replicas) {
     const { primary, replicas } = res.pools;

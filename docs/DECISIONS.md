@@ -957,6 +957,7 @@ Everything else **loads**, including designs that analysis reports as invalid fo
 - Unknown keys are stripped (D12a); schema defaults apply (e.g. `carries: "both"`).
 - A node without a saved position is placed on the 20px grid in a row below the others; positions for unknown ids are dropped. A missing or malformed `viewport` falls back to the default view.
 - Autosave writes after every change (debounced), never before the saved design has been read. If the saved design is rejected, the editor starts empty, says why, and does not overwrite it until the user changes something.
+- **Storage refused (M19):** if the browser refuses to read storage (turned off) or to write it (full or turned off), nothing throws. The editor keeps working, and the problem banner says once that the design isn't being saved in this browser and that Export keeps a copy. A refused read starts an empty pad. After a write succeeds again, a later refusal is reported again.
 - **New design** (after a confirmation) clears the model and layout and resets settings to defaults.
 
 ## D24 — Failure controls, read-only mode and notes

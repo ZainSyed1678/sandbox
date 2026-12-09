@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyze } from "../engine/analyze";
 import type { AnalysisResult, Edge, Model, ModelNode, Size } from "../engine/types";
-import { costLine, delta, fixGroups, latencyText, levelOf, lost, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
+import { costLine, delta, downTime, droppedText, fixGroups, latencyText, levelOf, lost, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
 
 // Every client here sends 6 requests per user per minute, 80% reads: users ÷ 10 req/s.
 const client: ModelNode = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };
@@ -172,5 +172,28 @@ describe("an overloaded worker behind a queue (D15b): backlog, not failure", () 
       sentence: "Every request succeeds, but worker1 gets 120 msg/s and can handle 100, so its backlog grows by 20 msg/s.",
       working: ["120 ÷ 100 = 120%", "120 − 100 = 20 msg/s added to the backlog", "600 req/s sent → 100% succeed"],
     });
+  });
+});
+
+describe("M19: a killed node's panel describes no traffic it doesn't get", () => {
+  const killed = (n: ModelNode) => ({ ...n, killed: true }) as ModelNode;
+  it("wired direct, 1,000 users: 80 + 20 arrive and all are dropped; each fails fast in fastFailMs = 1 ms (D4)", () => {
+    const { model, r } = run(1000, [client, killed(api("api1"))], [edge("client1", "api1")]);
+    expect(droppedText(r.nodes.api1!)).toBe("100%");
+    expect(downTime(model, r, "api1")).toBe("fails fast: 1.0 ms");
+  });
+  it("behind an LB that routes around it: nothing arrives, so nothing is dropped", () => {
+    const { model, r } = fanOut(1000, sql("M"));
+    const k = run(1000, model.nodes.map((n) => (n.id === "api1" ? killed(n) : n)), model.edges);
+    expect(k.r.nodes.api1!.offered).toEqual({ reads: 0, writes: 0 });
+    expect(droppedText(k.r.nodes.api1!)).toBe("none arriving");
+    expect(downTime(k.model, k.r, "api1")).toBe("fails fast: 1.0 ms");
+  });
+  it("running nodes and a SQL node with only its primary killed keep their real times", () => {
+    const { model, r } = threeTier(1000);
+    expect(droppedText(r.nodes.api1!)).toBe("0%");
+    expect(downTime(model, r, "api1")).toBeNull();
+    const p = threeTier(4000, { ...sql("M", 1), primaryKilled: true } as ModelNode);
+    expect(downTime(p.model, p.r, "db1")).toBeNull();
   });
 });

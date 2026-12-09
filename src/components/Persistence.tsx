@@ -4,10 +4,10 @@ import { useReactFlow } from "@xyflow/react";
 import { useEffect } from "react";
 import { parseDocument, toDocument, type SavedDocument } from "../store/document";
 import { decodeShare, encodeShare } from "../store/share";
+import { createSaver, readSaved, SAVE_REFUSED } from "../store/storage";
 import { designStore } from "../store/useDesign";
 import type { Template } from "../templates";
 
-const KEY = "sds:design";
 const SAVE_DELAY_MS = 400;
 const HOME = { x: 0, y: 0, zoom: 1 };
 
@@ -41,9 +41,10 @@ async function openFromLink(setViewport: SetViewport) {
 export function Autosave() {
   const { setViewport } = useReactFlow();
   useEffect(() => {
-    const text = localStorage.getItem(KEY);
-    if (text !== null) {
-      const parsed = parseDocument(text);
+    const saved = readSaved(() => localStorage);
+    if (!saved.ok) designStore.getState().setProblem(SAVE_REFUSED); // D23c: storage turned off ⇒ empty pad, said once
+    else if (saved.text !== null) {
+      const parsed = parseDocument(saved.text);
       if (parsed.ok) {
         designStore.getState().load(parsed.doc);
         if (parsed.doc.layout.viewport) void setViewport(parsed.doc.layout.viewport);
@@ -55,11 +56,14 @@ export function Autosave() {
     void openFromLink(setViewport);
     const onHash = () => void openFromLink(setViewport);
     window.addEventListener("hashchange", onHash);
+    const save = createSaver(() => localStorage);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = designStore.subscribe((s, prev) => {
       if (s.settings === prev.settings && s.nodes === prev.nodes && s.edges === prev.edges && s.positions === prev.positions && s.viewport === prev.viewport && s.notes === prev.notes && s.readOnly === prev.readOnly) return;
       clearTimeout(timer);
-      timer = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(toDocument(designStore.getState()))), SAVE_DELAY_MS);
+      timer = setTimeout(() => {
+        if (save(JSON.stringify(toDocument(designStore.getState()))) === "failed") designStore.getState().setProblem(SAVE_REFUSED);
+      }, SAVE_DELAY_MS);
     });
     return () => {
       clearTimeout(timer);

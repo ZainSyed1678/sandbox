@@ -3,7 +3,7 @@
 import type { AnalysisResult, Edge, Model } from "../engine/types";
 import { review, type Finding } from "../review/review";
 import { designStore } from "../store/useDesign";
-import { costLine, delta, fixGroups, lost, ms, num, pct, share, spofLines, total, usd, verdict, workedLines, type FixGroup } from "./describe";
+import { costLine, delta, downTime, droppedText, fixGroups, ms, num, pct, share, spofLines, total, usd, verdict, workedLines, type FixGroup } from "./describe";
 import { Txt } from "./Figures";
 
 const open = (id: string) => designStore.getState().select({ kind: "node", id });
@@ -132,6 +132,7 @@ export function NodeReport({ model, r, id }: { model: Model; r: AnalysisResult; 
   }
   const lat = res.latency;
   const fix = fixGroups(model, r).find((f) => f.ids.includes(id));
+  const down = downTime(model, r, id);
   return (
     <div className="results">
       <Working lines={workedLines(model, r, id)} />
@@ -139,14 +140,14 @@ export function NodeReport({ model, r, id }: { model: Model; r: AnalysisResult; 
       <dl>
         <dt>Arriving</dt><dd>{num(res.offered.reads)} reads + {num(res.offered.writes)} writes/s</dd>
         <dt>Handled</dt><dd>{num(res.accepted.reads)} + {num(res.accepted.writes)}</dd>
-        <dt>Dropped</dt><dd className={res.dropFraction > 0 ? "text-hot" : ""}>{lost(res.dropFraction)}</dd>
+        <dt>Dropped</dt><dd className={res.dropFraction > 0 && total(res.offered) > 0 ? "text-hot" : ""}>{droppedText(res)}</dd>
         <dt>If everything before it kept up</dt><dd>{pct(res.potential.offeredLoad)}</dd>
       </dl>
       <h3>Time</h3>
       <dl>
-        <dt>Each request spends here</dt><dd>{res.status === "idle" ? "n/a" : lat.saturated ? "unbounded" : ms(lat.meanMs)}</dd>
-        <dt>Typical / slow (p50 / p95)</dt><dd>{lat.percentileStatus === "stable" && lat.p50Ms !== null && lat.p95Ms !== null ? `${ms(lat.p50Ms)} / ${ms(lat.p95Ms)}` : "not stable"}</dd>
-        <dt>From here to the end</dt><dd>{res.status === "idle" ? "n/a" : lat.unreliable.reads || lat.unreliable.writes ? "unbounded" : ms(Math.max(lat.endToEndMs.reads, lat.endToEndMs.writes))}</dd>
+        <dt>Each request spends here</dt><dd>{down ?? (res.status === "idle" ? "n/a" : lat.saturated ? "unbounded" : ms(lat.meanMs))}</dd>
+        <dt>Typical / slow (p50 / p95)</dt><dd>{down ? "down" : lat.percentileStatus === "stable" && lat.p50Ms !== null && lat.p95Ms !== null ? `${ms(lat.p50Ms)} / ${ms(lat.p95Ms)}` : "not stable"}</dd>
+        <dt>From here to the end</dt><dd>{down ?? (res.status === "idle" ? "n/a" : lat.unreliable.reads || lat.unreliable.writes ? "unbounded" : ms(Math.max(lat.endToEndMs.reads, lat.endToEndMs.writes)))}</dd>
       </dl>
       <h3>Fix it</h3>
       {fix ? <Fix fix={fix} /> : <p className="text-pencil">No change needed at the 70% target.</p>}
