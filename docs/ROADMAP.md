@@ -101,24 +101,29 @@ Order agreed with the user: templates first (they are the golden graphs and revi
   - Opening a link (user decision): if the pad already has a design, confirm before replacing it; the shared design opens read-only (D24b), and the reader can switch read-only off to edit their copy.
   - Accept: encode/decode round-trip and rejection tests; typecheck clean; checked in the browser: copy link, open in a fresh tab, confirmation when a design exists, broken link lists its problems.
 
-## Phase 4: Build and LLM help
-Order agreed with the user: make the production build work first (the LLM route is the first server code), then the LLM review, then the generator. Guided scenarios move to Phase 5.
+## Phase 4: Build and hardening
+User decision (after M19): everything must stay free to build and to run, so no paid services. The LLM review and generator (planned as M20 and M21) are dropped, along with anything that needs an API key or a paid plan. The rule-based review (M17, D26) is the app's review.
 - **M19:** Production build and hardening (no new decision unless the build forces one).
   - `npm run build` passes and `npm start` serves the app; fix whatever the build finds (server/client boundaries, browser-only APIs during prerender).
   - Autosave survives `localStorage` being full or disabled: the write failure is reported once in the problem banner instead of throwing.
   - A killed node's panel stops describing traffic it doesn't get ("Each request spends here", "Dropped 100%" of 0), test first in `describe.ts`.
   - Accept: build output shown; tests green; typecheck clean; benchmark unchanged; the built app checked in the browser.
-- **M20:** LLM review (D28, recorded at the start of M20).
-  - A Next.js route (`app/api/review/route.ts`) receives the design, validates it like an import, and runs `analyze()` and `review()` on the server itself, so the prompt uses numbers the server computed, not ones the browser sent.
-  - Model from one config value (SPEC: Claude Sonnet 5.5). The answer is structured JSON; a validator drops any point that names a component not in the design or a figure the engine didn't report, and the page lists what was dropped (user decision). It may not contradict the rule findings or the SPOF list.
-  - Abuse protection (SPEC): per-IP limit (~10 reviews/day), a global daily spend cap, and a cache by design hash. Kept in memory behind a small store interface for now (user decision), so a database can replace it later; safe on a single server only.
-  - The API client is injected: tests use a fake and need no key; the browser check uses `ANTHROPIC_API_KEY` from `.env.local` (user decision). The key never reaches the browser.
-  - "Ask for a review" in the results panel, below the rule findings, with loading, limit-reached and failure states.
-  - Accept: prompt-building, validation, hashing, limit and cap tests (fake clock, fake client) written first; typecheck clean; build passes; one real review checked in the browser.
-- **M21:** LLM generator (D29, recorded at the start of M21).
-  - Describe an app in a sentence or two; the model returns a D23 document that goes through `parseDocument`, is laid out, and opens on the pad after the usual confirmation. An answer that doesn't parse lists its problems and changes nothing.
-  - Same route protections, store and injected client as M20.
-  - Accept: tests for the output schema, the rejection paths and the layout, with a fake client; typecheck clean; build passes; one real generation checked in the browser.
+
+## Phase 5: Guided scenarios
+Free only, all in the browser; grading uses the engine's numbers, never an AI. User decisions: both guided builds (ordered steps, each unlocking the next) and challenges (goals only, any design that meets them passes); goals checked live as the design changes; hints on request, then the reference solution; finished scenarios remembered in this browser.
+- **M20:** Scenario format and grading (D28, recorded at the start of M20).
+  - Pure module in `src/scenarios/`: a scenario is an id, title, brief, kind (guided or challenge), starting D23 document, and steps (a challenge has one), each with goals and hints, plus a reference solution document.
+  - Goals come from a small closed set of checks on the model and its analysis (for example: share succeeding at a user count, monthly cost at most, no single point of failure, success with a named node killed, a component type present). Each check is run at its own user count and kills, so it doesn't depend on the slider, and returns pass or fail with a sentence built from the real numbers.
+  - Accept: every check has passing and failing tests with hand-calculated numbers, written first; scenario documents validated through `parseDocument`; typecheck clean; benchmark unchanged.
+- **M21:** Scenario player.
+  - A Scenarios menu; starting one replaces the pad after the usual confirmation. A brief panel beside the pad lists the current step's goals, each ticking live; a guided build moves to the next step when every goal passes.
+  - Hints revealed one at a time; after the hints, the reference solution opens read-only to compare, and the student's own design for that scenario is kept so they can return to it.
+  - Progress (finished scenarios, current step) kept in `localStorage`, refused storage handled as in D23c.
+  - Accept: store and progress tests written first; typecheck clean; build passes; a scenario played start to finish in the browser.
+- **M22:** Scenario content.
+  - Four or five scenarios across both kinds, for example: scale the monolith, survive a server dying, cut the bill, a million readers, a backlog that never drains.
+  - Accept: per scenario, golden tests that the starting design fails and the reference solution passes each goal, with hand-calculated numbers written before running; each played in the browser.
 
 ## Later
-- Phase 5: guided scenarios → Learn page → auth and cloud saves (Supabase; the M20 limit store moves to Postgres) → v2 engine features (retries, time-based simulation, multi-region, TTL, failover).
+- Free only (user decision): Learn page (annotated classic architectures, reusing templates, notes and read-only mode) → v2 engine features (retries, time-based simulation, multi-region, TTL, failover). Accounts and cloud saves only if a free option is chosen then; the app already saves in the browser and shares by link.
+- Dropped: LLM review, LLM advisor and generator (they need a paid API key).
