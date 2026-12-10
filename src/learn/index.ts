@@ -76,7 +76,7 @@ const threeTierLesson: Lesson = {
     },
     {
       title: LIMITS,
-      text: "Replicas here never lag, so reads are never stale, and a failed primary isn't replaced by a replica: writes simply stop. Real databases fail over, with a pause and some risk of lost writes.",
+      text: "Replicas here never lag, so reads are never stale. Failover is off in this design, so a failed primary isn't replaced by a replica: writes simply stop (the Failover lesson turns it on). Real failover also pauses and can lose writes.",
       highlight: ["db1"],
     },
   ],
@@ -102,7 +102,7 @@ const readHeavyLesson: Lesson = {
     },
     {
       title: "When the cache fails",
-      text: "With cache1 down, every page read fails: in this model a dead cache doesn't fall back to the database (a real app could, if the database can take the load). Only writes get through: {success} succeed.",
+      text: "With cache1 down, every page read fails: its fallback is off, so reads don't go on to the database (the Failover lesson turns it on). Only writes get through: {success} succeed.",
       highlight: ["cache1"],
       users: 12000,
       kill: ["cache1"],
@@ -307,4 +307,56 @@ const retries: Lesson = {
   ],
 };
 
-export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting, retries];
+// D31f: cache1 falls back to db1 when it's down; db1 promotes its one replica when the primary fails.
+const failover: Lesson = {
+  id: "failover",
+  title: "Failover",
+  summary: "Let a dead part hand its work on, and it stops being a single point of failure. Something else pays for it.",
+  document: doc(
+    6000,
+    [
+      client(0.8),
+      { id: "api1", type: "api", params: M(4) },
+      { id: "cache1", type: "cache", params: { ...M(1), hitRate: 0.8, fallback: true } },
+      { id: "db1", type: "sql", params: { size: "M", readReplicas: 1, replicationCost: 1, failover: true } },
+    ],
+    [edge("client1", "api1"), edge("api1", "cache1", "reads"), edge("cache1", "db1", "reads"), edge("api1", "db1", "writes")],
+    { client1: { x: 0, y: 100 }, api1: { x: 260, y: 100 }, cache1: { x: 520, y: 0 }, db1: { x: 780, y: 100 } },
+  ),
+  stops: [
+    {
+      title: "Two parts that could fail",
+      text: "At {users} users cache1 answers most of the {offered:cache1} reads a second, so db1 sees just {offered:db1} ({load:db1}). Both have failover on. {success} succeed.",
+      highlight: ["cache1", "db1"],
+      users: 6000,
+    },
+    {
+      title: "The cache falls back",
+      text: "With cache1 down, its reads go straight to db1 instead of failing: db1 now takes {offered:db1} req/s ({load:db1}) and {success} still succeed. cache1 is no longer a single point of failure.",
+      highlight: ["cache1", "db1"],
+      users: 6000,
+      kill: ["cache1"],
+    },
+    {
+      title: "What the fallback costs",
+      text: "At {users} users with cache1 down, db1 must take every read: {offered:db1} req/s, and its replica runs at {load:db1}. Only {success} succeed. A fallback only works if the origin has room for the whole load.",
+      highlight: ["db1"],
+      users: 12000,
+      kill: ["cache1"],
+    },
+    {
+      title: "A replica takes over",
+      text: "With db1's primary down, its one replica is promoted and serves reads and writes alone: {offered:db1} req/s ({load:db1}). Writes carry on and {success} succeed. Without failover, every write would fail.",
+      highlight: ["db1"],
+      users: 6000,
+      primaryDown: ["db1"],
+    },
+    {
+      title: LIMITS,
+      text: "Promotion here is instant and loses no writes; real failover takes seconds and can drop the last writes. A cache that comes back starts empty, and a cache that dies sends a stampede to the origin at once: neither is modelled.",
+      highlight: ["cache1", "db1"],
+    },
+  ],
+};
+
+export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting, retries, failover];

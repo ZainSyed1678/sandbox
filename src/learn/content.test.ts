@@ -16,15 +16,15 @@ const read = (id: string) => {
 const limits = (id: string) => {
   const lesson = LESSONS.find((l) => l.id === id)!;
   const last = lesson.stops.at(-1)!;
-  return { title: last.title, placeholders: /\{/.test(last.text), users: last.users, kill: last.kill };
+  return { title: last.title, placeholders: /\{/.test(last.text), users: last.users, kill: last.kill, primaryDown: last.primaryDown };
 };
 
 describe("D29g shipped lessons", () => {
   it("lessons in order: the templates, three classics, then the v2 features (D30d)", () => {
-    expect(LESSONS.map((l) => l.id)).toEqual(["monolith", "three-tier", "read-heavy", "async", "url-shortener", "news-feed", "image-hosting", "retries"]);
+    expect(LESSONS.map((l) => l.id)).toEqual(["monolith", "three-tier", "read-heavy", "async", "url-shortener", "news-feed", "image-hosting", "retries", "failover"]);
   });
   it("each ends with what the model leaves out, in fixed prose", () => {
-    for (const l of LESSONS) expect(limits(l.id), l.id).toEqual({ title: "What the model leaves out", placeholders: false, users: undefined, kill: undefined });
+    for (const l of LESSONS) expect(limits(l.id), l.id).toEqual({ title: "What the model leaves out", placeholders: false, users: undefined, kill: undefined, primaryDown: undefined });
   });
   it("Classic 3-tier", () => {
     expect(read("three-tier").slice(0, 3)).toEqual([
@@ -37,7 +37,7 @@ describe("D29g shipped lessons", () => {
     expect(read("read-heavy").slice(0, 3)).toEqual([
       ["12,000 users", "Pages go through the servers, files through the CDN. cache1 gets 960 reads a second and passes only the misses on, so db1 sees 432 (43%). cdn1 sends just 96 misses a second to storage1. 100% succeed for $965 a month."],
       ["20,000 users", "At 20,000 users each server gets 667 req/s (133%) and drops the excess before the cache can help. cache1 and cdn1 have room to spare; 75% succeed."],
-      ["12,000 users, cache1 down", "With cache1 down, every page read fails: in this model a dead cache doesn't fall back to the database (a real app could, if the database can take the load). Only writes get through: 20% succeed."],
+      ["12,000 users, cache1 down", "With cache1 down, every page read fails: its fallback is off, so reads don't go on to the database (the Failover lesson turns it on). Only writes get through: 20% succeed."],
     ]);
   });
   it("Async processing", () => {
@@ -64,6 +64,14 @@ describe("D29g shipped lessons", () => {
     expect(read("image-hosting").slice(0, 2)).toEqual([
       ["20,000 users", "At 20,000 users 1,800 image views a second go to cdn1 (1%), and only its misses reach storage1. Uploads take the other path: api1 gets 200 a second (20%). 100% succeed for $780 a month."],
       ["800,000 users", "At 800,000 users cdn1 takes 72,000 views a second (72%) and storage1 is at 20%: views scale. Uploads don't: api1 gets 8,000 a second (800%) and drops most of them. 91% succeed, because uploads are a small share of requests."],
+    ]);
+  });
+  it("Failover (D31f)", () => {
+    expect(read("failover").slice(0, 4)).toEqual([
+      ["6,000 users", "At 6,000 users cache1 answers most of the 480 reads a second, so db1 sees just 216 (21%). Both have failover on. 100% succeed."],
+      ["6,000 users, cache1 down", "With cache1 down, its reads go straight to db1 instead of failing: db1 now takes 600 req/s (60%) and 100% still succeed. cache1 is no longer a single point of failure."],
+      ["12,000 users, cache1 down", "At 12,000 users with cache1 down, db1 must take every read: 1,200 req/s, and its replica runs at 120%. Only 86% succeed. A fallback only works if the origin has room for the whole load."],
+      ["6,000 users, db1's primary down", "With db1's primary down, its one replica is promoted and serves reads and writes alone: 216 req/s (21%). Writes carry on and 100% succeed. Without failover, every write would fail."],
     ]);
   });
   it("Retries (D30c/d)", () => {

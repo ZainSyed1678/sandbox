@@ -469,7 +469,7 @@ New behaviour type **`resolver`** (used by DNS):
 - `n` is a SPOF ⇔ there is a client `c` and class `k` such that `s_c^k > 0` in the baseline and `s_c^k = 0` with `n` killed.
 - The baseline is the current configuration (existing kills included). Already-killed nodes are not candidates.
 - **No recursion:** SPOF simulations call the core analysis with SPOF detection disabled.
-- **Known limitation (documented):** dead caches fail reads rather than falling back (D5), so caches can appear as SPOFs. Cache fallback is v2.
+- **Known limitation (documented):** dead caches fail reads rather than falling back (D5), so caches can appear as SPOFs. Cache fallback is v2. *(D31: opt-in `fallback` on a cache and `failover` on a SQL node; with them on, the simulation no longer finds those SPOFs.)*
 - **Performance:** benchmark the full analysis (including N SPOF re-runs) on a generated graph of **200 nodes / 400 edges**. Target: **≤ 100 ms** in Node on a typical laptop. The benchmark runs separately from the unit tests, so CI isn't flaky.
 
 ### (d) Scaling recommendations (using potential demand `D`, target `τ`, default 0.7, configurable)
@@ -754,7 +754,7 @@ Top-level fields of a SQL node:
 - All consumers down for a class ⇒ the configured split is kept, so each dead consumer reports its share as `QUEUE_BACKLOG` (total = full publish rate). Publishing still succeeds (D15).
 
 ### (d) Stale reads
-- Warning **`STALE_READS`** when a SQL primary is killed (node not killed), R > 0 and reads arrive: "reads from replicas may be stale: no writes are replicating".
+- Warning **`STALE_READS`** when a SQL primary is killed (node not killed), R > 0 and reads arrive: "reads from replicas may be stale: no writes are replicating". *(D31b: not when failover promotes a replica, since writes replicate again.)*
 
 ### (e) Scope
 - "Restore All clears every kill flag" is UI state: tested with the frontend store (M12+). The engine test is "kill then restore ⇒ identical results".
@@ -1229,3 +1229,62 @@ latency  = A × L_attempt                   Wald's identity: the number of attem
 
 ### (d) Teaching content
 A Retries lesson on the partial-failure design (client1 with 2 retries → dns1 → api1, api2): retries rescue a partial failure (87%); at 12,000 users they don't add capacity (each server at 1,111.9 ⇒ "222%", success still 1,000 ÷ 1,200 ⇒ 83%); limits stop (no backoff, jitter or budget).
+
+## D31 — Failover
+
+**Status:** Accepted (Phase 7 plan: opt-in, off by default; details M27). Revises D5c, D9a, D10c, D14, D16 and D18 only where an option is on.
+
+### (a) The settings
+- A SQL node may have `params.failover: boolean`; a cache (and a CDN, its behaviour twin, D22b) may have `params.fallback: boolean`. Absent means false, and a design without them analyses exactly as before (every template, scenario, lesson and golden number unchanged). New nodes don't get the keys; the panel shows them off.
+- Both only change what happens when the part is down. Up, a node with the option on analyses exactly like one without it.
+
+### (b) SQL failover: a replica is promoted
+- **Failover happens** ⇔ `failover` ∧ `primaryKilled` ∧ ¬`killed` ∧ `R ≥ 1`. The node is then analysed as a live primary with `R − 1` replicas (D5c, D16): one replica became the primary, the rest keep their jobs.
+  - `R = 1`: no replicas left, so the promoted primary serves reads and writes (the R = 0 rule); `pools.replicas = null`.
+  - `R ≥ 2`: primary offered = writes; replicas offered = reads + acceptedWrites × replicationCost × (R − 1), capacity (R − 1) instances.
+  - Writes are accepted again, so they replicate again: no `STALE_READS` (D18d).
+- **No failover possible** (`R = 0`, or the whole node killed): today's behaviour (D9a, D18a): reads and writes fail.
+- Instant and lossless: no promotion pause, no lost writes (documented limits).
+- **Cost** is unchanged: still (1 + R) instances (D20; you pay for the dead one).
+- **Potential** (D10a) follows from the same pools. **Recommendations** (D21) use the node's settings and potential demand, as with any kill, so they don't change.
+- **SPOFs** (D10c) follow by simulation: the primary-only kill now promotes, so a SQL primary with failover on and `R ≥ 1` is no longer a SPOF (proportional drops never reach 0). With `R = 0` it still is.
+
+### (c) Cache fallback: a dead cache passes requests to its origin
+- **Falling back** ⇔ `fallback` ∧ `killed`. The cache serves nothing (status down, accepted 0, offeredLoad `null`, D2) but passes on what it is offered, with **hit rate 0**:
+  - per class `k`, if it has a route for `k` (an edge carrying `k` with ratio > 0, D14): every request of class `k` goes on along its edges (reads at the configured ratio, not × (1 − hit)), and `classDrop_k = 0`;
+  - no route for `k`: class `k` fails here as today (`classDrop_k = 1`). A cache with no origin (D14) gains nothing.
+- **Success:** `s = route` with hit 0 (D2, D14): reads = Π over read edges of `s_child^ratio`.
+- **Latency:** the call to the dead cache fails fast, then the request goes on: the cache's own wait is `fastFailMs` (in place of W), plus the usual Σ effRatio × (hop + L'_child) (D4).
+- **Potential** (D10a) uses the same pass-through, so the origin's potential demand and its recommendation show the full read load: what the fallback costs the origin.
+- **SPOFs** follow by simulation: a single-instance cache with fallback on and a live origin is no longer a SPOF.
+
+### (d) Lesson stops can take a primary down (amends D29a)
+- A stop may list `primaryDown: string[]`, SQL node ids whose primary is killed (`primaryKilled`), next to `kill`. `modelAt` applies both; validation checks the ids are SQL nodes in the design; the walkthrough says "db1's primary down".
+
+### (e) Golden numbers (hand-calculated)
+Users make 6 requests a minute, so `users ÷ 10` req/s. SQL M = 1,000 ops/s per instance.
+- **Classic 3-tier at 9,000, db1's primary down** (900 req/s: 720 r / 180 w; db1 M, R = 1):
+  - failover absent: writes 0, reads 1 ⇒ 720 ÷ 900 = **80%**; `STALE_READS`.
+  - failover on: the promoted replica serves 720 + 180 = 900 ÷ 1,000 = **90%**; `pools.replicas = null`; **100%**; no `STALE_READS`.
+- **R = 2:** client1 (reads 0.8) → db1 (M, R = 2), 12,000 users = 1,200 req/s (960 r / 240 w), primary down, failover on:
+  - primary 240 ÷ 1,000 = 24%; one replica left: 960 + 240 = 1,200 ÷ 1,000 = **120%**, d = 1/6 ⇒ reads 5/6, writes 1 ⇒ (800 + 240) ÷ 1,200 = **13/15 ≈ 86.7%**; `REPLICATION_PRESSURE` 40 writes/s; top-level load 1.2.
+  - failover absent: writes 0; replicas 960 ÷ 2,000 = 48% ⇒ 960 ÷ 1,200 = **80%**.
+  - cost $600 either way.
+- **R = 0** with failover, or db1 killed with failover: identical to failover absent.
+- **SPOFs:** Classic 3-tier (12,000): db1's primary is a SPOF; with failover on it isn't. With R = 0 and failover on it still is.
+- **Read-heavy at 12,000, cache1 down** (1,200 req/s: 960 r / 240 w):
+  - fallback absent (D29g): **20%**.
+  - fallback on: cache1 sends all **960** reads to db1; db1 primary 240 ÷ 1,000 = 24%; replicas 960 + 240 = 1,200 ÷ 1,000 = **120%**, d = 1/6; `REPLICATION_PRESSURE` 40; reads 5/6 × 1 (CDN path) ⇒ (800 + 240) ÷ 1,200 = **86.7%** ⇒ "86%".
+  - cache1's own mean latency = fastFailMs = 1 ms; its read latency = 1 + 1 + (5/6 × L_db1,reads + 1/6 × 1).
+  - db1 potential reads 960 (192 with cache1 up); D21 at τ 0.7: S needs 9 replicas ($1,000), M 3 ($800), L fits with none ($400) ⇒ **L, no replicas, +$0** (null with cache1 up).
+  - SPOFs: cache1 is one (reads) with fallback absent; with fallback on it isn't.
+- **Cache with no origin** (D14), killed, fallback on: identical to fallback absent.
+- **Unchanged:** every template, scenario and lesson analyses identically with the options absent and with them false (with each stop's kills applied).
+
+### (f) Teaching content
+A Failover lesson: client1 (reads 0.8) → api1 (4 × M) → cache1 (M, hit 0.8, reads, fallback) → db1 (M, R = 1, failover); api1 → db1 (writes).
+- 6,000 (600 req/s: 480 r / 120 w): cache1 480; db1 96 + 120 = 216 (primary 12%, replicas 96 + 120 = 216 ÷ 1,000 ⇒ 21%); 100%.
+- 6,000, cache1 down: db1 gets all 600 (replicas 480 + 120 ⇒ 60%); 100%.
+- 12,000, cache1 down: 1,200 req/s; api1 60%; db1 replicas 960 + 240 = 1,200 ⇒ 120%; 86%. (Up: 192 + 240 ⇒ 43%.)
+- 6,000, db1's primary down: the replica is promoted and serves 96 + 120 = 216 ⇒ 21%; 100%.
+- Limits stop: promotion is instant and loses no writes; a cold origin and a stampede on a dead cache are not modelled.

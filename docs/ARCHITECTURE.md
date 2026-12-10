@@ -59,6 +59,7 @@ Every rule applies to reads and writes separately unless a decision says otherwi
 ## Failure injection (D9, D18)
 - `killed` (any non-client node) and `primaryKilled` (SQL) sit beside `params`; killed ⇒ capacity 0, so D2's down rules do the rest.
 - Health checks happen inside `effectiveRatios`: LBs and queues renormalise over live targets; DNS does not.
+- Failover (D31, opt-in): `entriesFor` turns a killed primary with `failover` into a live primary with R − 1 replicas; `fallingBack` gives a killed cache with `fallback` hit rate 0 and makes `forwardPass` pass its offered traffic on.
 
 ## Advice layer (D10, D19)
 - **Unconstrained pass** (`potential.ts`): the same forward pass with unlimited capacities (kills stay) ⇒ `potential` demand and load per node and SQL pool.

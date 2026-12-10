@@ -65,19 +65,20 @@ export function goalText(check: Check): string {
 }
 
 /** D28b, D29a: the design with every kill flag removed, `users` users, and only the given kills. */
-export function modelAt(model: Model, users: number, kill: string[] = []): Model {
+export function modelAt(model: Model, users: number, kill: string[] = [], primaryDown: string[] = []): Model {
   const nodes = model.nodes.map((n) => {
     const { killed: _k, primaryKilled: _p, ...clean } = n as ModelNode & { killed?: boolean; primaryKilled?: boolean };
-    return (kill.includes(n.id) ? { ...clean, killed: true } : clean) as ModelNode;
+    if (kill.includes(n.id)) return { ...clean, killed: true } as ModelNode;
+    return (primaryDown.includes(n.id) ? { ...clean, primaryKilled: true } : clean) as ModelNode; // D31d: lesson stops only
   });
   return { ...model, settings: { ...model.settings, totalUsers: users }, nodes };
 }
 
 /** D28b: analyse `modelAt`, or say why it can't be graded. */
-export function analyseAt(model: Model, users: number, kill: string[] = []): AnalysisResult | Graded {
-  const missing = kill.find((id) => !model.nodes.some((n) => n.id === id));
+export function analyseAt(model: Model, users: number, kill: string[] = [], primaryDown: string[] = []): AnalysisResult | Graded {
+  const missing = [...kill, ...primaryDown].find((id) => !model.nodes.some((n) => n.id === id));
   if (missing) return { pass: false, detail: `${missing} isn't in the design.` };
-  const r = analyze(modelAt(model, users, kill));
+  const r = analyze(modelAt(model, users, kill, primaryDown));
   if (r.status === "invalid") return { pass: false, detail: "The design has errors to fix first." };
   // D28b: an unfinished design (D11 notices) can't pass; e.g. an unconnected client still reports 100%.
   if (r.status === "incomplete") return { pass: false, detail: `The design isn't finished: ${r.notices[0]!.message}.` };

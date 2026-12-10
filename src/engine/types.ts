@@ -66,6 +66,8 @@ export interface Roles {
   dnsIds: Set<string>;
   /** Caches by id ⇒ hit rate (D1, D5). */
   hitRates: Map<string, number>;
+  /** D31c: caches with `fallback` on. Down, they pass requests on with hit rate 0. */
+  fallbackIds: Set<string>;
 }
 
 /** D6: topological order, plus nodes Kahn could not reach (in or downstream of a cycle). */

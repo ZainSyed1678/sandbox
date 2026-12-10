@@ -1,7 +1,7 @@
 import { findBottlenecks, hiddenBottleneckWarnings } from "./bottlenecks";
 import { completenessNotices } from "./completeness";
 import { nodeCost } from "./cost";
-import { effectiveRatios, rolesOf } from "./effective";
+import { effectiveRatios, fallingBack, rolesOf } from "./effective";
 import { outgoingEdges } from "./order";
 import { clientDemand } from "./demand";
 import { forwardPass } from "./forward";
@@ -38,10 +38,10 @@ function run(model: Model): AnalysisResult {
   const notices = completenessNotices(model);
   const design = prepare(model);
   const { capacity, baseMs, clients, sql, demand, order, roles } = design;
-  const { ratios, forward, success, perRequest } = withRetries(design, capacity, sql);
+  const { ratios, forward, success, perRequest, live } = withRetries(design, capacity, sql);
   // D30b: potential and recommendations use the users' demand: a part sized for the target drops nothing, so nothing retries.
-  const potential = potentialPass(order, capacity, edges, ratios, demand, sql);
-  const latency = latencyPass(order, forward, baseMs, edges, settings, roles);
+  const potential = potentialPass(order, capacity, edges, ratios, demand, sql, live.passThrough);
+  const latency = latencyPass(order, forward, baseMs, edges, settings, live.roles);
   // D10c: each candidate changes one node's capacity or SQL entry; everything else is shared with the baseline.
   const spofs = findSpofs(model, demand, success, (killed) => {
     const one = entriesFor(killed);
@@ -130,12 +130,17 @@ function prepare(model: Model) {
   };
 }
 
-/** A node's capacity and, for SQL, its pool settings, with its kill switches applied (D9a, D18a). */
+/**
+ * A node's capacity and, for SQL, its pool settings, with its kill switches applied (D9a, D18a).
+ * D31b: a killed primary with failover on and R ≥ 1 promotes a replica: a live primary and R − 1 replicas.
+ */
 function entriesFor(node: ModelNode): { capacity: number; sql?: SqlParams } {
   const capacity = !is(node, "source") && node.killed ? 0 : capacityOf(node); // D9a: killed ⇒ capacity 0
   if (!is(node, "sqlStore")) return { capacity };
-  const { readReplicas, replicationCost } = node.params;
-  return { capacity, sql: { readReplicas, replicationCost, capacity, primaryKilled: node.primaryKilled === true } };
+  const { readReplicas, replicationCost, failover } = node.params;
+  const primaryKilled = node.primaryKilled === true;
+  if (primaryKilled && failover && readReplicas >= 1) return { capacity, sql: { readReplicas: readReplicas - 1, replicationCost, capacity, primaryKilled: false } };
+  return { capacity, sql: { readReplicas, replicationCost, capacity, primaryKilled } };
 }
 
 /**
@@ -146,10 +151,11 @@ function flow(design: ReturnType<typeof prepare>, capacity: Record<string, numbe
   const { nodes, edges, order, roles, outgoing } = design;
   const down = new Set<string>();
   for (const id in capacity) if (capacity[id] === 0) down.add(id); // D18b: down ⇔ capacity 0
-  const ratios = effectiveRatios(nodes, edges, down, roles);
-  const forward = forwardPass(order, capacity, edges, ratios, demand, sql, outgoing);
-  const success = successPass(order, forward, edges, roles, outgoing);
-  return { ratios, forward, success };
+  const live = fallingBack(roles, down); // D31c: dead caches with fallback pass requests on, hit rate 0
+  const ratios = effectiveRatios(nodes, edges, down, live.roles);
+  const forward = forwardPass(order, capacity, edges, ratios, demand, sql, outgoing, live.passThrough);
+  const success = successPass(order, forward, edges, live.roles, outgoing);
+  return { ratios, forward, success, live };
 }
 
 const CLASSES = ["reads", "writes"] as const;

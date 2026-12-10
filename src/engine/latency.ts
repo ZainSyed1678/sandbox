@@ -15,6 +15,7 @@ const CLASSES = ["reads", "writes"] as const;
  *   Cache reads: (1 − hit) is already in effRatio. No read route ⇒ misses fail fast: + (1 − hit) × fastFailMs (D14)
  *   SQL (D16): W per pool. L_reads starts from the read pool's W (replicas if R > 0), L_writes from the primary's.
  *   DNS (D7, D17): W = 0 and the hop into it costs 0.
+ *   Cache falling back (D31c): W = fastFailMs; hit rate 0 is already in `roles` and effRatio.
  *   Queue: L = W (publish ack only). Consume edges are async: no latency, no unreliable flag upstream (D4, D15)
  *
  * Educational approximation: Poisson arrivals, exponential service, load spread evenly.
@@ -26,14 +27,15 @@ export function latencyPass(
   baseMs: Record<string, number>,
   edges: Edge[],
   settings: LatencySettings,
-  { lbIds, queueIds, dnsIds, hitRates }: Roles,
+  { lbIds, queueIds, dnsIds, hitRates, fallbackIds }: Roles,
 ): Record<string, NodeLatency> {
   const result: Record<string, NodeLatency> = {};
   const outgoing = outgoingEdges(edges);
 
   for (const id of [...order].reverse()) {
     const node = forward.nodes[id]!;
-    const own = queueing(node, baseMs[id]!);
+    // D31c: a call to a dead cache that falls back fails fast, then goes on to the origin.
+    const own = queueing(node, fallbackIds.has(id) && node.status === "down" ? settings.fastFailMs : baseMs[id]!);
     // D16: a SQL node's classes wait in different pools. Ordinary nodes: one pool for both.
     let pools: NodeLatency["pools"];
     let byClass: PerClass<Queueing> = { reads: own, writes: own };

@@ -76,7 +76,7 @@ describe("undersized 3-tier: 6,000 users ⇒ 600 req/s into one medium API serve
   it("single points of failure in id order: api1, db1 primary, lb1", () => {
     expect(spofLines(model, r)).toEqual([
       { nodeId: "api1", label: "api1: single point of failure", why: "Runs as one copy; run two or more so one can fail. If it fails, reads and writes stop." },
-      { nodeId: "db1", label: "db1 primary: single point of failure", why: "One primary takes every write; failover is not modelled. If it fails, reads and writes stop." },
+      { nodeId: "db1", label: "db1 primary: single point of failure", why: "One primary takes every write, and no replica can take over. If it fails, reads and writes stop." },
       { nodeId: "lb1", label: "lb1: single point of failure", why: "Runs as one copy; run two or more so one can fail. If it fails, reads and writes stop." },
     ]);
   });
@@ -210,5 +210,31 @@ describe("D30 retries in the worked sums", () => {
   it("0 retries: no extra line", () => {
     const { model, r } = run(6000, [retrying(0), api("api1"), sql("M")], [edge("client1", "api1"), edge("api1", "db1")]);
     expect(workedLines(model, r, "client1")).toEqual(["6,000 users → 600 req/s"]);
+  });
+});
+
+describe("D31 failover and fallback in the worked sums", () => {
+  const failover = (R: number): ModelNode => ({ ...sql("M", R), primaryKilled: true, params: { size: "M", readReplicas: R, replicationCost: 1, failover: true } } as ModelNode);
+  it("R = 1, primary down, 4,000 users: the promoted replica takes all 400 (40%)", () => {
+    const { model, r } = threeTier(4000, failover(1));
+    expect(workedLines(model, r, "db1")).toEqual(["primary down: a replica took over", "400 ÷ 1,000 = 40%"]);
+    expect(downTime(model, r, "db1")).toBeNull();
+  });
+  it("R = 2: one replica left, so the sum divides by 1 × 1,000", () => {
+    const { model, r } = threeTier(4000, failover(2));
+    expect(workedLines(model, r, "db1")).toEqual(["primary down: a replica took over", "primary 80 ÷ 1,000 = 8%", "replicas 400 ÷ (1 × 1,000) = 40%"]);
+  });
+  it("a primary with replicas and failover off is a SPOF because failover is off", () => {
+    const { model, r } = threeTier(4000, sql("M", 1));
+    expect(spofLines(model, r).find((s) => s.nodeId === "db1")?.why).toBe("One primary takes every write, and failover is off. If it fails, writes stop.");
+  });
+  it("a dead cache with fallback passes its 320 reads on to the origin", () => {
+    const cache: ModelNode = { id: "cache1", type: "cache", killed: true, params: { instances: 1, size: "M", hitRate: 0.8, fallback: true } } as ModelNode;
+    const { model, r } = run(4000, [client, api("api1"), cache, sql("M")], [
+      edge("client1", "api1"), { ...edge("api1", "cache1"), carries: "reads" }, { ...edge("cache1", "db1"), carries: "reads" }, { ...edge("api1", "db1"), carries: "writes" },
+    ]);
+    expect(workedLines(model, r, "cache1")).toEqual(["down: 320 req/s go straight to the origin"]);
+    expect(droppedText(r.nodes.cache1!)).toBe("0%"); // it fails none of them: they go on
+    expect(downTime(model, r, "cache1")).toBeNull();
   });
 });

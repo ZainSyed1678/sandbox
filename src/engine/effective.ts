@@ -8,15 +8,30 @@ export const routesClass = (edge: Edge, k: "reads" | "writes") => (edge.carries 
 
 /** Derives the special routing roles from the model's node types. */
 export function rolesOf(nodes: ModelNode[]): Roles {
-  const roles: Roles = { lbIds: new Set(), queueIds: new Set(), dnsIds: new Set(), hitRates: new Map() };
+  const roles: Roles = { lbIds: new Set(), queueIds: new Set(), dnsIds: new Set(), hitRates: new Map(), fallbackIds: new Set() };
   for (const n of nodes) {
     const behaviour = BEHAVIOUR[n.type];
     if (behaviour === "loadBalancer" || behaviour === "resolver") roles.lbIds.add(n.id); // D17b: DNS splits like an LB
     if (behaviour === "resolver") roles.dnsIds.add(n.id);
     else if (behaviour === "queue") roles.queueIds.add(n.id);
-    else if (is(n, "cache")) roles.hitRates.set(n.id, n.params.hitRate);
+    else if (is(n, "cache")) {
+      roles.hitRates.set(n.id, n.params.hitRate);
+      if (n.params.fallback) roles.fallbackIds.add(n.id);
+    }
   }
   return roles;
+}
+
+/**
+ * D31c: caches with `fallback` on that are down pass their requests on with hit rate 0.
+ * Returns those ids and the roles with their hit rates set to 0 (unchanged roles when there are none).
+ */
+export function fallingBack(roles: Roles, down: Set<string>): { passThrough: Set<string>; roles: Roles } {
+  const passThrough = new Set([...roles.fallbackIds].filter((id) => down.has(id)));
+  if (passThrough.size === 0) return { passThrough, roles };
+  const hitRates = new Map(roles.hitRates);
+  for (const id of passThrough) hitRates.set(id, 0);
+  return { passThrough, roles: { ...roles, hitRates } };
 }
 
 /**

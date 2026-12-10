@@ -19,11 +19,12 @@ export function potentialPass(
   ratios: Record<string, PerClass<number>>,
   demand: Record<string, Flow>,
   sql: Record<string, SqlParams>,
+  passThrough: Set<string> = new Set(), // D31c: a dead cache with fallback passes its demand on
 ): Record<string, NodePotential> {
   const unlimited = (c: number) => (c === 0 ? 0 : Infinity);
   const capacityUnlimited = Object.fromEntries(Object.entries(capacity).map(([id, c]) => [id, unlimited(c)]));
   const sqlUnlimited = Object.fromEntries(Object.entries(sql).map(([id, p]) => [id, { ...p, capacity: unlimited(p.capacity) }]));
-  const forward = forwardPass(order, capacityUnlimited, edges, ratios, demand, sqlUnlimited);
+  const forward = forwardPass(order, capacityUnlimited, edges, ratios, demand, sqlUnlimited, undefined, passThrough);
 
   const result: Record<string, NodePotential> = {};
   for (const id of order) {

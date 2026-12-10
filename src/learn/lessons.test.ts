@@ -98,6 +98,13 @@ describe("D29c validateLesson", () => {
       'Stop 1 ("One"): {offered} needs a component id.',
     ]);
   });
+  it("D31d: primaryDown names a SQL database in the design", () => {
+    expect(validateLesson(lesson({ stops: [stop({ primaryDown: ["db1"] })] }))).toEqual([]);
+    expect(validateLesson(lesson({ stops: [stop({ title: "P", primaryDown: ["api1", "db9"] })] }))).toEqual([
+      "Stop 1 (\"P\"): takes down api1's primary, but api1 isn't a SQL database in the design.",
+      "Stop 1 (\"P\"): takes down db9's primary, but db9 isn't a SQL database in the design.",
+    ]);
+  });
   it("no stops, and a document that doesn't open", () => {
     expect(validateLesson(lesson({ stops: [] }))).toEqual(["The lesson has no stops."]);
     expect(validateLesson(lesson({ document: { version: 1 } }))[0]).toMatch(/^The document doesn't open \(/);

@@ -16,6 +16,9 @@ const ClientParamsSchema = z.object({
   retries: z.number().int().min(0).max(5).optional(),
 });
 
+// D31a: a dead cache passes requests to its origin; absent ⇒ false.
+const fallback = z.boolean().optional();
+
 // D9a/D18a: kill switch on every non-client node; absent ⇒ false. Parameters stay untouched.
 const killed = z.boolean().optional();
 
@@ -36,13 +39,13 @@ const NODE_SCHEMAS = {
     id,
     type: z.literal("cdn"),
     killed,
-    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1) }),
+    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1), fallback }),
   }),
   cache: z.object({
     id,
     type: z.literal("cache"),
     killed,
-    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1) }),
+    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1), fallback }),
   }),
   sql: z.object({
     id,
@@ -50,7 +53,12 @@ const NODE_SCHEMAS = {
     killed,
     primaryKilled: z.boolean().optional(), // D9a: writes fail, replicas keep serving reads
     // D5c: R = 0 ⇒ primary only. replicationCost: replica work per replicated write (1 = same as the write).
-    params: z.object({ size: SizeSchema, readReplicas: z.number().int().min(0).default(0), replicationCost: z.number().min(0).default(1) }),
+    params: z.object({
+      size: SizeSchema,
+      readReplicas: z.number().int().min(0).default(0),
+      replicationCost: z.number().min(0).default(1),
+      failover: z.boolean().optional(), // D31a: a killed primary promotes a replica; absent ⇒ false
+    }),
   }),
 };
 const NodeSchema = z.discriminatedUnion("type", [

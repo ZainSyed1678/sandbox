@@ -67,6 +67,15 @@ function NumberField({ label, hint, value, min, max, step = 1, onChange }: {
   );
 }
 
+/** D31a: an opt-in behaviour, off unless ticked. */
+function CheckField({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <Field label={label} hint={hint}>
+      {(ids) => <input type="checkbox" {...ids} className="h-4 w-4 accent-ink" checked={checked} onChange={(e) => onChange(e.currentTarget.checked)} />}
+    </Field>
+  );
+}
+
 function SizeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <Field label="Size">
@@ -82,7 +91,7 @@ function SizeField({ value, onChange }: { value: string; onChange: (v: string) =
 }
 
 function NodeFields({ node }: { node: ModelNode }) {
-  const set = (patch: Record<string, number | string>) => designStore.getState().updateNode(node.id, patch);
+  const set = (patch: Record<string, number | string | boolean>) => designStore.getState().updateNode(node.id, patch);
   const p = node.params as Record<string, number | string>;
   return (
     <>
@@ -97,10 +106,14 @@ function NodeFields({ node }: { node: ModelNode }) {
       {"instances" in p && <NumberField label="Instances" value={Number(p.instances)} min={1} onChange={(v) => set({ instances: Math.round(v) })} />}
       {"size" in p && <SizeField value={String(p.size)} onChange={(v) => set({ size: v })} />}
       {"hitRate" in p && <NumberField label="Hit rate" hint="Share of reads answered here, 0 to 1" value={Number(p.hitRate)} min={0} max={1} step={0.05} onChange={(v) => set({ hitRate: v })} />}
+      {(node.type === "cache" || node.type === "cdn") && (
+        <CheckField label="Fall back" hint="If it's down, requests go straight to its origin" checked={node.params.fallback === true} onChange={(v) => set({ fallback: v })} />
+      )}
       {node.type === "sql" && (
         <>
           <NumberField label="Read replicas" value={node.params.readReplicas} min={0} onChange={(v) => set({ readReplicas: Math.round(v) })} />
           <NumberField label="Replication cost" hint="Replica work per write; 1 = same as the write" value={node.params.replicationCost} min={0} step={0.1} onChange={(v) => set({ replicationCost: v })} />
+          <CheckField label="Failover" hint="If the primary fails, a replica takes over" checked={node.params.failover === true} onChange={(v) => set({ failover: v })} />
         </>
       )}
       {node.type === "dns" && <p className="py-1.5 text-pencil">Nothing to configure: DNS splits by the weights on its edges.</p>}
@@ -116,13 +129,24 @@ function FailureControls({ node }: { node: Exclude<ModelNode, { type: "client" }
   const { setKilled, setPrimaryKilled } = designStore.getState();
   const killed = node.killed === true;
   const primaryKilled = node.type === "sql" && node.primaryKilled === true;
+  // D31: what the opt-in failover and fallback change about a failure.
+  const promoted = primaryKilled && node.type === "sql" && node.params.failover === true && node.params.readReplicas >= 1;
+  const fallsBack = killed && (node.type === "cache" || node.type === "cdn") && node.params.fallback === true;
   const btn = (danger: boolean) =>
     `h-[30px] rounded-sheet border px-3 text-[13px] font-semibold ${danger ? "border-hot bg-sheet text-hot hover:bg-hot-soft" : "border-pencil bg-sheet text-ink hover:border-ink"}`;
   return (
     <div className="mt-2 border-t border-rule pt-3">
       <h3 className="font-semibold">Failure test</h3>
       <p className="mb-2 text-[12px] leading-4 text-pencil">
-        {killed ? `${node.id} is down: it handles nothing until restored.` : primaryKilled ? "The primary is down: writes fail; replicas keep serving reads, which may be stale." : "Kill it to see what still works. Its settings are kept."}
+        {fallsBack
+          ? `${node.id} is down: requests go straight to its origin until restored.`
+          : killed
+            ? `${node.id} is down: it handles nothing until restored.`
+            : promoted
+              ? "The primary is down: a replica took over, so writes carry on with one replica fewer."
+              : primaryKilled
+                ? "The primary is down: writes fail; replicas keep serving reads, which may be stale."
+                : "Kill it to see what still works. Its settings are kept."}
       </p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={btn(!killed)} onClick={() => setKilled(node.id, !killed)}>

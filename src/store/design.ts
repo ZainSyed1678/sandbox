@@ -85,7 +85,7 @@ export interface DesignState {
   /** Returns the new id, or null when read-only. */
   addNode: (type: NodeType, at: Point) => string | null;
   moveNode: (id: string, to: Point) => void;
-  updateNode: (id: string, patch: Record<string, number | string>) => void;
+  updateNode: (id: string, patch: Record<string, number | string | boolean>) => void;
   deleteNode: (id: string) => void;
   /** Returns the new edge id, or null for a self-edge, a duplicate source → target, or read-only. */
   connect: (source: string, target: string) => string | null;

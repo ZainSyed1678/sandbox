@@ -13,6 +13,8 @@ export interface Stop {
   highlight: string[];
   users?: number;
   kill?: string[];
+  /** D31d: SQL nodes whose primary is down (the replicas keep running). */
+  primaryDown?: string[];
 }
 
 /** D29a. `document` is a D23 document, untrusted until parsed; always shown read-only. */
@@ -51,9 +53,9 @@ function fill(model: Model, r: AnalysisResult, name: string, id: string | undefi
 /** D29a/b: the stop's model, its analysis and its text with live values filled. Never throws. */
 export function stopAt(model: Model, stop: Stop): StopView {
   const users = stop.users ?? model.settings.totalUsers;
-  const r = analyseAt(model, users, stop.kill);
+  const r = analyseAt(model, users, stop.kill, stop.primaryDown);
   if ("pass" in r) return { ok: false, problem: r.detail };
-  const m = modelAt(model, users, stop.kill);
+  const m = modelAt(model, users, stop.kill, stop.primaryDown);
   const text = stop.text.replace(PLACEHOLDER, (token, name: string, id?: string) => fill(m, r, name, id) ?? token);
   return { ok: true, model: m, result: r, text };
 }
@@ -70,6 +72,7 @@ export function validateLesson(lesson: Lesson): string[] {
     const own: string[] = [];
     for (const id of stop.highlight) if (!has(id)) own.push(`highlights ${id}, which isn't in the design.`);
     for (const id of stop.kill ?? []) if (!has(id)) own.push(`kills ${id}, which isn't in the design.`);
+    for (const id of stop.primaryDown ?? []) if (!model.nodes.some((n) => n.id === id && n.type === "sql")) own.push(`takes down ${id}'s primary, but ${id} isn't a SQL database in the design.`);
     for (const [token, name, id] of stop.text.matchAll(PLACEHOLDER)) {
       if (!(name! in LIVE)) own.push(`${token} isn't a live value.`);
       else if (LIVE[name as keyof typeof LIVE] && id === undefined) own.push(`${token} needs a component id.`);
@@ -96,9 +99,9 @@ export function padAt(lesson: Lesson, index: number): { ok: true; doc: SavedDocu
   return { ok: true, doc: { ...parsed.doc, model: view.model, layout: { ...parsed.doc.layout, notes: [], readOnly: true } }, result: view.result, text: view.text };
 }
 
-/** D29f: the stop's users and failures in words: "4,000 users, api1 down". */
+/** D29f: the stop's users and failures in words: "4,000 users, api1 down" (D31d: "db1's primary down"). */
 export function situation(model: Model): string {
-  const down = model.nodes.filter((n) => "killed" in n && n.killed).map((n) => n.id);
+  const down = model.nodes.flatMap((n) => ("killed" in n && n.killed ? [n.id] : n.type === "sql" && n.primaryKilled ? [`${n.id}'s primary`] : []));
   const list = down.length <= 1 ? down.join("") : `${down.slice(0, -1).join(", ")} and ${down.at(-1)}`;
   return `${num(model.settings.totalUsers)} users${down.length ? `, ${list} down` : ""}`;
 }

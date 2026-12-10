@@ -49,14 +49,29 @@ function usersOf(model: Model, clientId: string): number {
 
 const nodeOf = (model: Model, id: string) => model.nodes.find((n) => n.id === id)!;
 
+/** D31b: the primary is down and a replica took its place. */
+const promoted = (node: ModelNode) => node.type === "sql" && !node.killed && node.primaryKilled === true && node.params.failover === true && node.params.readReplicas >= 1;
+
+/** D31c: a dead cache with fallback on, passing requests on to its origin (a class with nowhere to go still fails). */
+const fallsBack = (node: ModelNode, res: NodeResult) =>
+  (node.type === "cache" || node.type === "cdn") && node.params.fallback === true && res.status === "down" && (res.classDrop.reads === 0 || res.classDrop.writes === 0);
+
 /** Down with nothing still serving. A killed primary makes a SQL node "down" while its replicas still serve reads (D18a). */
 function fullyDown(node: ModelNode, res: NodeResult): boolean {
   const replicasServe = node.type === "sql" && !node.killed && res.pools?.replicas;
-  return res.status === "down" && !replicasServe;
+  return res.status === "down" && !replicasServe && !fallsBack(node, res);
 }
 
-/** The Dropped row. A down node has d = 1 by definition (D4), which only means something if requests arrive. */
-export const droppedText = (res: NodeResult) => (total(res.offered) === 0 ? "none arriving" : lost(res.dropFraction));
+/**
+ * The Dropped row: the share of arriving requests that fail here, from the per-class drops (D16), so a dead cache
+ * that falls back (D31c) shows 0%. Equals dropFraction for every other node. A down node has d = 1 by definition (D4),
+ * which only means something if requests arrive.
+ */
+export function droppedText(res: NodeResult): string {
+  const arriving = total(res.offered);
+  if (arriving === 0) return "none arriving";
+  return lost((res.offered.reads * res.classDrop.reads + res.offered.writes * res.classDrop.writes) / arriving);
+}
 
 /** The time rows for a fully down node: every request costs fastFailMs (D4: d = 1 ⇒ L' = fastFailMs). null when it runs. */
 export function downTime(model: Model, r: AnalysisResult, id: string): string | null {
@@ -76,19 +91,23 @@ export function workedLines(model: Model, r: AnalysisResult, id: string): string
     return lines;
   }
   if (fullyDown(node, res)) return ["down: requests fail fast"];
+  if (fallsBack(node, res)) return [`down: ${num(total(res.offered))} req/s go straight to the origin`];
   if (res.status === "idle") return ["no traffic"];
+  // D31b: after a promotion one replica fewer serves reads.
+  const lead = promoted(node) ? ["primary down: a replica took over"] : [];
   if (node.type === "sql" && res.pools?.replicas) {
     const { primary, replicas } = res.pools;
     const cap = REGISTRY.sql.capacityPerInstance[node.params.size];
     return [
+      ...lead,
       primary.status === "down" ? "primary: down, writes fail" : `primary ${num(total(primary.offered))} ÷ ${num(cap)} = ${pct(primary.offeredLoad)}`,
-      `replicas ${num(total(replicas.offered))} ÷ (${node.params.readReplicas} × ${num(cap)}) = ${pct(replicas.offeredLoad)}`,
+      `replicas ${num(total(replicas.offered))} ÷ (${node.params.readReplicas - lead.length} × ${num(cap)}) = ${pct(replicas.offeredLoad)}`,
     ];
   }
   const cap = capacityOf(node);
   const offered = total(res.offered);
   if (cap === null) return [`${num(offered)} req/s, no capacity limit modelled`];
-  const lines = [`${num(offered)} ÷ ${num(cap)} = ${pct(res.offeredLoad)}`];
+  const lines = [...lead, `${num(offered)} ÷ ${num(cap)} = ${pct(res.offeredLoad)}`];
   if (res.dropFraction > 0) lines.push(`→ ${num(offered * res.dropFraction)} req/s dropped`);
   return lines;
 }
@@ -205,8 +224,10 @@ export function fixGroups(model: Model, r: AnalysisResult): FixGroup[] {
 export function spofLines(model: Model, r: AnalysisResult): { nodeId: string; label: string; why: string }[] {
   return r.spofs.map((s) => {
     const classes = (["reads", "writes"] as const).filter((k) => s.affected.some((a) => a.class === k)).join(" and ");
-    const type = nodeOf(model, s.nodeId).type;
-    const reason = s.part === "primary" ? "One primary takes every write; failover is not modelled."
+    const node = nodeOf(model, s.nodeId);
+    const type = node.type;
+    const reason = s.part === "primary"
+      ? `One primary takes every write, and ${node.type === "sql" && node.params.readReplicas > 0 ? "failover is off" : "no replica can take over"}.`
       : type === "dns" ? "One DNS provider."
       : "Runs as one copy; run two or more so one can fail.";
     return { nodeId: s.nodeId, label: `${s.nodeId}${s.part === "primary" ? " primary" : ""}: single point of failure`, why: `${reason} If it fails, ${classes} stop.` };
