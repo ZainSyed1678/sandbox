@@ -38,7 +38,8 @@ function run(model: Model): AnalysisResult {
   const notices = completenessNotices(model);
   const design = prepare(model);
   const { capacity, baseMs, clients, sql, demand, order, roles } = design;
-  const { ratios, forward, success } = flow(design, capacity, sql);
+  const { ratios, forward, success, perRequest } = withRetries(design, capacity, sql);
+  // D30b: potential and recommendations use the users' demand: a part sized for the target drops nothing, so nothing retries.
   const potential = potentialPass(order, capacity, edges, ratios, demand, sql);
   const latency = latencyPass(order, forward, baseMs, edges, settings, roles);
   // D10c: each candidate changes one node's capacity or SQL entry; everything else is shared with the baseline.
@@ -71,8 +72,12 @@ function run(model: Model): AnalysisResult {
   const clientResults: AnalysisResult["clients"] = {};
   const everyone: Population[] = [];
   for (const id of Object.keys(clients)) {
-    const pop = { demand: demand[id]!, success: success[id]!, latency: latency[id]!.endToEndMs, unreliable: latency[id]!.unreliable };
-    clientResults[id] = { demand: pop.demand, ...outcome([pop]) };
+    const A = perRequest[id];
+    // D30b: each attempt costs one attempt's latency on average (Wald's identity).
+    const attemptMs = latency[id]!.endToEndMs;
+    const ms = A ? { reads: A.reads * attemptMs.reads, writes: A.writes * attemptMs.writes } : attemptMs;
+    const pop = { demand: demand[id]!, success: success[id]!, latency: ms, unreliable: latency[id]!.unreliable };
+    clientResults[id] = { demand: pop.demand, ...(A && { attempts: scale(pop.demand, A) }), ...outcome([pop]) };
     everyone.push(pop);
   }
 
@@ -137,14 +142,65 @@ function entriesFor(node: ModelNode): { capacity: number; sql?: SqlParams } {
  * Traffic and success only: everything a SPOF re-run needs (D10c). Latency, potential, warnings and
  * SPOFs are left out, so a simulation never starts more simulations.
  */
-function flow(design: ReturnType<typeof prepare>, capacity: Record<string, number>, sql: Record<string, SqlParams>) {
-  const { nodes, edges, demand, order, roles, outgoing } = design;
+function flow(design: ReturnType<typeof prepare>, capacity: Record<string, number>, sql: Record<string, SqlParams>, demand = design.demand) {
+  const { nodes, edges, order, roles, outgoing } = design;
   const down = new Set<string>();
   for (const id in capacity) if (capacity[id] === 0) down.add(id); // D18b: down ⇔ capacity 0
   const ratios = effectiveRatios(nodes, edges, down, roles);
   const forward = forwardPass(order, capacity, edges, ratios, demand, sql, outgoing);
   const success = successPass(order, forward, edges, roles, outgoing);
   return { ratios, forward, success };
+}
+
+const CLASSES = ["reads", "writes"] as const;
+const MAX_ROUNDS = 1000;
+const TOLERANCE = 1e-12;
+const scale = (f: Flow, a: PerClass<number>): Flow => ({ reads: f.reads * a.reads, writes: f.writes * a.writes });
+
+/** D30b: attempts per request with R retries and per-attempt failure f: 1 + f + … + f^R. */
+function attemptsPer(f: number, retries: number): number {
+  let sum = 1;
+  let term = 1;
+  for (let i = 0; i < retries; i++) {
+    term *= f;
+    sum += term;
+  }
+  return sum;
+}
+
+/**
+ * D30b: traffic and success with client retries, at the least fixed point of
+ *   attempts = demand × A(f),  f = 1 − per-attempt success at those attempts.
+ * Starting from A = 1, A only rises (more load never raises success, D2), so the rounds converge from below.
+ * Nodes and edges carry attempts; each retrying client's success becomes 1 − f^(R+1).
+ * `perRequest` holds A for each retrying client (absent otherwise). No client retries ⇒ exactly one plain pass.
+ */
+function withRetries(design: ReturnType<typeof prepare>, capacity: Record<string, number>, sql: Record<string, SqlParams>) {
+  const retrying = Object.entries(design.clients).filter(([, c]) => (c.retries ?? 0) > 0).map(([id, c]) => [id, c.retries!] as const);
+  if (retrying.length === 0) return { ...flow(design, capacity, sql), perRequest: {} as Record<string, PerClass<number>> };
+
+  const perRequest: Record<string, PerClass<number>> = Object.fromEntries(retrying.map(([id]) => [id, { reads: 1, writes: 1 }]));
+  let result = flow(design, capacity, sql);
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    let change = 0;
+    for (const [id, retries] of retrying) {
+      for (const k of CLASSES) {
+        const next = attemptsPer(1 - result.success[id]![k], retries);
+        change = Math.max(change, Math.abs(next - perRequest[id]![k]));
+        perRequest[id]![k] = next;
+      }
+    }
+    if (change <= TOLERANCE && round > 0) break;
+    const demand = { ...design.demand };
+    for (const [id] of retrying) demand[id] = scale(design.demand[id]!, perRequest[id]!);
+    result = flow(design, capacity, sql, demand);
+  }
+  const success = { ...result.success };
+  for (const [id, retries] of retrying) {
+    const s = result.success[id]!;
+    success[id] = { reads: 1 - (1 - s.reads) ** (retries + 1), writes: 1 - (1 - s.writes) ** (retries + 1) };
+  }
+  return { ...result, success, perRequest };
 }
 
 function capacityOf(node: ModelNode): number {

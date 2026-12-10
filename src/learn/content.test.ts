@@ -20,8 +20,8 @@ const limits = (id: string) => {
 };
 
 describe("D29g shipped lessons", () => {
-  it("seven lessons in order: the templates, then three classics", () => {
-    expect(LESSONS.map((l) => l.id)).toEqual(["monolith", "three-tier", "read-heavy", "async", "url-shortener", "news-feed", "image-hosting"]);
+  it("lessons in order: the templates, three classics, then the v2 features (D30d)", () => {
+    expect(LESSONS.map((l) => l.id)).toEqual(["monolith", "three-tier", "read-heavy", "async", "url-shortener", "news-feed", "image-hosting", "retries"]);
   });
   it("each ends with what the model leaves out, in fixed prose", () => {
     for (const l of LESSONS) expect(limits(l.id), l.id).toEqual({ title: "What the model leaves out", placeholders: false, users: undefined, kill: undefined });
@@ -64,6 +64,12 @@ describe("D29g shipped lessons", () => {
     expect(read("image-hosting").slice(0, 2)).toEqual([
       ["20,000 users", "At 20,000 users 1,800 image views a second go to cdn1 (1%), and only its misses reach storage1. Uploads take the other path: api1 gets 200 a second (20%). 100% succeed for $780 a month."],
       ["800,000 users", "At 800,000 users cdn1 takes 72,000 views a second (72%) and storage1 is at 20%: views scale. Uploads don't: api1 gets 8,000 a second (800%) and drops most of them. 91% succeed, because uploads are a small share of requests."],
+    ]);
+  });
+  it("Retries (D30c/d)", () => {
+    expect(read("retries").slice(0, 2)).toEqual([
+      ["4,000 users, api1 down", "With api1 down, dns1 still sends it half the tries: DNS has no health checks. Each failed try is tried again, up to twice, so 87% succeed. The cost: api2 gets 350 tries a second and runs at 70%."],
+      ["12,000 users", "At 12,000 users both servers are overloaded. Retries resend what was dropped, so each server gets 1,112 tries a second (222%), yet only 83% succeed: the servers can't do more work, retried or not."],
     ]);
   });
 });

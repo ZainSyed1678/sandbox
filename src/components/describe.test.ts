@@ -197,3 +197,18 @@ describe("M19: a killed node's panel describes no traffic it doesn't get", () =>
     expect(downTime(p.model, p.r, "db1")).toBeNull();
   });
 });
+
+describe("D30 retries in the worked sums", () => {
+  const retrying = (retries: number): ModelNode => ({ ...client, params: { ...client.params, retries } } as ModelNode);
+  it("a retrying client shows its tries; api1 shows the load the tries make (Monolith, 6,000 users, D30c)", () => {
+    const { model, r } = run(6000, [retrying(1), api("api1"), sql("M")], [edge("client1", "api1"), edge("api1", "db1")]);
+    expect(workedLines(model, r, "client1")).toEqual(["6,000 users → 600 req/s", "1 retry → 845 tries/s"]);
+    expect(workedLines(model, r, "api1")).toEqual(["845 ÷ 500 = 168%", "→ 345 req/s dropped"]);
+    const two = run(6000, [retrying(2), api("api1"), sql("M")], [edge("client1", "api1"), edge("api1", "db1")]);
+    expect(workedLines(two.model, two.r, "client1")).toEqual(["6,000 users → 600 req/s", "2 retries → 1,112 tries/s"]);
+  });
+  it("0 retries: no extra line", () => {
+    const { model, r } = run(6000, [retrying(0), api("api1"), sql("M")], [edge("client1", "api1"), edge("api1", "db1")]);
+    expect(workedLines(model, r, "client1")).toEqual(["6,000 users → 600 req/s"]);
+  });
+});

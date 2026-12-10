@@ -91,6 +91,7 @@ function NodeFields({ node }: { node: ModelNode }) {
           <NumberField label="Share of users" hint="Relative to other clients" value={node.params.userShare} min={0} step={0.1} onChange={(v) => set({ userShare: v })} />
           <NumberField label="Requests per user" hint="Per minute" value={node.params.requestsPerUserPerMin} min={0} onChange={(v) => set({ requestsPerUserPerMin: v })} />
           <NumberField label="Reads" hint="Share of requests, 0 to 1" value={node.params.readRatio} min={0} max={1} step={0.05} onChange={(v) => set({ readRatio: v })} />
+          <NumberField label="Retries" hint="Tries again after a failure, 0 to 5" value={node.params.retries ?? 0} min={0} max={5} onChange={(v) => set({ retries: Math.round(v) })} />
         </>
       )}
       {"instances" in p && <NumberField label="Instances" value={Number(p.instances)} min={1} onChange={(v) => set({ instances: Math.round(v) })} />}

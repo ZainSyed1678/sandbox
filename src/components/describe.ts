@@ -67,7 +67,14 @@ export function downTime(model: Model, r: AnalysisResult, id: string): string | 
 export function workedLines(model: Model, r: AnalysisResult, id: string): string[] {
   const node = nodeOf(model, id);
   const res = r.nodes[id]!;
-  if (node.type === "client") return [`${num(usersOf(model, id))} users → ${num(total(r.clients[id]?.demand ?? { reads: 0, writes: 0 }))} req/s`];
+  if (node.type === "client") {
+    const lines = [`${num(usersOf(model, id))} users → ${num(total(r.clients[id]?.demand ?? { reads: 0, writes: 0 }))} req/s`];
+    const attempts = r.clients[id]?.attempts;
+    const retries = node.params.retries ?? 0;
+    // D30b: the tries the retries add are the load the design really carries.
+    if (attempts) lines.push(`${retries} ${retries === 1 ? "retry" : "retries"} → ${num(total(attempts))} tries/s`);
+    return lines;
+  }
   if (fullyDown(node, res)) return ["down: requests fail fast"];
   if (res.status === "idle") return ["no traffic"];
   if (node.type === "sql" && res.pools?.replicas) {

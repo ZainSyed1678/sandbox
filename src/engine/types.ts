@@ -200,7 +200,8 @@ export interface AnalysisResult {
   warnings: Issue[];
   nodes: Record<string, NodeResult>;
   edges: Record<string, EdgeResult>;
-  clients: Record<string, Outcome & { demand: Flow }>;
+  /** D30b: `attempts` (demand × attempts per request) only when the client retries. */
+  clients: Record<string, Outcome & { demand: Flow; attempts?: Flow }>;
   overall: Outcome;
   /** D10b: highest current and highest potential offered load; null when nothing has load. */
   bottlenecks: { current: Bottleneck | null; potential: Bottleneck | null };

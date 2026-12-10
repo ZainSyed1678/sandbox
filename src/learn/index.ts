@@ -43,7 +43,7 @@ const monolithLesson: Lesson = {
     },
     {
       title: LIMITS,
-      text: "Latency here is a queueing estimate, not a measurement, and there are no retries: a dropped request is simply lost. Real clients retry, which adds load just when a server is already full.",
+      text: "Latency here is a queueing estimate, not a measurement, and this client doesn't retry: a dropped request is simply lost. Real clients retry, which adds load just when a server is already full (see the Retries lesson).",
       highlight: ["api1"],
     },
   ],
@@ -269,4 +269,42 @@ const imageHosting: Lesson = {
   ],
 };
 
-export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting];
+// D30d: client1 retries twice; DNS splits evenly with no health checks (D18b).
+const retries: Lesson = {
+  id: "retries",
+  title: "Retries",
+  summary: "Trying again rescues a partial failure, but can't add capacity to a full server.",
+  document: doc(
+    4000,
+    [
+      { ...client(0.8), params: { ...client(0.8).params, retries: 2 } },
+      { id: "dns1", type: "dns", params: {} },
+      { id: "api1", type: "api", params: M(1) },
+      { id: "api2", type: "api", params: M(1) },
+    ],
+    [edge("client1", "dns1"), edge("dns1", "api1"), edge("dns1", "api2")],
+    { client1: { x: 0, y: 100 }, dns1: { x: 260, y: 100 }, api1: { x: 520, y: 0 }, api2: { x: 520, y: 200 } },
+  ),
+  stops: [
+    {
+      title: "Retries rescue a partial failure",
+      text: "With api1 down, dns1 still sends it half the tries: DNS has no health checks. Each failed try is tried again, up to twice, so {success} succeed. The cost: api2 gets {offered:api2} tries a second and runs at {load:api2}.",
+      highlight: ["client1", "api2"],
+      users: 4000,
+      kill: ["api1"],
+    },
+    {
+      title: "Retries don't add capacity",
+      text: "At {users} users both servers are overloaded. Retries resend what was dropped, so each server gets {offered:api1} tries a second ({load:api1}), yet only {success} succeed: the servers can't do more work, retried or not.",
+      highlight: ["api1", "api2"],
+      users: 12000,
+    },
+    {
+      title: LIMITS,
+      text: "Every retry goes out at once: no backoff, no jitter and no retry budget, which real clients use to stop a retry storm. Servers never retry their own calls, and a failed try is assumed as likely to fail again as the first.",
+      highlight: ["client1"],
+    },
+  ],
+};
+
+export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting, retries];

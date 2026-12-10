@@ -12,6 +12,8 @@ const ClientParamsSchema = z.object({
   userShare: nonNegative,
   requestsPerUserPerMin: nonNegative,
   readRatio: z.number().min(0).max(1),
+  /** D30a: tries again after a failure, 0–5; absent ⇒ 0. */
+  retries: z.number().int().min(0).max(5).optional(),
 });
 
 // D9a/D18a: kill switch on every non-client node; absent ⇒ false. Parameters stay untouched.

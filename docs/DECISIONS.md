@@ -1197,3 +1197,35 @@ Seven lessons, in this order: the four templates, then three classics the engine
   - 20,000: 2,000 req/s (1,800 r / 200 w); cdn1 1,800 ÷ 100,000 = 1.8% ⇒ 1%; api1 200 ÷ 1,000 = 20%; 100%; $100 + $40 + $40 + $200 + $400 = **$780**.
   - 800,000: 80,000 req/s (72,000 r / 8,000 w); cdn1 72%; lb1 80%; api1 8,000 ÷ 1,000 = 800%, accepts 1,000, writes succeed ⅛; storage1 7,200 + 1,000 = 8,200 ÷ 40,000 = 20.5% ⇒ 20%; db1 50%; reads 1 ⇒ (72,000 + 1,000) ÷ 80,000 = 91.25% ⇒ 91%.
   - Limits: no CDN geography, no per-object limits, no bandwidth pricing (D8).
+
+## D30 — Retries
+
+**Status:** Accepted (Phase 7 plan: opt-in, off by default; details M26)
+
+### (a) The setting
+- A client may have `retries`: a whole number 0–5. Absent means 0, and a design without it analyses exactly as before (every template, scenario, lesson and golden number unchanged). New clients don't get the key; the panel shows 0.
+- Retries belong to the client only: a request that fails anywhere on its path is tried again from the start, up to `retries` more times, at once (no backoff, no jitter, no retry budget: documented limits). Servers don't retry their own calls.
+
+### (b) Steady state with retries (per client, per class)
+Every attempt is independent and sees the same chance of failing, `f = 1 − s`, where `s` is the client's per-attempt success (D2) at the load the attempts themselves create. With `R` retries:
+```
+A        = 1 + f + f² + … + f^R            attempts per request
+offered  = demand × A                      what the client sends into its connections
+success  = 1 − f^(R+1)                     share of requests that eventually succeed
+latency  = A × L_attempt                   Wald's identity: the number of attempts is a stopping time
+```
+- `f` depends on the load, and the load on `A`, so the engine finds the fixed point: start at `A = 1`, run the traffic and success passes with every client's attempts, recompute every `A`, repeat. More attempts never raise success anywhere (D2 drops only grow with load), so `A` rises monotonically to the least fixed point, below `R + 1`. Stop when no `A` changes by more than 10⁻¹² or after 1,000 rounds; deterministic either way.
+- `f = 1` (everything on the path down) gives `A = R + 1` and success 0 directly.
+- Reported per client: `demand` stays the users' requests; a new `attempts` (reads, writes) is added when `retries > 0`. Overall success and latency are weighted by demand (requests), as before. Node and edge traffic are attempts: that is the load the parts really carry.
+- **Potential load and recommendations (D10d)** use the users' demand without retries: a part sized for 70% drops nothing, so nothing is retried.
+- **SPOFs (D10c)** are unchanged: proportional drops never reach 100% unless a part is down, so retries can't turn a client's success from positive to 0 or back. The SPOF re-runs stay at demand without retries.
+
+### (c) Golden numbers (hand-calculated)
+- **Overload doesn't improve.** Monolith (D25c) at 6,000 users, client1 `retries: 1`: one wall, so accepted work stays 500 req/s and success stays 500 ÷ 600 = **5/6** (83%); `f² = 1/6`, `f = 0.408248…`, api1 offered `500 ÷ (1 − f)` = **844.95** req/s ⇒ 168.99% ⇒ "168%". `retries: 2`: `f³ = 1/6`, `f = 0.550321…`, api1 offered **1,111.9** ⇒ "222%"; success still 83%. db1 still receives 500.
+- **Partial failure improves.** client1 (`retries: 2`) → dns1 → api1, api2 (1 × M each), 4,000 users = 400 req/s, api1 down: DNS keeps the even split (no health checks, D18b) and api2 is not overloaded, so `f = ½`, `A = 1.75`, attempts **700** req/s, 350 to each API; api2 350 ÷ 500 = **70%**; success `1 − ⅛ = 87.5%` ⇒ "87%" (50% without retries).
+- **Everything down.** Monolith with api1 down at 4,000 users, `retries: 3`: `f = 1`, `A = 4`, api1 offered **1,600**; success 0.
+- **Latency:** the partial-failure case's latency is exactly 1.75 × the latency of the same design at 7,000 users (700 req/s) with no retries.
+- **Unchanged:** every template, scenario and lesson document analyses identically with `retries` absent and with `retries: 0`.
+
+### (d) Teaching content
+A Retries lesson on the partial-failure design (client1 with 2 retries → dns1 → api1, api2): retries rescue a partial failure (87%); at 12,000 users they don't add capacity (each server at 1,111.9 ⇒ "222%", success still 1,000 ÷ 1,200 ⇒ 83%); limits stop (no backoff, jitter or budget).
