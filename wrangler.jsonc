@@ -1,7 +1,7 @@
 // Cloudflare deploy: the app is a static export (next.config.ts), so the Worker only serves the files in out/.
 // Having this file stops `wrangler deploy` from auto-configuring a server-side Next.js build (OpenNext).
 {
-  "name": "sysdesign",
+  "name": "sandbox",
   "compatibility_date": "2026-12-08",
   "assets": {
     "directory": "./out",
