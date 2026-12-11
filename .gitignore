@@ -1,6 +1,7 @@
 node_modules/
 coverage/
 .next/
+out/
 .env*
 tsconfig.tsbuildinfo
 next-env.d.ts

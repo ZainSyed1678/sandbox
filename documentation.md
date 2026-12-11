@@ -944,3 +944,10 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Content: a ninth lesson, Failover (D31f), five stops. The Classic 3-tier limits stop and the Read-heavy "When the cache fails" stop no longer say the model can't fail over or fall back; they point to the lesson.
 - Gates: 497 tests in 37 files; typecheck clean; build passes; benchmark median 67.4 ms. Checked in the browser (`built`, port 3001): Read-heavy at 12,000, tick Fall back on cache1 ⇒ its SPOF goes; kill it ⇒ 86%, db1 replicas 1,200 ÷ (1 × 1,000) = 120%, fix "db1: large, no replicas", pressure 40 writes/s; reload keeps the setting (autosave). db1 Failover ticked ⇒ its primary SPOF goes; kill primary ⇒ "432 ÷ 1,000 = 43%", still 100%. `/learn#failover` stops 1 and 4 read as calculated; no console errors.
 - Not verified: share links and export/import with the new keys weren't opened in the browser (they reuse the schema, which the tests cover); the CDN `fallback` toggle wasn't clicked in the browser (same code path as the cache, covered by a schema test only); the benchmark design has no failover or fallback on.
+
+## Hosting: static export for Cloudflare Pages
+- User decision: host on Cloudflare Pages (free; the app is static, so no server-side Next.js is needed).
+- `next.config.ts`: `output: "export"` (the build writes plain files to `out/`) and `trailingSlash: true` (writes `learn/index.html`, so `/learn` works on any static server). `out/` added to `.gitignore`.
+- `npm run build` passes and writes `out/index.html`, `out/learn/index.html` and `out/_next/`. `npm run start` (`next start`) no longer applies to an export.
+- Cloudflare Pages settings: build command `npm run build`, output directory `out`.
+- Not verified: `out/` hasn't been opened in a browser yet. The `built` launch config still runs `next start` and needs changing to serve `out/` (e.g. `python -m http.server 3001 --bind 127.0.0.1 --directory out`); nothing is deployed.
