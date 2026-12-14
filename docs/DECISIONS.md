@@ -1347,3 +1347,15 @@ The sandbox, rule-based review, lessons and scenarios don't use the Worker, so n
 - A `system` message or a tool list from the browser is refused.
 - Each error in (e) has a test; a refused request never reaches the model.
 - Nothing written to the counter or the log contains the address or message text.
+
+### (g) Measured with the real model (2026-12-14)
+- **Thinking can be turned off** with `chat_template_kwargs: { enable_thinking: false }`. The same question cost 17.5 neurons with it off and 43.8 with it on.
+- **Cost per answer**, thinking off, one question with no earlier conversation: mean 23.6 neurons over 10 questions when the tool returned the engine's raw JSON, and 14.4 over 4 of them when it returned short sentences. That is about 420 and 690 answers a day for all users together (the estimate in (b) was 182). Longer conversations cost more, because every call sends the earlier messages again.
+- Cloudflare's published prices match what it reports: 663 tokens in and 27 out gave 4.629 neurons = 663 × 0.0055 + 27 × 0.0364.
+- **Raw engine JSON misleads the model.** With the cache of Read-heavy down, the engine says 0% of reads succeed; from JSON the model answered that the system stays operational, and from sentences it gave 0% of reads and 20% overall.
+
+Consequences for M32:
+- Tool results are short sentences built in code, never engine JSON.
+- A what-if result gives the figures before and after, because the model otherwise invents the direction of a change ("rises to 24%" when it fell from 43%).
+- An unknown component id is an error that lists the valid ids. The model invented `db1-primary`, and ignoring it gave an answer about the undamaged design.
+- The number check is needed: even from sentences the model stated figures no tool had returned ("reduce its load to 50%"; it would be 60%).

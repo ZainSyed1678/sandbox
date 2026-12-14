@@ -1046,5 +1046,12 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Tests first: `worker/handler.test.ts` (17), failing before the code existed. 546 tests, typecheck (now also covers `worker/`) and build pass; `wrangler deploy --dry-run` bundles it (123 KB gzipped).
 - Checked in Cloudflare's local runtime with Turnstile's published test keys: static pages still served (200, and 404 for an unknown one) while the model is unreachable; each error code over HTTP; 71 chat calls, 70 of them at once, gave exactly 60 accepted and 11 refused.
 - New dev dependencies: `wrangler` and `@cloudflare/workers-types`. Nothing was added to what the browser downloads.
-- **M31 is not finished.** Not verified, because they need the user's Cloudflare sign-in: a real answer from GLM-4.7-Flash, its real cost, whether `enable_thinking: false` turns its thinking off, and the CPU time per request on the free plan.
+- At this point M31 was not finished (see the next entry). Not verified, because they need the user's Cloudflare sign-in: a real answer from GLM-4.7-Flash, its real cost, whether `enable_thinking: false` turns its thinking off, and the CPU time per request on the free plan.
 - Before the AI can work on the live site: a Turnstile widget, and the secrets `SESSION_SECRET` and `TURNSTILE_SECRET`. Until then `/api/*` answers `AI_UNAVAILABLE`, and nothing in the app calls it yet.
+
+## M31 finished: the real model
+- The user signed in to Cloudflare. 23 test runs (10 different questions, some repeated) went to GLM-4.7-Flash with the real prompt, tool list and engine through a throwaway Worker, then one conversation through the M31 Worker itself: it asked for `analyze`, got the result and answered correctly, with the calls left counting down 59, 58. About 530 of the day's 10,000 free neurons were used.
+- Measurements and what they mean for M32 are in D34g: thinking can be turned off, an answer costs 14 to 24 neurons, and tool results must be sentences with before and after figures.
+- Quality, judged by hand against the engine: from raw JSON several answers were wrong (one agreed with a false claim, one missed a total read outage). From sentences the main point was right in all 4 repeated questions, with small errors in side remarks.
+- The first run of the two failure questions was thrown out: the throwaway Worker set the kill flags in the wrong place, so nothing was killed. They were fixed and run again.
+- Not verified: CPU time per request on the free plan (it needs a deploy), the live site (not pushed yet), and Granite (M34).
