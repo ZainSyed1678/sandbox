@@ -1027,3 +1027,9 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Pausing holds the sound too, and a jump cuts it. There is no separate mute button. Stills (reduced motion) are silent.
 - Browsers can keep a page silent until the reader first clicks or presses a key, so a tour opened directly by its address may start silent.
 - 529 tests, typecheck and build pass. Checked in the browser pane by logging every sound of a full run, plus pause and resume; the mix peaks at about 0.67 of full scale. Not verified: how it sounds to the ear, and other browsers. Who made the moving stone sound and on what terms is unknown, so that is the user's to settle before this is deployed.
+
+## Phases 8–12 planned: AI and low-level design
+- User decisions, from a question-and-answer planning session: AI is back, on free tiers that can't bill (this replaces the Phase 4 decision to drop it). Order: AI tutor, fine-tuned explainer, knowledge (RAG), agents, low-level design, then M28–M30. CI/CD, a mock interview and Docker are out. The repo stays private for now.
+- Rules: the engine is always right and supplies every number about a design; the AI suggests and the student applies; chats are not stored.
+- Roadmap: M31–M45 in `docs/ROADMAP.md`, decisions from D34. No code or dependency added.
+- Checked in Cloudflare's docs on 2026-12-14: 10,000 free neurons a day, then an error rather than a bill; 10 ms CPU per request on free Workers. Not verified: LangGraph.js in the browser, the cost per answer (an estimate), fine-tuning on the 6 GB GPU.

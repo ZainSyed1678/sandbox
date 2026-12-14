@@ -102,7 +102,7 @@ Order agreed with the user: templates first (they are the golden graphs and revi
   - Accept: encode/decode round-trip and rejection tests; typecheck clean; checked in the browser: copy link, open in a fresh tab, confirmation when a design exists, broken link lists its problems.
 
 ## Phase 4: Build and hardening
-User decision (after M19): everything must stay free to build and to run, so no paid services. The LLM review and generator (planned as M20 and M21) are dropped, along with anything that needs an API key or a paid plan. The rule-based review (M17, D26) is the app's review.
+User decision (after M19): everything must stay free to build and to run, so no paid services. The LLM review and generator (planned as M20 and M21) are dropped, along with anything that needs an API key or a paid plan. The rule-based review (M17, D26) is the app's review. (Amended by the plan for Phases 8–12: AI is allowed again on free tiers that can't bill.)
 - **M19:** Production build and hardening (no new decision unless the build forces one).
   - `npm run build` passes and `npm start` serves the app; fix whatever the build finds (server/client boundaries, browser-only APIs during prerender).
   - Autosave survives `localStorage` being full or disabled: the write failure is reported once in the problem banner instead of throwing.
@@ -140,6 +140,8 @@ Free only, all in the browser; every number a lesson shows comes from the engine
   - Accept: per lesson, golden tests for every stop's numbers, hand-calculated before running; every lesson passes `validateLesson`; each walked through in the browser.
 
 ## Phase 7: Engine v2
+Paused after M27 (user decision): M28–M30 wait until Phases 8–12 are done.
+
 Free only, all in the browser; the engine stays pure, deterministic and hand-checkable. User decisions: retries, failover, cache expiry (TTL) and time-based simulation, in that order; multi-region left for later; **every new behaviour is opt-in and off by default**, so saved designs, share links, templates, scenarios, lessons and every existing golden number are unchanged (a test asserts this for each milestone); each feature ends with teaching content that shows it (a lesson stop or a scenario).
 - **M26:** Retries (D30, recorded at the start of M26).
   - An optional retry count on a client (and on connections out of a server, if the decision finds that teachable): a dropped request is tried again, so success rises while the offered load on the overloaded part multiplies. Steady state: offered = d-weighted geometric sum, hand-checkable; a retry storm shows as load above 100% that more retries make worse. Latency adds the time of the failed tries.
@@ -161,6 +163,78 @@ Free only, all in the browser; the engine stays pure, deterministic and hand-che
   - Content: a lesson or scenario where a backlog drains after a spike, and the Async lesson's "steady state, not a timeline" stop updated to point to it.
   - Accept: typecheck clean; build passes; played in the browser.
 
+## Phases 8–12: AI and low-level design
+User decisions, for all five phases:
+- **Purpose:** a portfolio project that is also a real learning tool. No deadline. Order: tutor, fine-tune, knowledge, agents, low-level design (LLD), then M28–M30.
+- **Free tiers only**, never one that can bill (no card on file, no paid plan). When a quota runs out, the AI says so and the rest of the app keeps working.
+- **The engine is always right.** Every number the AI states about a design comes from an engine call. Scenario grading stays AI-free. `src/engine` stays untouched by AI code.
+- **The AI suggests; the student applies.** It never edits the pad itself.
+- **Privacy:** no accounts; chats are never stored; only anonymous totals are kept (errors, response time, quota used, thumbs up/down).
+- **Not doing:** CI/CD (tests, typecheck and build are run by hand before each push), a mock interview, Docker, and training on Claude or ChatGPT output. The repo stays private for now.
+
+Each milestone's decision is recorded in DECISIONS.md at its start, numbered from D34 (D32 and D33 are reserved for M28 and M29). Percentages below are starting targets, to be adjusted with the user after the first real run.
+
+## Phase 8: AI tutor
+- **M31:** Spike and Worker.
+  - Spike first: LangGraph.js running in the browser, with its effect on page size measured. If it fails or is too heavy, stop and bring the user options.
+  - The Cloudflare Worker gains one AI route beside the static files: it holds the system prompt and passes messages to Workers AI (start with Qwen3-30B; the evals decide whether Granite 4.0 Micro is good enough). The engine does not run in the Worker (10 ms CPU limit on the free plan).
+  - Limits: about 15 questions per person per day, a bot check, a cap on message size, and a clear "out of quota for today" answer.
+  - Accept: limit and validation tests with a fake model; typecheck clean; build passes; the static pages still work with the AI route down; the real cost per answer measured (estimate: 45 neurons on Qwen3-30B, of 10,000 a day shared by all users).
+- **M32:** Tutor.
+  - The agent loop runs in the browser and calls the engine as tools: analyse, change users, kill or restore a part, review. Tools work on a copy of the design, so the pad never changes.
+  - Chat panel: guides first (a question or a hint), gives the full answer when asked; inside a scenario, hints only.
+  - A number check in code: any figure about the design that doesn't match an engine result stops the answer from being shown.
+  - Accept: tool and number-check tests written first, with a fake model; checked in the browser on the four templates.
+- **M33:** Question my design.
+  - Code chooses what to ask about; the AI only words the question. Two kinds: weak parts (near capacity, single points of failure, review findings) and other styles (SQL or NoSQL, direct call or queue, cache or read replicas).
+  - Up to 3 questions, only when the student clicks the button. For another style, both versions' engine numbers can be shown side by side.
+  - Accept: a firing and a non-firing test for every rule, hand-calculated; checked in the browser.
+- **M34:** Evals and monitoring.
+  - About 50 fixed questions with known answers, run on demand and before an AI release (they use the same daily quota as users).
+  - Targets: design numbers match the engine 100%; names the right bottleneck or failure at least 90%; gives away a scenario's solution never.
+  - Anonymous totals as listed above.
+  - Accept: one command prints the scores; Qwen3-30B and Granite compared and the model chosen from the result.
+
+## Phase 9: Fine-tuned explainer
+One narrow job: turn engine results into a clear explanation of why a design broke. Not a general system design expert. Python code lives in `training/`, separate from the app and its build; weights go on Hugging Face, not in git.
+- **M35:** Dataset.
+  - The engine generates thousands of varied designs with correct results; an open-licence model writes the explanations; a checker rejects any example whose numbers don't match the engine.
+  - About 200 examples reviewed by the user are the test set, kept out of training.
+  - Accept: checker tests first; no design appears in both training and test sets; counts of kept and rejected examples recorded.
+- **M36:** Training and comparison.
+  - QLoRA on an open-licence base of about 1.5–3B, on the user's 6 GB GPU or free Colab.
+  - Accept: the base model and the fine-tuned one scored on the same test set; results written up whichever wins.
+- **M37:** Offline tutor in the browser.
+  - Only if the fine-tuned model beats its base. Runs through WebLLM (WebGPU): opt-in, laptops only, with the download size (about 1–2 GB expected) shown before it starts. The number check from M32 applies here too.
+  - Accept: works offline after the download; a browser without WebGPU says so and keeps the hosted tutor.
+
+## Phase 10: Knowledge
+- **M38:** Concept notes.
+  - 30–40 short notes (caching, replication, queues and so on), each a readable page. Links to outside sources, but no copied text.
+  - Accept: every note reviewed by the user; every figure about the model matches DECISIONS.md.
+- **M39:** RAG with citations.
+  - The notes and lessons are indexed (Cloudflare free tier); the tutor cites the note it used, as a link to its page.
+  - Accept: the evals gain citation questions, with a relevant note cited at least 90%; a question the notes don't cover is said to be not covered.
+
+## Phase 11: Agents
+- **M40:** Design generator.
+  - Describe an app; the AI drafts a design; code checks it; a failed check goes back with the engine's reason, up to 3 repairs. The result opens as a preview to accept or reject. If it still fails, the best attempt is shown with what is wrong.
+  - Checks: loads through `parseDocument` with no engine errors; at least 99% of requests succeed at the users asked for; no single point of failure if high availability was asked for; within the budget if one was given; not oversized (no component could lose an instance and still pass the other checks).
+  - Accept: a passing and a failing test for every check, hand-calculated; on about 30 fixed descriptions, at least 70% pass on the first draft and 90% after repairs.
+- **M41:** MCP server.
+  - A small package run on the user's own computer, exposing `analyze`, `review` and `share link` to AI clients. No hosting and no quota.
+  - Accept: tool tests; used from one real MCP client.
+
+## Phase 12: Low-level design
+Double-click a component to open its inside view. Object-oriented LLD (class diagrams, patterns) is left for later.
+- **M42:** Inside the SQL database: tables, indexes and queries. Main lesson: a missing index turns a lookup into a full table scan.
+- **M43:** Inside the cache: keys, expiry and eviction.
+- **M44:** Inside the API server: endpoints and request steps.
+  - M42–M44 accept: the maths is recorded first and lives in a pure module with hand-calculated tests; saved with the design, and older designs still load; checked in the browser.
+- **M45:** Inside choices change the main canvas.
+  - Opt-in and off by default: for example, removing an index lowers the database's capacity and the whole system's numbers follow.
+  - Accept: golden tests first; option off ⇒ identical results for every template, scenario and lesson; benchmark ≤ 100 ms; a lesson stop or scenario that teaches it; the tutor can explain it.
+
 ## Later
 - Free only (user decision): multi-region (geography, latency between regions, region failure), deferred at the Phase 7 plan. Accounts and cloud saves only if a free option is chosen then; the app already saves in the browser and shares by link.
-- Dropped: LLM review, LLM advisor and generator (they need a paid API key).
+- CI/CD, object-oriented LLD, and making the repo public (first settle the rights to the tour character and the stone sound; this also matters for the live site).
