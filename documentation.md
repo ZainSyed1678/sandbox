@@ -1033,3 +1033,18 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Rules: the engine is always right and supplies every number about a design; the AI suggests and the student applies; chats are not stored.
 - Roadmap: M31–M45 in `docs/ROADMAP.md`, decisions from D34. No code or dependency added.
 - Checked in Cloudflare's docs on 2026-12-14: 10,000 free neurons a day, then an error rather than a bill; 10 ms CPU per request on free Workers. Not verified: LangGraph.js in the browser, the cost per answer (an estimate), fine-tuning on the 6 GB GPU.
+
+## M31 (started): LangGraph.js spike
+- Built in a separate copy of the repo, so no dependency was added here. LangGraph.js 1.8.0 runs in the browser from the static production build: model → tools → model, with the tool calling the real engine (Monolith at 12,000 users: api load 2.4 = 1,200 ÷ 500, as calculated by hand), and a clean stop when cancelled. No console errors and no requests to other sites.
+- Size, gzipped: about 244 KB, downloaded only when the graph is first opened; the sandbox page grows by 6 KB (318 to 324).
+- Found while checking: Cloudflare deprecated Qwen3-30B, the planned model, on 2026-11-20. D34 proposes GLM-4.7-Flash.
+- D34 (the Worker's routes, limits, errors and tests) is written as Proposed and waits for the user's review.
+- Not verified: any real model call, the real cost per answer, whether GLM's thinking can be turned off, and browsers other than the app's built-in one.
+
+## M31: AI Worker (D34), all but the real model call
+- D34 accepted by the user. `worker/`: `handler.ts` (the two routes, checks and errors), `session.ts` (signed sessions, daily person key), `counter.ts` (60 calls a day), `prompt.ts` (model, system prompt, tool list), `index.ts` (connects Cloudflare's services). `wrangler.jsonc` runs it for `/api/*` only.
+- Tests first: `worker/handler.test.ts` (17), failing before the code existed. 546 tests, typecheck (now also covers `worker/`) and build pass; `wrangler deploy --dry-run` bundles it (123 KB gzipped).
+- Checked in Cloudflare's local runtime with Turnstile's published test keys: static pages still served (200, and 404 for an unknown one) while the model is unreachable; each error code over HTTP; 71 chat calls, 70 of them at once, gave exactly 60 accepted and 11 refused.
+- New dev dependencies: `wrangler` and `@cloudflare/workers-types`. Nothing was added to what the browser downloads.
+- **M31 is not finished.** Not verified, because they need the user's Cloudflare sign-in: a real answer from GLM-4.7-Flash, its real cost, whether `enable_thinking: false` turns its thinking off, and the CPU time per request on the free plan.
+- Before the AI can work on the live site: a Turnstile widget, and the secrets `SESSION_SECRET` and `TURNSTILE_SECRET`. Until then `/api/*` answers `AI_UNAVAILABLE`, and nothing in the app calls it yet.

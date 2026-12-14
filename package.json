@@ -8,17 +8,19 @@
     "start": "next start",
     "test": "vitest run --passWithNoTests --exclude \"bench/**\"",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
     "bench": "vitest run --dir bench --silent=false"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
     "@xyflow/react": "^13.0.3",

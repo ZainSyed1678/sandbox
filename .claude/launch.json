@@ -18,6 +18,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "3001", "--bind", "127.0.0.1", "--directory", "out"],
       "port": 3001
+    },
+    {
+      "name": "worker",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["wrangler", "dev", "--local", "--port", "8787"],
+      "port": 8787
     }
   ]
 }

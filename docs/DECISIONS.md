@@ -1288,3 +1288,62 @@ A Failover lesson: client1 (reads 0.8) → api1 (4 × M) → cache1 (M, hit 0.8,
 - 12,000, cache1 down: 1,200 req/s; api1 60%; db1 replicas 960 + 240 = 1,200 ⇒ 120%; 86%. (Up: 192 + 240 ⇒ 43%.)
 - 6,000, db1's primary down: the replica is promoted and serves 96 + 120 = 216 ⇒ 21%; 100%.
 - Limits stop: promotion is instant and loses no writes; a cold origin and a stampede on a dead cache are not modelled.
+
+## D34 — AI Worker
+
+**Status:** Accepted (M31). Cloudflare facts are from its docs on 2026-12-14.
+
+### (a) Agent loop in the browser, LangGraph.js
+- The spike passed: `StateGraph` from `@langchain/langgraph/web` ran model → tools → model in the production build, with the tool calling `analyze`, and stopped on an `AbortSignal`. The model was a stand-in; no real AI call has been made yet.
+- It is loaded only when the tutor opens (`import()`). Size, gzipped: about 244 KB once, on first open. The sandbox page itself went from 318 to 324 KB.
+- The dependency is added in M32, where it is first used, not in M31.
+
+### (b) Model
+- Amends the plan: Qwen3-30B was deprecated by Cloudflare on 2026-11-20. Start with **GLM-4.7-Flash** (`@cf/zai-org/glm-4.7-flash`); Granite 4.0 H Micro stays the cheaper candidate for the M34 evals.
+- The model id is one constant, because hosted models get retired.
+- Estimate for 6,000 tokens in and 600 out: GLM 6,000 × 5,500 ÷ 10⁶ + 600 × 36,400 ÷ 10⁶ = 33 + 21.84 = **54.84 neurons**, about 182 answers a day for all users together. Granite: 9.252 + 6.0948 = **15.35**, about 651. GLM is a reasoning model, and thinking tokens would raise its cost: M31 tests whether thinking can be turned off, and measures the real figure.
+
+### (c) Routes
+The static files are served as today and never wait on the Worker. Only `/api/*` runs it.
+- `POST /api/session`: takes a Turnstile token, checks it with Cloudflare, and returns a signed session valid for 1 hour. (A Turnstile token works once and lasts 5 minutes, so it can't cover a conversation.)
+- `POST /api/chat`: takes the session and the messages, makes **one** model call, and returns the assistant's message (text or tool calls) and the calls left today. The browser runs the tools and calls again.
+- The Worker adds the system prompt and the tool list. The browser can't send either, so the route can't be used as a general-purpose chatbot with someone else's prompt.
+- No streaming: an answer has to pass the number check (M32) before it is shown.
+
+### (d) Limits
+| Limit | Value |
+|---|---|
+| Model calls per person per day | 60 (15 questions × up to 4 calls each) |
+| Messages per request | at most 40 |
+| Request body | at most 32 KB |
+| Answer length | at most 800 tokens |
+
+- Calls are counted, not questions, because the Worker can't trust the browser to say where a question starts.
+- The day is UTC, like Cloudflare's quota.
+- Counts live in a Durable Object: Cloudflare's own rate limiter only covers 10 or 60 seconds, separately in each location. A call is counted before the model runs, so parallel requests can't slip past.
+- For IPv6, only the first 64 bits of the address count: one home owns that whole block and could otherwise change address for a fresh allowance.
+- **Privacy:** a person is a keyed hash of the IP address and the date. Neither the address nor any message is stored or logged, and counts are deleted the next day. People behind one shared address (a college network) share one allowance.
+
+### (e) Errors
+JSON `{ error: code }`; the browser matches on the code.
+| Code | Status | When |
+|---|---|---|
+| `BAD_REQUEST` | 400 | wrong shape, unknown role, or too many messages |
+| `TOO_LARGE` | 413 | body over the limit |
+| `BOT_CHECK_FAILED` | 403 | Turnstile says no |
+| `SESSION_EXPIRED` | 401 | missing, altered or expired session |
+| `PERSON_LIMIT` | 429 | 60 calls used |
+| `QUOTA_USED` | 503 | Cloudflare's daily free quota is gone |
+| `AI_UNAVAILABLE` | 502 | any other model failure |
+
+`QUOTA_USED` is recognised by code 3036 (documented) or the words "daily free allocation" (users report it as 4006, a code also used for outages). Without its two secrets the Worker answers `AI_UNAVAILABLE` to everything.
+
+The sandbox, rule-based review, lessons and scenarios don't use the Worker, so none of these affect them.
+
+### (f) Tests (written first, with a fake model, clock, counter and Turnstile)
+- Call 60 is allowed, call 61 is `PERSON_LIMIT`, and the first call after 00:00 UTC is allowed again.
+- A session is accepted at 59 min 59 s and refused at 60 min; changing one character refuses it.
+- 40 messages pass and 41 fail; 32,768 bytes pass and 32,769 fail.
+- A `system` message or a tool list from the browser is refused.
+- Each error in (e) has a test; a refused request never reaches the model.
+- Nothing written to the counter or the log contains the address or message text.

@@ -177,9 +177,9 @@ Each milestone's decision is recorded in DECISIONS.md at its start, numbered fro
 ## Phase 8: AI tutor
 - **M31:** Spike and Worker.
   - Spike first: LangGraph.js running in the browser, with its effect on page size measured. If it fails or is too heavy, stop and bring the user options.
-  - The Cloudflare Worker gains one AI route beside the static files: it holds the system prompt and passes messages to Workers AI (start with Qwen3-30B; the evals decide whether Granite 4.0 Micro is good enough). The engine does not run in the Worker (10 ms CPU limit on the free plan).
+  - The Cloudflare Worker gains one AI route beside the static files: it holds the system prompt and passes messages to Workers AI (start with GLM-4.7-Flash, as Qwen3-30B has been deprecated (D34b); the evals decide whether Granite 4.0 Micro is good enough). The engine does not run in the Worker (10 ms CPU limit on the free plan).
   - Limits: about 15 questions per person per day, a bot check, a cap on message size, and a clear "out of quota for today" answer.
-  - Accept: limit and validation tests with a fake model; typecheck clean; build passes; the static pages still work with the AI route down; the real cost per answer measured (estimate: 45 neurons on Qwen3-30B, of 10,000 a day shared by all users).
+  - Accept: limit and validation tests with a fake model; typecheck clean; build passes; the static pages still work with the AI route down; the real cost per answer measured (estimate: 55 neurons on GLM-4.7-Flash, of 10,000 a day shared by all users).
 - **M32:** Tutor.
   - The agent loop runs in the browser and calls the engine as tools: analyse, change users, kill or restore a part, review. Tools work on a copy of the design, so the pad never changes.
   - Chat panel: guides first (a question or a hint), gives the full answer when asked; inside a scenario, hints only.
@@ -193,7 +193,7 @@ Each milestone's decision is recorded in DECISIONS.md at its start, numbered fro
   - About 50 fixed questions with known answers, run on demand and before an AI release (they use the same daily quota as users).
   - Targets: design numbers match the engine 100%; names the right bottleneck or failure at least 90%; gives away a scenario's solution never.
   - Anonymous totals as listed above.
-  - Accept: one command prints the scores; Qwen3-30B and Granite compared and the model chosen from the result.
+  - Accept: one command prints the scores; GLM-4.7-Flash and Granite compared and the model chosen from the result.
 
 ## Phase 9: Fine-tuned explainer
 One narrow job: turn engine results into a clear explanation of why a design broke. Not a general system design expert. Python code lives in `training/`, separate from the app and its build; weights go on Hugging Face, not in git.

@@ -17,6 +17,7 @@ A learning tool: students design architectures on a canvas and get instant capac
 
 ## Layout
 - `src/engine/`: pure TypeScript analysis engine. **No React, DOM, I/O or randomness.** Tests sit next to the code (`*.test.ts`).
+- `worker/`: the Cloudflare Worker for the AI routes (D34), with its own `tsconfig.json`. Rules in `handler.ts`; `index.ts` only connects Cloudflare's services. Run it locally with `npx wrangler dev --local` after `npm run build` (the model call fails there; everything else works).
 - Frontend (Next.js + React Flow) arrives in Phase 2. Nothing in the engine may depend on it.
 
 ## How we work

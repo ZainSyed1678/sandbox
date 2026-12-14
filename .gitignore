@@ -5,3 +5,5 @@ out/
 .env*
 tsconfig.tsbuildinfo
 next-env.d.ts
+.dev.vars
+.wrangler/
