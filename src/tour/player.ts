@@ -1,0 +1,591 @@
+// Plays the tour's script on the real editor. Everything here is imperative and runs inside one animation frame loop,
+// so pausing, jumping and leaving are exact: no timers, no CSS animations to chase.
+import type { Viewport } from "@xyflow/react";
+import { CATALOG } from "../components/catalog";
+import { designStore } from "../store/useDesign";
+import { applyStep, SPOTS, type Shot, type Step } from "./tour";
+
+interface Pt { x: number; y: number }
+interface Box extends Pt { w: number; h: number }
+type Target = () => Box | null;
+interface Beat { ms: number; start?: () => void; frame?: (k: number) => void; end?: () => void }
+
+export interface PlayerParts {
+  /** The visible window; narrower than the stage on small screens. */
+  frame: HTMLElement;
+  /** Holds the editor and the overlay. Slides sideways inside the frame to follow the pointer. */
+  stage: HTMLElement;
+  pointer: HTMLElement;
+  tag: HTMLElement;
+  pulse: HTMLElement;
+  ring: HTMLElement;
+  ghost: HTMLElement;
+  line: SVGPathElement;
+  routes: SVGGElement;
+  dot: SVGCircleElement;
+}
+
+export interface PlayerEvents {
+  onMoment: (index: number) => void;
+  onPlaying: (playing: boolean) => void;
+  /** 0..1 through the current moment. */
+  onProgress: (index: number, k: number) => void;
+  /** Cards the traced request has reached. */
+  onReached: (ids: string[]) => void;
+  setViewport: (v: Viewport) => void;
+  getViewport: () => Viewport;
+}
+
+const CARD = { w: 160, h: 120 };
+/** About 270 words a minute, plus a moment to find the caption. Anyone slower can pause. */
+const readMs = (text: string) => 600 + text.split(/\s+/).length * 220;
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+/** Cubic ease in and out, leaning early: a hand sets off quickly and settles on its target. */
+const glide = (k: number) => {
+  const t = k ** 0.8;
+  return t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+};
+const centre = (b: Box): Pt => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+
+export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEvents, reduced: boolean) {
+  const { frame, stage, pointer, tag, pulse, ring, ghost, line, routes, dot } = parts;
+  let index = 0;
+  let playing = false;
+  /** The pad shows a moment's end state, not a moment in progress. */
+  let settled = false;
+  let raf = 0;
+  let lastTime = 0;
+  let queue: Step[] = [];
+  let beats: Beat[] = [];
+  let elapsed = 0; // in the current beat
+  let spent = 0; // in the current moment
+  let at: Pt = { x: 0, y: 0 };
+  let pan = 0;
+  let ringed: Target | null = null;
+  /** Kinds of step already shown: the first of each is played slowly, repeats quickly. */
+  let shown = new Set<string>();
+  let traced: { source: SVGPathElement; copy: SVGPathElement; k: number }[] = [];
+
+  // ---- finding things on the page (all boxes are relative to the stage) ----
+  const origin = () => stage.getBoundingClientRect();
+  const boxOf = (el: Element | null | undefined): Box | null => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const o = origin();
+    return { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height };
+  };
+  const $ = (selector: string) => stage.querySelector(selector);
+  const pad = () => $(".pad")!;
+  const palette = () => $('nav[aria-label="Components"]')!;
+  const panel = () => $('aside[aria-label="Inspector"]')!;
+  const byText = (root: Element, selector: string, text: string) =>
+    [...root.querySelectorAll(selector)].find((el) => el.textContent?.trim() === text) ?? null;
+  const part = (type: keyof typeof CATALOG) => palette().querySelector(`button[aria-label="Add ${CATALOG[type].label}"]`);
+  const card = (id: string) => $(`.react-flow__node[data-id="${id}"] .card`);
+  const handle = (id: string, kind: "source" | "target") => $(`.react-flow__node[data-id="${id}"] .react-flow__handle.${kind}`);
+  const edgePath = (id: string) => $(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`) as SVGPathElement | null;
+  const field = (name: string) => {
+    const label = byText(panel(), "label", name) as HTMLLabelElement | null;
+    return label && document.getElementById(label.htmlFor);
+  };
+  const alongEdge = (path: SVGPathElement, k: number): Pt => {
+    const p = path.getPointAtLength(path.getTotalLength() * k).matrixTransform(path.getScreenCTM()!);
+    const o = origin();
+    return { x: p.x - o.left, y: p.y - o.top };
+  };
+  const dropSpot = (p: Pt): Box => {
+    const v = events.getViewport();
+    const b = boxOf(pad())!;
+    return { x: b.x + v.x + p.x * v.zoom, y: b.y + v.y + p.y * v.zoom, w: CARD.w * v.zoom, h: CARD.h * v.zoom };
+  };
+
+  // ---- drawing the overlay ----
+  const placePointer = (p: Pt) => {
+    at = { x: p.x, y: p.y };
+    pointer.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    tag.classList.toggle("flip", p.x > stage.offsetWidth - 150); // keep the word on the page
+  };
+  const say = (text: string) => {
+    tag.textContent = text;
+    tag.hidden = text === "";
+  };
+  const press = () => {
+    pulse.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    pulse.firstElementChild!.animate(
+      [{ transform: "scale(.3)", opacity: 1 }, { transform: "scale(1)", opacity: 0 }],
+      { duration: 420, easing: "cubic-bezier(.16,1,.3,1)" },
+    );
+  };
+  const drawRing = () => {
+    const b = ringed?.();
+    ring.hidden = !b;
+    if (!b) return;
+    ring.style.transform = `translate(${b.x - 5}px, ${b.y - 5}px)`;
+    ring.style.width = `${b.w + 10}px`;
+    ring.style.height = `${b.h + 10}px`;
+  };
+  const drawRoutes = () => {
+    const o = origin();
+    for (const t of traced) {
+      if (!t.source.isConnected) continue;
+      const m = t.source.getScreenCTM()!;
+      const length = t.source.getTotalLength();
+      t.copy.setAttribute("d", t.source.getAttribute("d")!);
+      t.copy.setAttribute("transform", `matrix(${m.a} 0 0 ${m.d} ${m.e - o.left} ${m.f - o.top})`);
+      t.copy.style.strokeWidth = String(3.5 / m.a);
+      t.copy.style.strokeDasharray = `${length * t.k} ${length}`;
+    }
+    const head = traced.at(-1);
+    dot.setAttribute("visibility", head?.source.isConnected ? "visible" : "hidden");
+    if (!head?.source.isConnected) return;
+    const p = alongEdge(head.source, head.k);
+    dot.setAttribute("cx", String(p.x));
+    dot.setAttribute("cy", String(p.y));
+  };
+  const addRoute = (id: string, k: number) => {
+    const source = edgePath(id);
+    if (!source) return;
+    const copy = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    routes.append(copy);
+    traced.push({ source, copy, k });
+  };
+  const clearOverlay = () => {
+    ringed = null;
+    ghost.hidden = true;
+    line.setAttribute("d", "");
+    traced = [];
+    routes.replaceChildren();
+    say("");
+    events.onReached([]);
+  };
+
+  /** On a narrow screen the stage is wider than its window: show the column the pointer is in. */
+  const wantedPan = (): number => {
+    const room = stage.offsetWidth - frame.clientWidth;
+    if (room <= 0) return 0;
+    if (at.y < 60) return clamp(at.x - frame.clientWidth / 2, 0, room);
+    const b = boxOf(pad())!;
+    if (at.x < b.x) return 0;
+    if (at.x > b.x + b.w) return room;
+    return clamp(b.x + b.w / 2 - frame.clientWidth / 2, 0, room);
+  };
+
+  /** The view that fits these cards, with room for their brackets and worked sums. */
+  const viewOf = (ids: string[]): Viewport => {
+    const { width: full, height: tall } = pad().getBoundingClientRect();
+    const { after } = shots[index]!;
+    const top = after.nodes.some((n) => n.type === "sql" && n.primaryKilled) ? 56 : 0; // the failure banner's strip
+    const height = tall - top - 48; // the legend's strip
+    const spots = ids.map((id) => after.positions[id] ?? SPOTS[id]!);
+    const x0 = Math.min(...spots.map((p) => p.x)) - 30;
+    const x1 = Math.max(...spots.map((p) => p.x)) + CARD.w + 30;
+    const y0 = Math.min(...spots.map((p) => p.y)) - 44;
+    const y1 = Math.max(...spots.map((p) => p.y)) + CARD.h + 52;
+    const zoom = clamp(Math.min(Math.min(full, frame.clientWidth) / (x1 - x0), height / (y1 - y0)), 0.4, 1);
+    return { zoom, x: full / 2 - ((x0 + x1) / 2) * zoom, y: top + height / 2 - ((y0 + y1) / 2) * zoom };
+  };
+
+  // ---- steps as beats ----
+  const wait = (ms: number, start?: () => void): Beat => (start ? { ms, start } : { ms });
+
+  /** The palette and the panel scroll on short screens: bring the target into sight on the way there. */
+  const scrollFor = (target: Target) => {
+    const b = target();
+    if (!b) return null;
+    for (const el of [palette(), panel()]) {
+      const s = boxOf(el)!;
+      if (b.x < s.x || b.x >= s.x + s.w || b.y < 60) continue;
+      const below = b.y + b.h + 24 - (s.y + s.h);
+      const above = b.y - 24 - s.y;
+      const by = below > 0 ? below : above < 0 ? above : 0;
+      return by ? { el, from: el.scrollTop, to: el.scrollTop + by } : null;
+    }
+    return null;
+  };
+
+  const moveTo = (target: Target, ms: number, pressed = true): Beat => {
+    let from = at;
+    let scroll: ReturnType<typeof scrollFor> = null;
+    return {
+      ms,
+      start() {
+        from = at;
+        scroll = scrollFor(target);
+      },
+      frame(k) {
+        if (scroll) scroll.el.scrollTop = mix(scroll.from, scroll.to, Math.min(1, k * 1.6));
+        const b = target(); // measured every frame, so a scrolling or panning target is still hit
+        if (!b) return;
+        const to = centre(b);
+        const e = glide(k);
+        placePointer({ x: mix(from.x, to.x, e), y: mix(from.y, to.y, e) });
+      },
+      end() {
+        if (pressed) press();
+      },
+    };
+  };
+
+  function beatsFor(step: Step): Beat[] {
+    const quick = shown.has(step.do);
+    shown.add(step.do);
+    const pace = (slow: number, fast: number) => (quick ? fast : slow);
+    const run = () => applyStep(designStore, step);
+    const go = (target: Target, pressed = true) => moveTo(target, pace(650, 400), pressed);
+    const rest = wait(pace(220, 90), () => {
+      ringed = null;
+      say("");
+    });
+
+    switch (step.do) {
+      case "point": {
+        const what = step.at;
+        const target: Target = () => {
+          if ("palette" in what) return boxOf(byText(palette(), "h2", what.palette)?.parentElement);
+          if ("node" in what) return boxOf(card(what.node));
+          if ("heading" in what) return boxOf(byText(panel(), "h3", what.heading));
+          return boxOf($('header [aria-label="Result"]'));
+        };
+        return [go(target, false), wait(700, () => (ringed = target))];
+      }
+
+      case "add": {
+        const drag = moveTo(() => dropSpot(SPOTS[step.id]!), pace(950, 520));
+        const follow = () => (ghost.style.transform = `translate(${at.x - 20}px, ${at.y - 18}px)`);
+        return [
+          go(() => boxOf(part(step.type))),
+          wait(pace(280, 60), () => {
+            say("Drag");
+            ghost.replaceChildren(...[...(part(step.type)?.childNodes ?? [])].map((n) => n.cloneNode(true)));
+            ghost.hidden = false;
+            follow();
+          }),
+          {
+            ...drag,
+            frame(k) {
+              drag.frame!(k);
+              follow();
+            },
+            end() {
+              drag.end!();
+              ghost.hidden = true;
+              run();
+            },
+          },
+          rest,
+        ];
+      }
+
+      case "move": {
+        const target: Target = () => boxOf(card(step.id));
+        let from: Pt = step.to;
+        return [
+          go(target),
+          {
+            ms: 750,
+            start() {
+              say("Drag");
+              from = designStore.getState().positions[step.id]!;
+            },
+            frame(k) {
+              const e = glide(k);
+              const to = { x: mix(from.x, step.to.x, e), y: mix(from.y, step.to.y, e) };
+              const snapped = { x: Math.round(to.x / 20) * 20, y: Math.round(to.y / 20) * 20 }; // as a real drag does
+              const now = designStore.getState().positions[step.id]!;
+              if (snapped.x !== now.x || snapped.y !== now.y) designStore.getState().moveNode(step.id, snapped);
+              placePointer(centre(dropSpot(to)));
+            },
+            end: run,
+          },
+          rest,
+        ];
+      }
+
+      case "connect": {
+        const out: Target = () => boxOf(handle(step.from, "source"));
+        const draw = moveTo(() => boxOf(handle(step.to, "target")), pace(900, 450));
+        return [
+          go(out),
+          {
+            ...draw,
+            start() {
+              draw.start!();
+              say("Connect");
+            },
+            frame(k) {
+              draw.frame!(k);
+              const b = out();
+              if (b) line.setAttribute("d", `M${centre(b).x},${centre(b).y}L${at.x},${at.y}`);
+            },
+            end() {
+              draw.end!();
+              line.setAttribute("d", "");
+              run();
+            },
+          },
+          rest,
+        ];
+      }
+
+      case "open": {
+        const target: Target = () => {
+          if (!step.id.includes("->")) return boxOf(card(step.id));
+          const path = edgePath(step.id);
+          return path && { ...alongEdge(path, 0.5), w: 0, h: 0 };
+        };
+        return [
+          go(target),
+          wait(pace(450, 160), () => {
+            say("Click");
+            run();
+          }),
+          rest,
+        ];
+      }
+
+      case "overview": {
+        if (!designStore.getState().selected) return [];
+        return [go(() => boxOf([...panel().querySelectorAll("button")].find((b) => b.textContent?.includes("Overview")))), wait(80, run), rest];
+      }
+
+      case "set": {
+        const target: Target = () => boxOf(field(step.field));
+        if (typeof step.value !== "number") {
+          return [
+            go(target),
+            wait(pace(700, 320), () => {
+              ringed = target;
+              say(step.shown ?? "Tick");
+              run();
+            }),
+            rest,
+          ];
+        }
+        // Typed a character at a time; "0" and "0." aren't values yet.
+        const text = String(step.value);
+        const keys = [...text].map((_, i) =>
+          wait(pace(190, 110), () => {
+            const value = Number(text.slice(0, i + 1));
+            if (value > 0) applyStep(designStore, { ...step, value });
+          }),
+        );
+        return [
+          go(target),
+          wait(pace(450, 120), () => {
+            ringed = target;
+            say(`Type ${text}`);
+          }),
+          ...keys,
+          wait(pace(500, 240)),
+          rest,
+        ];
+      }
+
+      case "users": {
+        const thumb = (users: number): Target => () => {
+          const b = boxOf($("#users-slider"));
+          return b && { x: b.x + 8 + (b.w - 16) * ((Math.log10(users) - 2) / 5), y: b.y + b.h / 2, w: 0, h: 0 };
+        };
+        const from = designStore.getState().settings.totalUsers;
+        return [
+          go(thumb(from)),
+          {
+            ms: 1700,
+            start: () => say("Drag"),
+            frame(k) {
+              const users = 10 ** mix(Math.log10(from), Math.log10(step.to), glide(k));
+              const unit = 10 ** (Math.floor(Math.log10(users)) - 1); // round numbers, as the slider gives
+              designStore.getState().setUsers(Math.round(users / unit) * unit);
+              const b = thumb(users)();
+              if (b) placePointer(b);
+            },
+            end: run,
+          },
+          rest,
+        ];
+      }
+
+      case "killPrimary": {
+        const target: Target = () => boxOf(byText(panel(), "button", step.down ? "Kill primary" : "Restore primary"));
+        return [
+          go(target),
+          wait(pace(600, 250), () => {
+            say("Click");
+            run();
+          }),
+          rest,
+        ];
+      }
+
+      case "trace": {
+        const reached = [step.edges[0]!.split("->")[0]!];
+        return [
+          wait(300, () => {
+            pointer.style.opacity = "0";
+            at = centre(boxOf(pad())!); // hidden, but it decides which column a narrow screen shows
+            events.onReached([...reached]);
+          }),
+          ...step.edges.map((id): Beat => ({
+            ms: 750,
+            start: () => addRoute(id, 0),
+            frame(k) {
+              const head = traced.at(-1);
+              if (!head) return;
+              head.k = 1 - (1 - k) ** 2;
+              if (frame.clientWidth >= stage.offsetWidth) return;
+              // Too narrow for the whole design: the camera rides along with the request.
+              const v = events.getViewport();
+              events.setViewport({ ...v, x: v.x + (centre(boxOf(pad())!).x - alongEdge(head.source, head.k).x) * 0.12 });
+            },
+            end() {
+              reached.push(id.split("->")[1]!);
+              events.onReached([...reached]);
+            },
+          })),
+          wait(600),
+        ];
+      }
+    }
+  }
+
+  // ---- moments ----
+  const load = (state: Shot["before"]) => designStore.setState({ ...state, notes: [], readOnly: false, problem: null });
+
+  /** Play a moment from its first step; the pad already shows its start. */
+  function begin(i: number) {
+    index = i;
+    settled = false;
+    elapsed = 0;
+    spent = 0;
+    clearOverlay();
+    pointer.style.opacity = "1";
+    const { look, steps } = shots[i]!;
+    const from = events.getViewport();
+    const to = viewOf(look);
+    queue = [...steps];
+    beats = [{
+      ms: 520,
+      frame(k) {
+        const e = glide(k);
+        events.setViewport({ x: mix(from.x, to.x, e), y: mix(from.y, to.y, e), zoom: mix(from.zoom, to.zoom, e) });
+      },
+    }];
+    events.onMoment(i);
+  }
+
+  /** Show a moment's end state at once: for jumps while paused, and for every moment when motion is reduced. */
+  function settle(i: number) {
+    index = i;
+    settled = true;
+    elapsed = 0;
+    spent = 0;
+    clearOverlay();
+    const { look, steps, after } = shots[i]!;
+    load(after);
+    events.setViewport(viewOf(look));
+    pointer.style.opacity = "0";
+    queue = [];
+    beats = [];
+    // On a narrow screen, show the panel when the moment is about a setting, else the pad.
+    const inPanel = steps.some((s) => s.do === "set" || s.do === "overview");
+    at = { x: inPanel ? stage.offsetWidth - 180 : stage.offsetWidth / 2 - 90, y: 300 };
+    const trace = steps.find((s) => s.do === "trace");
+    if (trace) {
+      // React Flow needs a few frames to draw the connections a route runs along.
+      const draw = (tries: number) => {
+        if (index !== i || !settled) return;
+        if (!trace.edges.every(edgePath)) return void (tries && requestAnimationFrame(() => draw(tries - 1)));
+        for (const id of trace.edges) addRoute(id, 1);
+        events.onReached(trace.edges.flatMap((id) => id.split("->")));
+      };
+      requestAnimationFrame(() => draw(30));
+    }
+    events.onMoment(i);
+    events.onProgress(i, 1);
+  }
+
+  function jump(to: number) {
+    const i = clamp(to, 0, shots.length - 1);
+    if (reduced || !playing) return settle(i);
+    shown = new Set(shots.slice(0, i).flatMap((s) => s.steps.map((x) => x.do)));
+    load(shots[i]!.before);
+    placePointer({ x: stage.offsetWidth / 2 - 90, y: stage.offsetHeight / 2 });
+    begin(i);
+  }
+
+  function advance(dt: number) {
+    spent += dt;
+    elapsed += dt;
+    for (;;) {
+      const beat = beats[0];
+      if (beat) {
+        if (elapsed < beat.ms) return beat.frame?.(elapsed / beat.ms);
+        elapsed -= beat.ms;
+        beat.frame?.(1);
+        beat.end?.();
+        beats.shift();
+        beats[0]?.start?.();
+        continue;
+      }
+      const step = queue.shift();
+      if (step) {
+        beats = beatsFor(step);
+        beats[0]?.start?.();
+        return; // one frame at least between steps, so the editor has drawn what the next one needs
+      } else if (spent >= readMs(shots[index]!.text)) {
+        if (index === shots.length - 1) return setPlaying(false);
+        return reduced ? settle(index + 1) : begin(index + 1);
+      } else {
+        elapsed = 0;
+        return; // everything is done; the caption is still being read
+      }
+    }
+  }
+
+  function tick(time: number) {
+    raf = requestAnimationFrame(tick);
+    const dt = lastTime ? Math.min(time - lastTime, 100) : 0;
+    lastTime = time;
+    if (playing) {
+      advance(dt);
+      if (playing && !settled) {
+        const { steps, text } = shots[index]!;
+        const done = steps.length ? (steps.length - queue.length - (beats.length ? 1 : 0)) / steps.length : 1;
+        events.onProgress(index, Math.min(Math.max(done, 0), spent / readMs(text)));
+      }
+    }
+    drawRing();
+    drawRoutes();
+    pan = mix(pan, wantedPan(), reduced || settled ? 1 : 1 - Math.exp(-dt / 140));
+    stage.style.transform = pan ? `translateX(${-pan}px)` : "";
+  }
+
+  function setPlaying(on: boolean) {
+    if (on === playing) return;
+    playing = on;
+    events.onPlaying(on);
+    if (!on) return;
+    if (index === shots.length - 1) jump(0); // Replay
+    else if (settled) jump(index);
+  }
+
+  const resized = new ResizeObserver(() => events.setViewport(viewOf(shots[index]!.look)));
+  return {
+    start(autoplay: boolean) {
+      playing = autoplay;
+      events.onPlaying(autoplay);
+      jump(0);
+      resized.observe(frame);
+      raf = requestAnimationFrame(tick);
+    },
+    stop() {
+      cancelAnimationFrame(raf);
+      resized.disconnect();
+    },
+    toggle: () => setPlaying(!playing),
+    jump,
+    step: (by: number) => jump(index + by),
+  };
+}
+export type Player = ReturnType<typeof createPlayer>;

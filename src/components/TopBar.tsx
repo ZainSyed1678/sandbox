@@ -16,7 +16,7 @@ const nice = (x: number) => {
 };
 const setUsers = (totalUsers: number) => designStore.getState().setUsers(totalUsers);
 
-const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-2.5 text-[13px] font-semibold text-ink hover:border-ink";
+const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-2 text-[13px] font-semibold text-ink hover:border-ink";
 
 /** Scenario bar: users (log slider from 100 to 10 million, plus an exact box), the design file actions, and the three headline results. */
 export function TopBar() {
@@ -33,33 +33,40 @@ export function TopBar() {
 
   return (
     <header className="flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
-      <div className="flex min-w-0 flex-1 items-center gap-4 px-5">
-        <h1 className="whitespace-nowrap text-[16px] font-bold leading-5">System Design Sandbox</h1>
-        <a href="/learn" className="whitespace-nowrap text-[13px] font-semibold text-pen underline-offset-2 hover:underline">Learn</a>
+      <div className="flex min-w-0 flex-1 items-center gap-3 px-5">
+        <div className="whitespace-nowrap">
+          <h1 className="text-[16px] font-bold leading-5">System Design Sandbox</h1>
+          <p className="flex gap-3 text-[13px] font-semibold leading-5 text-pen">
+            <a href="/learn" className="underline-offset-2 hover:underline">Learn</a>
+            <a href="/tour" className="underline-offset-2 hover:underline">How it works</a>
+          </p>
+        </div>
         <div className="flex items-center gap-2 whitespace-nowrap text-[12px] text-pencil">
           <label htmlFor="users-slider">Users</label>
-          <input
-            id="users-slider"
-            type="range"
-            min={2}
-            max={7}
-            step={0.01}
-            value={Math.log10(Math.max(users, 100))}
-            aria-valuetext={`${num(users)} users`}
-            onChange={(e) => setUsers(nice(10 ** e.currentTarget.valueAsNumber))}
-            className="w-[110px] accent-pen"
-          />
+          <span className="flex w-[124px] flex-col">
+            <input
+              id="users-slider"
+              type="range"
+              min={2}
+              max={7}
+              step={0.01}
+              value={Math.log10(Math.max(users, 100))}
+              aria-valuetext={`${num(users)} users`}
+              onChange={(e) => setUsers(nice(10 ** e.currentTarget.valueAsNumber))}
+              className="w-full accent-pen"
+            />
+            {demand !== null && <span className="fig text-ink">= {num(demand)} req/s</span>}
+          </span>
           <NumberInput
             value={users}
             min={0}
             step={1000}
             label="Users, exact number"
             onChange={(v) => setUsers(Math.round(v))}
-            className="h-[30px] w-[104px] rounded-sheet border border-pencil bg-sheet px-2 text-right font-figures text-[14px] font-semibold text-ink hover:border-ink"
+            className="h-[30px] w-[96px] rounded-sheet border border-pencil bg-sheet px-2 text-right font-figures text-[14px] font-semibold text-ink hover:border-ink"
           />
-          {demand !== null && <span className="fig text-ink">= {num(demand)} req/s</span>}
         </div>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
             aria-pressed={readOnly}
@@ -71,7 +78,7 @@ export function TopBar() {
           </button>
           <select
             aria-label="Open a template or scenario"
-            className={`${button} w-[124px] pr-2`}
+            className={`${button} w-[92px] pr-1`}
             value=""
             onChange={(e) => {
               const [group, id] = e.currentTarget.value.split(":");

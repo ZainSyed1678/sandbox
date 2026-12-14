@@ -31,7 +31,7 @@ export function LoadBar({ load, level }: { load: number | null; level: Level }) 
     <div className={`bar ${level === "hot" || level === "warm" ? level : ""}`} aria-hidden>
       <i style={{ width: `${Math.min(at, 50)}%` }} />
       {at > 50 && <i className="over" style={{ left: "50%", width: `${at - 50}%` }} />}
-      <span className="tick target" style={{ left: "35%" }} />
+      <span className="tick goal" style={{ left: "35%" }} />
       <span className="tick" style={{ left: "50%" }} />
       {x > 2 && <span className="brk" />}
     </div>

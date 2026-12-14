@@ -31,7 +31,9 @@ html, body { height: 100%; }
 body { font: 400 14px/20px var(--font-ui); color: var(--color-ink); background: var(--color-pad); }
 ::selection { background: var(--color-pen-soft); }
 :focus-visible { outline: 2px solid var(--color-pen); outline-offset: 2px; }
-button, input, select { font: inherit; color: inherit; }
+/* In the base layer, so the size, weight and colour utilities on a control win over it. */
+@layer base { button, input, select, textarea { font: inherit; color: inherit; } }
+* { scrollbar-width: thin; scrollbar-color: var(--color-grid-major) transparent; }
 
 /* The pad: 20px grid with a stronger 100px grid; the canvas pans and zooms over it. */
 .pad .react-flow__pane { cursor: default; }
@@ -63,7 +65,7 @@ button, input, select { font: inherit; color: inherit; }
 .bar.hot i { background: var(--color-hot); }
 .bar i.over, .swatch.over { background: repeating-linear-gradient(135deg, var(--color-hot) 0 2px, var(--color-hot-soft) 2px 4px); }
 .bar .tick { position: absolute; top: -3px; height: 12px; border-left: 1px solid var(--color-ink); }
-.bar .tick.target { border-left-style: dotted; }
+.bar .tick.goal { border-left-style: dotted; }
 .bar .brk { position: absolute; right: -3px; top: -4px; width: 6px; height: 14px; background: var(--color-sheet); border-left: 1px solid var(--color-hot); border-right: 1px solid var(--color-hot); transform: skewX(-20deg); }
 
 /* Single point of failure: a ruled bracket over the card. */
@@ -77,6 +79,19 @@ button, input, select { font: inherit; color: inherit; }
 .results dt { color: var(--color-pencil); }
 .results dd { font-family: var(--font-figures); font-variant-numeric: tabular-nums; text-align: right; }
 .working { font: 400 12px/20px var(--font-figures); font-variant-numeric: tabular-nums; border-top: 1px solid var(--color-rule); border-bottom: 1px solid var(--color-rule); padding: 8px 0; }
+
+/* The How it works tour: what the scripted pointer draws over the editor. Pen blue and flat, like everything the student chooses. */
+.tour-overlay { position: absolute; inset: 0; z-index: 50; pointer-events: none; }
+.tour-overlay [hidden] { display: none; }
+.tour-pointer { position: absolute; left: -2px; top: -2px; transition: opacity .15s ease-out; }
+.tour-pointer path { fill: var(--color-pen); stroke: var(--color-sheet); stroke-width: 1.5; stroke-linejoin: round; }
+.tour-pointer span { position: absolute; left: 22px; top: 18px; padding: 2px 7px; border-radius: var(--radius-sheet); background: var(--color-pen); color: #fff; font: 600 12px/16px var(--font-ui); white-space: nowrap; }
+.tour-pointer span.flip { left: auto; right: 22px; }
+.tour-pulse { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; border: 2px solid var(--color-pen); border-radius: 50%; opacity: 0; }
+.tour-ring { position: absolute; left: 0; top: 0; border: 2px dashed var(--color-pen); border-radius: var(--radius-sheet); }
+.tour-ghost { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px 0 8px; border: 1px solid var(--color-pen); border-radius: var(--radius-sheet); background: var(--color-sheet); white-space: nowrap; }
+.tour-route path { fill: none; stroke: var(--color-pen); }
+.tour-dot { fill: var(--color-pen); stroke: var(--color-sheet); stroke-width: 2; }
 
 @media (prefers-reduced-motion: no-preference) {
   .card { transition: border-color .15s ease-out; }

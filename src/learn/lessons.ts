@@ -50,14 +50,17 @@ function fill(model: Model, r: AnalysisResult, name: string, id: string | undefi
   }
 }
 
+/** D29b: a text with its live values filled in from one analysis. */
+export const fillText = (model: Model, r: AnalysisResult, text: string): string =>
+  text.replace(PLACEHOLDER, (token, name: string, id?: string) => fill(model, r, name, id) ?? token);
+
 /** D29a/b: the stop's model, its analysis and its text with live values filled. Never throws. */
 export function stopAt(model: Model, stop: Stop): StopView {
   const users = stop.users ?? model.settings.totalUsers;
   const r = analyseAt(model, users, stop.kill, stop.primaryDown);
   if ("pass" in r) return { ok: false, problem: r.detail };
   const m = modelAt(model, users, stop.kill, stop.primaryDown);
-  const text = stop.text.replace(PLACEHOLDER, (token, name: string, id?: string) => fill(m, r, name, id) ?? token);
-  return { ok: true, model: m, result: r, text };
+  return { ok: true, model: m, result: r, text: fillText(m, r, stop.text) };
 }
 
 /** D29c: every problem in a lesson; empty when it can ship. */

@@ -215,7 +215,7 @@ export function fixGroups(model: Model, r: AnalysisResult): FixGroup[] {
       why = `Cheapest size for ${num(res.potential.demand.reads)} reads and ${num(res.potential.demand.writes)} writes/s at the 70% target.`;
     }
     if (res.offeredLoad !== null && res.potential.offeredLoad !== null && res.potential.offeredLoad > res.offeredLoad + EPS)
-      why += `. Now ${pct(res.offeredLoad)}; ${pct(res.potential.offeredLoad)} once the parts before it keep up`;
+      why += `${why.endsWith(".") ? "" : "."} Now ${pct(res.offeredLoad)}; ${pct(res.potential.offeredLoad)} once the parts before it keep up`;
     return { ids, label, why, deltaUsd: rec.monthlyCostDeltaUsd === null ? null : rec.monthlyCostDeltaUsd * k };
   });
 }

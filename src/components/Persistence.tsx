@@ -65,8 +65,9 @@ function openFromLesson(setViewport: SetViewport) {
  * Nothing is written before the read, and a rejected save stays untouched until the user changes something.
  */
 export function Autosave() {
-  const { setViewport } = useReactFlow();
+  const { setViewport, viewportInitialized } = useReactFlow();
   useEffect(() => {
+    if (!viewportInitialized) return; // before this, React Flow drops the saved view
     const saved = readSaved(() => localStorage);
     if (!saved.ok) designStore.getState().setProblem(SAVE_REFUSED); // D23c: storage turned off ⇒ empty pad, said once
     else if (saved.text !== null) {
@@ -105,7 +106,7 @@ export function Autosave() {
       unsubscribeProgress();
       window.removeEventListener("hashchange", onHash);
     };
-  }, [setViewport]);
+  }, [setViewport, viewportInitialized]);
   return null;
 }
 

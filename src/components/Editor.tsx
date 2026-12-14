@@ -37,8 +37,8 @@ function ConnectionLine({ fromX, fromY, toX, toY }: ConnectionLineComponentProps
 const GRID = 20;
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 
-/** The pad. `lesson`: the Learn page's pad (D29f), which has nothing to restore or edit, so no banners. */
-export function Canvas({ lesson = false }: { lesson?: boolean }) {
+/** The pad. `lesson`: the Learn page's pad (D29f), which has nothing to restore or edit, so no banners. `tour`: already on the How it works page, so no link to it. */
+export function Canvas({ lesson = false, tour = false }: { lesson?: boolean; tour?: boolean }) {
   const nodes = useDesign((s) => s.nodes);
   const positions = useDesign((s) => s.positions);
   const edges = useDesign((s) => s.edges);
@@ -173,6 +173,12 @@ export function Canvas({ lesson = false }: { lesson?: boolean }) {
       {nodes.length === 0 && (
         <p className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto max-w-[360px] -translate-y-1/2 border border-rule bg-pad-raised px-4 py-3 text-center text-pencil">
           Start with a Client from the palette, then add what it talks to.
+          {!tour && (
+            <>
+              <br />
+              New here? <a href="/tour" className="pointer-events-auto font-semibold text-pen underline underline-offset-2">Watch how it works</a>
+            </>
+          )}
         </p>
       )}
     </section>
