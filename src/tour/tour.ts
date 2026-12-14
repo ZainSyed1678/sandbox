@@ -7,7 +7,7 @@ import { createDesignStore, toModel, type DesignState, type NodeType, type Point
 import { toDocument, type SavedDocument } from "../store/document";
 
 export type Step =
-  /** Move the pointer to something and outline it; changes nothing. */
+  /** Point to something and outline it; changes nothing. */
   | { do: "point"; at: { palette: string } | { node: string } | { heading: string } | { result: true } }
   | { do: "add"; type: NodeType; id: string }
   | { do: "move"; id: string; to: Point }
@@ -20,7 +20,9 @@ export type Step =
   | { do: "users"; to: number }
   | { do: "killPrimary"; id: string; down: boolean }
   /** Draw the route a request takes, connection by connection. */
-  | { do: "trace"; edges: string[] };
+  | { do: "trace"; edges: string[] }
+  /** The guide waves; changes nothing. */
+  | { do: "wave" };
 
 export interface Moment {
   /** One caption; live values use the lessons' placeholders (D29b). */
@@ -201,7 +203,7 @@ export const CHAPTERS: Chapter[] = [
       {
         text: "Your turn. Open this design and change it, or start from an empty pad. It's a simplified model, not Instagram's real system.",
         look: ALL,
-        steps: [{ do: "killPrimary", id: "db1", down: false }, { do: "overview" }],
+        steps: [{ do: "killPrimary", id: "db1", down: false }, { do: "overview" }, { do: "wave" }],
       },
     ],
   },
@@ -209,7 +211,7 @@ export const CHAPTERS: Chapter[] = [
 
 type Store = ReturnType<typeof createDesignStore>;
 
-/** What a step does to the design. The player animates the pointer, then calls this; a jump calls it without the pointer. */
+/** What a step does to the design. The player animates the guide, then calls this; a jump calls it without her. */
 export function applyStep(store: Store, step: Step): void {
   const s = store.getState();
   switch (step.do) {

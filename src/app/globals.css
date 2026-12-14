@@ -193,13 +193,13 @@ body { font: 400 14px/20px var(--font-ui); color: var(--color-ink); background: 
 .results dd { font-family: var(--font-figures); font-variant-numeric: tabular-nums; text-align: right; }
 .working { font: 400 12px/20px var(--font-figures); font-variant-numeric: tabular-nums; border-top: 1px solid var(--color-rule); border-bottom: 1px solid var(--color-rule); padding: 8px 0; }
 
-/* The How it works tour: what the scripted pointer draws over the editor. Pen blue and flat, like everything the student chooses. */
+/* The How it works tour: what the scripted guide draws over the editor. Apart from the guide herself, pen blue and flat, like everything the student chooses. */
 .tour-overlay { position: absolute; inset: 0; z-index: 50; pointer-events: none; }
 .tour-overlay [hidden] { display: none; }
-.tour-pointer { position: absolute; left: -2px; top: -2px; transition: opacity .15s ease-out; }
-.tour-pointer path { fill: var(--color-pen); stroke: var(--color-sheet); stroke-width: 1.5; stroke-linejoin: round; }
-.tour-pointer span { position: absolute; left: 22px; top: 18px; padding: 2px 7px; border-radius: var(--radius-sheet); background: var(--color-pen); color: var(--color-on-pen); font: 600 12px/16px var(--font-ui); white-space: nowrap; }
-.tour-pointer span.flip { left: auto; right: 22px; }
+.tour-hand { position: absolute; left: 0; top: 0; transition: opacity .15s ease-out; will-change: transform; }
+.tour-guide { position: absolute; left: 0; top: 0; overflow: visible; }
+.tour-guide-edge { flood-color: #ffffff; } /* a paper cutout is white in both modes */
+.tour-hand span { position: absolute; left: 0; top: 0; padding: 2px 7px; border-radius: var(--radius-sheet); background: var(--color-pen); color: var(--color-on-pen); font: 600 12px/16px var(--font-ui); white-space: nowrap; }
 .tour-pulse { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; border: 2px solid var(--color-pen); border-radius: 50%; opacity: 0; }
 .tour-ring { position: absolute; left: 0; top: 0; border: 2px dashed var(--color-pen); border-radius: var(--radius-sheet); }
 .tour-ghost { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px 0 8px; border: 1px solid var(--color-pen); border-radius: var(--radius-sheet); background: var(--color-sheet); white-space: nowrap; }

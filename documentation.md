@@ -1010,3 +1010,12 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - User decision: keep the granite panels and change the grid lines. Dark `grid` is `#212427` and `grid-major` is `#4a5056`; light mode keeps yellow and red. `DESIGN.md` updated.
 - The preview pages `/dark`, `/grids` and `/neon` are out of the app, and so is the `id` prop on `Canvas` that `/grids` needed. The `built` launch config has its port back.
 - 510 tests, typecheck and build pass. Checked the build in `out/` in dark mode: the sandbox and `/learn`. Not verified: the live site, as this isn't pushed yet (a push to `main` redeploys it).
+
+## The tour's guide
+- User request: in the How it works animation, a character they supplied points things out instead of a cursor, cut out of her picture, with a different gesture for each element.
+- `public/tour/head.webp` and `torso.webp` (25 KB together) are cut from the picture: backdrop and corner watermark gone, and the parts of the dress that hair and a hand covered filled in. Arms, hands, legs and the extra faces are redrawn in the same flat style in `src/components/Guide.tsx`, because one picture has only one pose. The picture stops at the skirt, so the legs are invented.
+- `src/tour/guide.ts`: 16 poses and the geometry. Her hand is the hotspot, so the body follows from it. Presents palette groups, points at cards, carries parts, drags cards, draws connections with a pen, pokes cards, pinches connections, writes numbers, picks options, slams Kill primary, gives a thumbs up for Restore, waves goodbye. For the top bar she stands on the pad and uses a long pen. While a request is traced she watches from a corner, her arm following it.
+- `src/tour/player.ts` places her beside or below each target so it stays readable. Paused and reduced-motion stills now show her at the moment's last target (before, the cursor was hidden). A `wave` step ends the script.
+- Tests: `src/tour/guide.test.ts` (reach at 0° and 90°, mirroring, head clear of the top bar, no two poses alike).
+- Checked in headless Chrome: the whole tour playing at 1440px, most of it at 390px in dark mode, and all 22 stills at 1440px and at 390px with reduced motion.
+- Not verified: other browsers. The character comes from a commercial game, so permission to publish her is the user's to settle before this is deployed.

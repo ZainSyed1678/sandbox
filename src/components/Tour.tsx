@@ -7,6 +7,7 @@ import { createPlayer, type Player, type PlayerParts } from "../tour/player";
 import { CHAPTERS, finishedDocument, shots } from "../tour/tour";
 import { Highlighted } from "./ComponentNode";
 import { Canvas } from "./Editor";
+import { Guide } from "./Guide";
 import { Inspector } from "./Inspector";
 import { Palette } from "./Palette";
 import { TopBar } from "./TopBar";
@@ -16,7 +17,7 @@ const FIRST = CHAPTERS.map((_, c) => SHOTS.findIndex((s) => s.chapter === c));
 const secondary = "h-9 whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink disabled:cursor-not-allowed disabled:opacity-50";
 const primary = "h-9 whitespace-nowrap rounded-sheet border border-pen bg-pen px-3 text-[13px] font-semibold text-on-pen hover:bg-pen-deep";
 
-/** "How it works": the real editor, worked by a scripted pointer, with captions and playback controls underneath. */
+/** "How it works": the real editor, worked by a scripted guide, with captions and playback controls underneath. */
 export function Tour() {
   return (
     <ReactFlowProvider>
@@ -36,7 +37,7 @@ function TourPage() {
 
   const frame = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const pointer = useRef<HTMLDivElement>(null);
+  const guide = useRef<HTMLDivElement>(null);
   const tag = useRef<HTMLSpanElement>(null);
   const pulse = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLDivElement>(null);
@@ -49,7 +50,7 @@ function TourPage() {
     if (!viewportInitialized) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const parts: PlayerParts = {
-      frame: frame.current!, stage: stage.current!, pointer: pointer.current!, tag: tag.current!, pulse: pulse.current!,
+      frame: frame.current!, stage: stage.current!, guide: guide.current!, tag: tag.current!, pulse: pulse.current!,
       ring: ring.current!, ghost: ghost.current!, line: line.current!, routes: routes.current!, dot: dot.current!,
     };
     const p = createPlayer(parts, SHOTS, {
@@ -116,8 +117,8 @@ function TourPage() {
             <div ref={ring} hidden className="tour-ring" />
             <div ref={ghost} hidden className="tour-ghost" />
             <div ref={pulse} className="absolute left-0 top-0"><i className="tour-pulse" /></div>
-            <div ref={pointer} className="tour-pointer">
-              <svg width="24" height="28" viewBox="0 0 24 28"><path d="M2 2v20l5.2-4.8 3.6 8 3.8-1.7-3.5-7.8h7.2z" /></svg>
+            <div ref={guide} className="tour-hand">
+              <Guide />
               <span ref={tag} hidden />
             </div>
           </div>

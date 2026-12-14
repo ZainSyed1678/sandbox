@@ -3,19 +3,22 @@
 import type { Viewport } from "@xyflow/react";
 import { CATALOG } from "../components/catalog";
 import { designStore } from "../store/useDesign";
+import { createGuide, type PoseName, type Pt, type Side } from "./guide";
 import { applyStep, SPOTS, type Shot, type Step } from "./tour";
 
-interface Pt { x: number; y: number }
 interface Box extends Pt { w: number; h: number }
 type Target = () => Box | null;
+/** The spot the guide's hand goes to on a target, and the side she stands on so that the target stays readable. */
+type Reach = (b: Box) => Pt & { side: Side };
 interface Beat { ms: number; start?: () => void; frame?: (k: number) => void; end?: () => void }
 
 export interface PlayerParts {
   /** The visible window; narrower than the stage on small screens. */
   frame: HTMLElement;
-  /** Holds the editor and the overlay. Slides sideways inside the frame to follow the pointer. */
+  /** Holds the editor and the overlay. Slides sideways inside the frame to follow the guide. */
   stage: HTMLElement;
-  pointer: HTMLElement;
+  /** The guide; her hand is at its top left corner. */
+  guide: HTMLElement;
   tag: HTMLElement;
   pulse: HTMLElement;
   ring: HTMLElement;
@@ -49,7 +52,8 @@ const glide = (k: number) => {
 const centre = (b: Box): Pt => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 
 export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEvents, reduced: boolean) {
-  const { frame, stage, pointer, tag, pulse, ring, ghost, line, routes, dot } = parts;
+  const { frame, stage, guide: figure, tag, pulse, ring, ghost, line, routes, dot } = parts;
+  const guide = createGuide(figure, tag);
   let index = 0;
   let playing = false;
   /** The pad shows a moment's end state, not a moment in progress. */
@@ -100,17 +104,50 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     return { x: b.x + v.x + p.x * v.zoom, y: b.y + v.y + p.y * v.zoom, w: CARD.w * v.zoom, h: CARD.h * v.zoom };
   };
 
-  // ---- drawing the overlay ----
-  const placePointer = (p: Pt) => {
-    at = { x: p.x, y: p.y };
-    pointer.style.transform = `translate(${p.x}px, ${p.y}px)`;
-    tag.classList.toggle("flip", p.x > stage.offsetWidth - 150); // keep the word on the page
+  // ---- where the guide puts her hand, and which side of it she stands ----
+  /** A palette row: from the pad, past the end of its name. */
+  const besideRow: Reach = (b) => ({ x: b.x + b.w - 12, y: b.y + b.h / 2, side: "right" });
+  /** A card: in the gap to its right, or to its left when that would put her over the panel. */
+  const besideCard: Reach = (b) => {
+    const p = boxOf(pad())!;
+    const edge = p.x + p.w / 2 + Math.min(p.w, frame.clientWidth) / 2; // a narrow screen shows the middle of the pad
+    const right = b.x + b.w + 105 < edge;
+    return { x: right ? b.x + b.w - 6 : b.x + 6, y: b.y + b.h * 0.6, side: right ? "right" : "left" };
   };
+  const heldCard: Reach = (b) => ({ x: b.x + b.w - 6, y: b.y + b.h * 0.6, side: "right" });
+  /** Connections and the slider: from below. */
+  const below: Reach = (b) => ({ ...centre(b), side: "right" });
+  /** Terminals: from below and behind the line, so the card it's drawn to stays clear. */
+  const behindLine: Reach = (b) => ({ ...centre(b), side: "left" });
+  /** Fields: from below, between their names and their boxes. */
+  const underField: Reach = (b) => ({ x: b.x + 8, y: b.y + b.h - 4, side: "left" });
+  /** Things at the panel's left edge: from the pad, or past their words when a narrow screen shows the panel alone. */
+  const besidePanel: Reach = (b) => {
+    const y = b.y + b.h / 2;
+    return frame.clientWidth < stage.offsetWidth ? { x: b.x + Math.min(b.w, 130), y, side: "right" } : { x: b.x - 2, y, side: "left" };
+  };
+  /** The failure buttons: from below, on the empty side. */
+  const pastButton: Reach = (b) => ({ x: b.x + b.w - 8, y: b.y + b.h - 4, side: "right" });
+  const underResult: Reach = (b) => ({ x: b.x + 16, y: b.y + b.h - 2, side: "left" });
+  /** A clear corner of the pad, for watching and waving. On a narrow screen, the corner of what shows of it. */
+  const stand = (): Pt => {
+    const p = boxOf(pad())!;
+    at = centre(p);
+    return { x: Math.max(p.x + 115, wantedPan() + 70), y: p.y + p.h - 16 };
+  };
+
+  // ---- drawing the overlay ----
+  const placeHand = (p: Pt) => {
+    at = { x: p.x, y: p.y };
+    guide.place(p);
+  };
+  const show = (on: boolean) => (figure.style.opacity = on ? "1" : "0");
   const say = (text: string) => {
     tag.textContent = text;
     tag.hidden = text === "";
   };
   const press = () => {
+    guide.press();
     pulse.style.transform = `translate(${at.x}px, ${at.y}px)`;
     pulse.firstElementChild!.animate(
       [{ transform: "scale(.3)", opacity: 1 }, { transform: "scale(1)", opacity: 0 }],
@@ -160,7 +197,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     events.onReached([]);
   };
 
-  /** On a narrow screen the stage is wider than its window: show the column the pointer is in. */
+  /** On a narrow screen the stage is wider than its window: show the column the guide's hand is in. */
   const wantedPan = (): number => {
     const room = stage.offsetWidth - frame.clientWidth;
     if (room <= 0) return 0;
@@ -204,7 +241,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     return null;
   };
 
-  const moveTo = (target: Target, ms: number, pressed = true): Beat => {
+  const moveTo = (target: Target, reach: Reach, pose: PoseName, ms: number, pressed = true): Beat => {
     let from = at;
     let scroll: ReturnType<typeof scrollFor> = null;
     return {
@@ -212,14 +249,16 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
       start() {
         from = at;
         scroll = scrollFor(target);
+        show(true);
       },
       frame(k) {
         if (scroll) scroll.el.scrollTop = mix(scroll.from, scroll.to, Math.min(1, k * 1.6));
         const b = target(); // measured every frame, so a scrolling or panning target is still hit
         if (!b) return;
-        const to = centre(b);
+        const to = reach(b);
         const e = glide(k);
-        placePointer({ x: mix(from.x, to.x, e), y: mix(from.y, to.y, e) });
+        guide.pose(pose, to.side);
+        placeHand({ x: mix(from.x, to.x, e), y: mix(from.y, to.y, e) });
       },
       end() {
         if (pressed) press();
@@ -227,12 +266,58 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     };
   };
 
+  /** Walk to the corner she watches and waves from. */
+  const toCorner = (pose: PoseName) => moveTo(() => ({ ...stand(), w: 0, h: 0 }), (b) => ({ x: b.x, y: b.y, side: "left" }), pose, 500, false);
+
+  const thumb = (users: number): Target => () => {
+    const b = boxOf($("#users-slider"));
+    return b && { x: b.x + 8 + (b.w - 16) * ((Math.log10(users) - 2) / 5), y: b.y + b.h / 2, w: 0, h: 0 };
+  };
+
+  /** What a step leaves her touching, and how. Null when it's gone afterwards, like the button back to the overview. */
+  function lastTouch(step: Step): { target: Target; reach: Reach; pose: PoseName } | null {
+    switch (step.do) {
+      case "point": {
+        const what = step.at;
+        if ("palette" in what) return { target: () => boxOf(byText(palette(), "h2", what.palette)?.parentElement), reach: besideRow, pose: "present" };
+        if ("node" in what) return { target: () => boxOf(card(what.node)), reach: besideCard, pose: "point" };
+        if ("heading" in what) return { target: () => boxOf(byText(panel(), "h3", what.heading)), reach: besidePanel, pose: "point" };
+        return { target: () => boxOf($('header [aria-label="Result"]')), reach: underResult, pose: "reach" };
+      }
+      case "add":
+        return { target: () => boxOf(card(step.id)), reach: besideCard, pose: "present" };
+      case "move":
+        return { target: () => boxOf(card(step.id)), reach: heldCard, pose: "haul" };
+      case "connect":
+        return { target: () => boxOf(handle(step.to, "target")), reach: behindLine, pose: "draw" };
+      case "open": {
+        if (!step.id.includes("->")) return { target: () => boxOf(card(step.id)), reach: besideCard, pose: "poke" };
+        const target: Target = () => {
+          const path = edgePath(step.id);
+          return path && { ...alongEdge(path, 0.5), w: 0, h: 0 };
+        };
+        return { target, reach: below, pose: "pinch" };
+      }
+      case "set":
+        return { target: () => boxOf(field(step.field)), reach: underField, pose: typeof step.value === "number" ? "write" : "pick" };
+      case "users":
+        return { target: thumb(step.to), reach: below, pose: "push" };
+      case "killPrimary":
+        return { target: () => boxOf(byText(panel(), "button", step.down ? "Restore primary" : "Kill primary")), reach: pastButton, pose: step.down ? "slam" : "mend" };
+      case "trace":
+      case "wave":
+        return { target: () => ({ ...stand(), w: 0, h: 0 }), reach: (b) => ({ x: b.x, y: b.y, side: "left" }), pose: step.do === "wave" ? "wave" : "watch" };
+      case "overview":
+        return null;
+    }
+  }
+
   function beatsFor(step: Step): Beat[] {
     const quick = shown.has(step.do);
     shown.add(step.do);
     const pace = (slow: number, fast: number) => (quick ? fast : slow);
     const run = () => applyStep(designStore, step);
-    const go = (target: Target, pressed = true) => moveTo(target, pace(650, 400), pressed);
+    const go = (target: Target, reach: Reach, pose: PoseName, pressed = true) => moveTo(target, reach, pose, pace(650, 400), pressed);
     const rest = wait(pace(220, 90), () => {
       ringed = null;
       say("");
@@ -240,21 +325,17 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
 
     switch (step.do) {
       case "point": {
-        const what = step.at;
-        const target: Target = () => {
-          if ("palette" in what) return boxOf(byText(palette(), "h2", what.palette)?.parentElement);
-          if ("node" in what) return boxOf(card(what.node));
-          if ("heading" in what) return boxOf(byText(panel(), "h3", what.heading));
-          return boxOf($('header [aria-label="Result"]'));
-        };
-        return [go(target, false), wait(700, () => (ringed = target))];
+        const { target, reach, pose } = lastTouch(step)!;
+        return [go(target, reach, pose, false), wait(700, () => (ringed = target))];
       }
 
       case "add": {
-        const drag = moveTo(() => dropSpot(SPOTS[step.id]!), pace(950, 520));
-        const follow = () => (ghost.style.transform = `translate(${at.x - 20}px, ${at.y - 18}px)`);
+        // She holds the part by its right end, and lets go with it in the middle of its spot.
+        const held: Reach = (b) => ({ x: b.x + b.w / 2 + ghost.offsetWidth / 2 - 6, y: b.y + b.h / 2, side: "right" });
+        const drag = moveTo(() => dropSpot(SPOTS[step.id]!), held, "carry", pace(950, 520));
+        const follow = () => (ghost.style.transform = `translate(${at.x + 6 - ghost.offsetWidth}px, ${at.y - 18}px)`);
         return [
-          go(() => boxOf(part(step.type))),
+          go(() => boxOf(part(step.type)), besideRow, "carry"),
           wait(pace(280, 60), () => {
             say("Drag");
             ghost.replaceChildren(...[...(part(step.type)?.childNodes ?? [])].map((n) => n.cloneNode(true)));
@@ -274,6 +355,8 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
             },
           },
           rest,
+          // Dropped at the edge of the pad: step round, off the panel and back into sight.
+          ...(besideCard(dropSpot(SPOTS[step.id]!)).side === "left" ? [go(() => boxOf(card(step.id)), besideCard, "present", false)] : []),
         ];
       }
 
@@ -281,7 +364,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
         const target: Target = () => boxOf(card(step.id));
         let from: Pt = step.to;
         return [
-          go(target),
+          go(target, heldCard, "haul"),
           {
             ms: 750,
             start() {
@@ -294,7 +377,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
               const snapped = { x: Math.round(to.x / 20) * 20, y: Math.round(to.y / 20) * 20 }; // as a real drag does
               const now = designStore.getState().positions[step.id]!;
               if (snapped.x !== now.x || snapped.y !== now.y) designStore.getState().moveNode(step.id, snapped);
-              placePointer(centre(dropSpot(to)));
+              placeHand(heldCard(dropSpot(to)));
             },
             end: run,
           },
@@ -304,9 +387,9 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
 
       case "connect": {
         const out: Target = () => boxOf(handle(step.from, "source"));
-        const draw = moveTo(() => boxOf(handle(step.to, "target")), pace(900, 450));
+        const draw = moveTo(() => boxOf(handle(step.to, "target")), behindLine, "draw", pace(900, 450));
         return [
-          go(out),
+          go(out, behindLine, "draw"),
           {
             ...draw,
             start() {
@@ -329,13 +412,9 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
       }
 
       case "open": {
-        const target: Target = () => {
-          if (!step.id.includes("->")) return boxOf(card(step.id));
-          const path = edgePath(step.id);
-          return path && { ...alongEdge(path, 0.5), w: 0, h: 0 };
-        };
+        const { target, reach, pose } = lastTouch(step)!;
         return [
-          go(target),
+          go(target, reach, pose),
           wait(pace(450, 160), () => {
             say("Click");
             run();
@@ -346,14 +425,14 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
 
       case "overview": {
         if (!designStore.getState().selected) return [];
-        return [go(() => boxOf([...panel().querySelectorAll("button")].find((b) => b.textContent?.includes("Overview")))), wait(80, run), rest];
+        return [go(() => boxOf([...panel().querySelectorAll("button")].find((b) => b.textContent?.includes("Overview"))), besidePanel, "dismiss"), wait(80, run), rest];
       }
 
       case "set": {
-        const target: Target = () => boxOf(field(step.field));
+        const { target, reach, pose } = lastTouch(step)!;
         if (typeof step.value !== "number") {
           return [
-            go(target),
+            go(target, reach, pose),
             wait(pace(700, 320), () => {
               ringed = target;
               say(step.shown ?? "Tick");
@@ -371,7 +450,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
           }),
         );
         return [
-          go(target),
+          go(target, reach, pose),
           wait(pace(450, 120), () => {
             ringed = target;
             say(`Type ${text}`);
@@ -383,13 +462,9 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
       }
 
       case "users": {
-        const thumb = (users: number): Target => () => {
-          const b = boxOf($("#users-slider"));
-          return b && { x: b.x + 8 + (b.w - 16) * ((Math.log10(users) - 2) / 5), y: b.y + b.h / 2, w: 0, h: 0 };
-        };
         const from = designStore.getState().settings.totalUsers;
         return [
-          go(thumb(from)),
+          go(thumb(from), below, "push"),
           {
             ms: 1700,
             start: () => say("Drag"),
@@ -398,7 +473,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
               const unit = 10 ** (Math.floor(Math.log10(users)) - 1); // round numbers, as the slider gives
               designStore.getState().setUsers(Math.round(users / unit) * unit);
               const b = thumb(users)();
-              if (b) placePointer(b);
+              if (b) placeHand(b);
             },
             end: run,
           },
@@ -409,7 +484,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
       case "killPrimary": {
         const target: Target = () => boxOf(byText(panel(), "button", step.down ? "Kill primary" : "Restore primary"));
         return [
-          go(target),
+          go(target, pastButton, step.down ? "slam" : "mend"),
           wait(pace(600, 250), () => {
             say("Click");
             run();
@@ -421,11 +496,8 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
       case "trace": {
         const reached = [step.edges[0]!.split("->")[0]!];
         return [
-          wait(300, () => {
-            pointer.style.opacity = "0";
-            at = centre(boxOf(pad())!); // hidden, but it decides which column a narrow screen shows
-            events.onReached([...reached]);
-          }),
+          toCorner("watch"),
+          wait(120, () => events.onReached([...reached])),
           ...step.edges.map((id): Beat => ({
             ms: 750,
             start: () => addRoute(id, 0),
@@ -433,6 +505,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
               const head = traced.at(-1);
               if (!head) return;
               head.k = 1 - (1 - k) ** 2;
+              guide.aim(alongEdge(head.source, head.k));
               if (frame.clientWidth >= stage.offsetWidth) return;
               // Too narrow for the whole design: the camera rides along with the request.
               const v = events.getViewport();
@@ -446,6 +519,9 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
           wait(600),
         ];
       }
+
+      case "wave":
+        return [toCorner("wave"), wait(1800)];
     }
   }
 
@@ -459,7 +535,6 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     elapsed = 0;
     spent = 0;
     clearOverlay();
-    pointer.style.opacity = "1";
     const { look, steps } = shots[i]!;
     const from = events.getViewport();
     const to = viewOf(look);
@@ -484,7 +559,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     const { look, steps, after } = shots[i]!;
     load(after);
     events.setViewport(viewOf(look));
-    pointer.style.opacity = "0";
+    show(false);
     queue = [];
     beats = [];
     // On a narrow screen, show the panel when the moment is about a setting, else the pad.
@@ -501,6 +576,23 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
       };
       requestAnimationFrame(() => draw(30));
     }
+    const last = steps.at(-1);
+    const touch = last && lastTouch(last);
+    // The editor needs a few frames to draw what she points at.
+    const pointAt = (tries: number) => {
+      if (index !== i || !settled || !touch) return;
+      const b = touch.target();
+      if (!b || tries > 27) return void (tries && requestAnimationFrame(() => pointAt(tries - 1)));
+      const scroll = scrollFor(touch.target);
+      if (scroll) scroll.el.scrollTop = scroll.to;
+      const { side, ...p } = touch.reach(touch.target() ?? b);
+      guide.pose(touch.pose, side);
+      if (last.do === "trace") guide.place(p); // keep the pad in view
+      else placeHand(p);
+      guide.snap();
+      show(true);
+    };
+    pointAt(30);
     events.onMoment(i);
     events.onProgress(i, 1);
   }
@@ -510,7 +602,10 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     if (reduced || !playing) return settle(i);
     shown = new Set(shots.slice(0, i).flatMap((s) => s.steps.map((x) => x.do)));
     load(shots[i]!.before);
-    placePointer({ x: stage.offsetWidth / 2 - 90, y: stage.offsetHeight / 2 });
+    guide.pose("wave", "left");
+    placeHand({ x: stage.offsetWidth / 2 - 90, y: stage.offsetHeight / 2 });
+    guide.snap();
+    show(true);
     begin(i);
   }
 
@@ -549,6 +644,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     lastTime = time;
     if (playing) {
       advance(dt);
+      if (!settled) guide.update(dt);
       if (playing && !settled) {
         const { steps, text } = shots[index]!;
         const done = steps.length ? (steps.length - queue.length - (beats.length ? 1 : 0)) / steps.length : 1;
