@@ -15,8 +15,8 @@
     },
     {
       "name": "built",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "start", "--", "--port", "3001"],
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "3001", "--bind", "127.0.0.1", "--directory", "out"],
       "port": 3001
     }
   ]

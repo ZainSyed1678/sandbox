@@ -1,31 +1,133 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/base.css";
 
-/* Tokens from DESIGN.md (Engineering Pad). */
+/* Tokens from DESIGN.md (Engineering Pad): drafting paper in light mode, granite in dark. The grid is yellow with red every 100px in light mode, graphite in dark. */
 @font-face { font-family: "Overpass"; font-weight: 100 900; font-display: swap; src: url("/fonts/overpass-latin.woff2") format("woff2"); }
 @font-face { font-family: "Overpass Mono"; font-weight: 300 700; font-display: swap; src: url("/fonts/overpass-mono-latin.woff2") format("woff2"); }
 
 @theme {
-  --color-pad: #eef2ea;
-  --color-pad-raised: #f5f7f2;
-  --color-sheet: #fbfcf9;
-  --color-grid: #c9d6c4;
-  --color-grid-major: #b3c4ad;
-  --color-rule: #c9d6c4;
-  --color-ink: #1e2a23;
-  --color-pencil: #56625a;
-  --color-pen: #2346a8;
-  --color-pen-deep: #1b3787;
-  --color-pen-soft: #e3e9f6;
-  --color-warm: #9a5c00;
-  --color-hot: #b42318;
-  --color-hot-soft: #f6e3e0;
-  --color-track: #dbe3d6;
-  --color-down: #6b746e;
+  --color-pad: #f1f5fd;
+  --color-pad-raised: #fafcff;
+  --color-sheet: #ffffff;
+  --color-grid: #f0e2a4;
+  --color-grid-major: #df9a94;
+  --color-rule: #cdd9ee;
+  --color-ink: #17223d;
+  --color-pencil: #506080;
+  --color-pen: #2455d6;
+  --color-pen-deep: #173fab;
+  --color-pen-soft: #e2eafe;
+  --color-on-pen: #ffffff;
+  --color-warm: #955800;
+  --color-hot: #c0271c;
+  --color-hot-soft: #fde5e2;
+  --color-track: #dbe4f3;
+  --color-down: #66728a;
   --font-ui: "Overpass", system-ui, sans-serif;
   --font-figures: "Overpass Mono", ui-monospace, monospace;
   --radius-sheet: 3px;
 }
+
+:root {
+  color-scheme: light;
+}
+
+/* The title block (top bar) is navy in light mode. */
+.title-block {
+  color-scheme: dark;
+  --color-pad-raised: #15213f;
+  --color-sheet: #1c2a4d;
+  --color-rule: #2d3e6b;
+  --color-ink: #e7edfb;
+  --color-pencil: #a5b4d6;
+  --color-pen: #8fb1ff;
+  --color-pen-deep: #b9cfff;
+  --color-pen-soft: #263a70;
+  --color-on-pen: #0f1a33;
+  --color-warm: #f3b24d;
+  --color-hot: #ff9082;
+  --color-hot-soft: #4b2433;
+}
+
+/* Granite, around a black pad. Listed after .title-block, and naming it, so the top bar is granite too. */
+[data-theme="dark"], [data-theme="dark"] .title-block {
+  color-scheme: dark;
+  --color-pad: #000000;
+  --color-pad-raised: #3f4246;
+  --color-sheet: #4a4e52;
+  --color-grid: #212427;
+  --color-grid-major: #4a5056;
+  --color-rule: #62676d;
+  --color-ink: #f0f1f2;
+  --color-pencil: #cfd2d6;
+  --color-pen: #b3caff;
+  --color-pen-deep: #d2dfff;
+  --color-pen-soft: #4a5878;
+  --color-on-pen: #1f2124;
+  --color-warm: #f9c469;
+  --color-hot: #ffb8ae;
+  --color-hot-soft: #5f3b39;
+  --color-track: #6c7279;
+  --color-down: #b9bdc2;
+}
+.title-block { color: var(--color-ink); }
+[data-theme="dark"] .when-light, :root:not([data-theme="dark"]) .when-dark { display: none; }
+
+/*
+ * A colour per category (the families in catalog.tsx), the same in both modes: cards, icon swatches and bars. --on is the text on it,
+ * --line a step that shows on the page. --name is the component's own colour, for its name on the card only.
+ */
+[data-type] { --c: #66728a; --on: #ffffff; --line: color-mix(in oklab, var(--c) 80%, #0b132b); }
+[data-theme="dark"] [data-type] { --line: color-mix(in oklab, var(--c) 60%, #ffffff); }
+:is([data-type="client"], [data-type="dns"], [data-type="lb"], [data-type="cdn"], [data-type="gateway"]) { --c: #01517c; }
+:is([data-type="api"], [data-type="worker"]) { --c: #54189b; }
+:is([data-type="sql"], [data-type="nosql"], [data-type="cache"], [data-type="objectStorage"]) { --c: #0a512d; }
+[data-type="queue"] { --c: #8b1759; }
+[data-type="client"] { --name: #fee252; }
+[data-type="dns"] { --name: #98f283; }
+[data-type="lb"] { --name: #feb7c9; }
+[data-type="cdn"] { --name: #74ecfd; }
+[data-type="gateway"] { --name: #e4bbfe; }
+[data-type="api"] { --name: #4ff7cc; }
+[data-type="worker"] { --name: #feb079; }
+[data-type="sql"] { --name: #a4d4fe; }
+[data-type="nosql"] { --name: #fea4eb; }
+[data-type="cache"] { --name: #fef2c5; }
+[data-type="objectStorage"] { --name: #bdb7fe; }
+[data-type="queue"] { --name: #d8fa52; }
+
+/* The drawing on a swatch of the card's colour; on the card itself it needs no swatch. */
+.icon { flex: none; width: 26px; height: 26px; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius-sheet); background: var(--c); fill: none; stroke: var(--on); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.icon .f { fill: var(--on); fill-opacity: .25; }
+.card .icon { width: 26px; height: 26px; padding: 0; border: 0; background: none; }
+.card-face { border-color: var(--line); background: var(--c); }
+.card { color: var(--on); --color-pencil: var(--on); }
+/* A down card has no --name, so its name goes plain with the rest. */
+.card .name { color: var(--name, inherit); }
+/* The load figures sit on a dark strip, so amber and red read the same on every card. */
+.card .load { margin: auto -11px -10px; padding: 6px 11px 8px; border-radius: 0 0 2px 2px; background: #080d1c; color: #ffffff; --color-ink: #ffffff; --color-track: #3d4663; --color-warm: #ffc04d; --color-hot: #ff8f98; --color-hot-soft: #561620; --color-sheet: #080d1c; }
+[data-type="down"].card-face { border-style: dashed; border-color: var(--color-down); background: var(--color-pad-raised); --on: var(--color-ink); }
+[data-type="down"].icon { --on: var(--color-down); }
+/* Load is a frame around the card, so the card keeps its colour. */
+.card.warm { box-shadow: 0 0 0 2px var(--color-pad), 0 0 0 4px var(--color-warm); outline-offset: 6px; }
+.card.hot { box-shadow: 0 0 0 2px var(--color-pad), 0 0 0 5px var(--color-hot); outline-offset: 7px; }
+
+/* Graphs in the results column: one row per thing, name, bar, value. */
+.rows { display: grid; gap: 2px; }
+.row { display: grid; grid-template-columns: 88px 1fr 74px; align-items: center; gap: 10px; min-height: 26px; width: 100%; text-align: left; font-size: 13px; line-height: 16px; }
+.row > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row > :last-child { text-align: right; font-family: var(--font-figures); font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+button.row:hover > :first-child { text-decoration: underline; text-underline-offset: 3px; }
+.meter { display: flex; gap: 2px; height: 10px; background: var(--color-track); border-radius: 0 var(--radius-sheet) var(--radius-sheet) 0; overflow: hidden; }
+.meter i { background: var(--line, var(--color-ink)); }
+.meter i.lost { background: repeating-linear-gradient(135deg, var(--color-hot) 0 2px, var(--color-hot-soft) 2px 5px); }
+.split { height: 22px; }
+.stops { display: grid; grid-template-columns: 1fr 64px 64px; gap: 4px 6px; align-items: center; font-size: 13px; }
+.stops .cell { height: 22px; display: grid; place-items: center; border: 1px solid var(--color-rule); border-radius: var(--radius-sheet); font: 600 12px/16px var(--font-ui); color: var(--color-pencil); }
+.stops .cell.stop { border-color: var(--color-hot); background: var(--color-hot-soft); color: var(--color-ink); }
+.results details { padding: 3px 0; font-size: 13px; }
+.results summary { cursor: pointer; font-weight: 600; }
+.results details p { margin-top: 2px; color: var(--color-pencil); }
 
 html, body { height: 100%; }
 body { font: 400 14px/20px var(--font-ui); color: var(--color-ink); background: var(--color-pad); }
@@ -33,12 +135,23 @@ body { font: 400 14px/20px var(--font-ui); color: var(--color-ink); background: 
 :focus-visible { outline: 2px solid var(--color-pen); outline-offset: 2px; }
 /* In the base layer, so the size, weight and colour utilities on a control win over it. */
 @layer base { button, input, select, textarea { font: inherit; color: inherit; } }
-* { scrollbar-width: thin; scrollbar-color: var(--color-grid-major) transparent; }
+/* The users box: no spinner arrows, so 10,000,000 fits. The arrow keys still step it. */
+.no-spin { appearance: textfield; }
+.no-spin::-webkit-inner-spin-button { appearance: none; margin: 0; }
+* { scrollbar-width: thin; scrollbar-color: var(--color-rule) transparent; }
 
 /* The pad: 20px grid with a stronger 100px grid; the canvas pans and zooms over it. */
 .pad .react-flow__pane { cursor: default; }
 .pad { background-color: var(--color-pad); }
 .pad .react-flow, .pad .react-flow__background { background-color: transparent; }
+
+/* Zoom buttons. */
+.react-flow__controls { border: 1px solid var(--color-rule); border-radius: var(--radius-sheet); overflow: hidden; }
+.react-flow__controls-button { background: var(--color-sheet); color: var(--color-ink); }
+.react-flow__controls-button + .react-flow__controls-button { border-top: 1px solid var(--color-rule); }
+.react-flow__controls-button:hover { background: var(--color-pen-soft); }
+.react-flow__attribution { background: transparent; }
+.react-flow__attribution a { color: var(--color-pencil); }
 
 /* Edges: 1px ink, selected in pen blue. */
 .react-flow__edge-path { stroke: var(--color-ink); stroke-width: 1; }
@@ -85,7 +198,7 @@ body { font: 400 14px/20px var(--font-ui); color: var(--color-ink); background: 
 .tour-overlay [hidden] { display: none; }
 .tour-pointer { position: absolute; left: -2px; top: -2px; transition: opacity .15s ease-out; }
 .tour-pointer path { fill: var(--color-pen); stroke: var(--color-sheet); stroke-width: 1.5; stroke-linejoin: round; }
-.tour-pointer span { position: absolute; left: 22px; top: 18px; padding: 2px 7px; border-radius: var(--radius-sheet); background: var(--color-pen); color: #fff; font: 600 12px/16px var(--font-ui); white-space: nowrap; }
+.tour-pointer span { position: absolute; left: 22px; top: 18px; padding: 2px 7px; border-radius: var(--radius-sheet); background: var(--color-pen); color: var(--color-on-pen); font: 600 12px/16px var(--font-ui); white-space: nowrap; }
 .tour-pointer span.flip { left: auto; right: 22px; }
 .tour-pulse { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; border: 2px solid var(--color-pen); border-radius: 50%; opacity: 0; }
 .tour-ring { position: absolute; left: 0; top: 0; border: 2px dashed var(--color-pen); border-radius: var(--radius-sheet); }

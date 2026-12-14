@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyze } from "../engine/analyze";
 import type { AnalysisResult, Edge, Model, ModelNode, Size } from "../engine/types";
-import { costLine, delta, downTime, droppedText, fixGroups, latencyText, levelOf, lost, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
+import { afterFixes, delta, downTime, droppedText, fixGroups, headline, latencyText, levelOf, lost, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
 
 // Every client here sends 6 requests per user per minute, 80% reads: users ÷ 10 req/s.
 const client: ModelNode = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };
@@ -83,7 +83,6 @@ describe("undersized 3-tier: 6,000 users ⇒ 600 req/s into one medium API serve
 
   it("latency is unbounded while api1 is saturated; cost $40 + $100 + $200", () => {
     expect(latencyText(r.overall)).toBe("unbounded");
-    expect(costLine(model, r)).toBe("lb1 $40 + api1 $100 + db1 $200");
   });
 });
 
@@ -236,5 +235,25 @@ describe("D31 failover and fallback in the worked sums", () => {
     expect(workedLines(model, r, "cache1")).toEqual(["down: 320 req/s go straight to the origin"]);
     expect(droppedText(r.nodes.cache1!)).toBe("0%"); // it fails none of them: they go on
     expect(downTime(model, r, "cache1")).toBeNull();
+  });
+});
+
+describe("the results graphs", () => {
+  it("sums the verdict up in a few words", () => {
+    expect(headline(threeTier(2000).r)).toBe("Every request succeeds"); // api1 200 ÷ 500 = 40%
+    expect(headline(threeTier(4000).r)).toBe("Every request succeeds, but close to the limit"); // 400 ÷ 500 = 80%
+    expect(headline(threeTier(6000).r)).toBe("17% of requests fail"); // 600 ÷ 500: 1 in 6 dropped
+    expect(headline(threeTier(0).r)).toBe("No requests reach the design yet");
+  });
+  it("analyses the design again with the fixes applied", () => {
+    const { model, r } = threeTier(6000);
+    const after = afterFixes(model, r)!;
+    expect(after.nodes.api1!.offeredLoad).toBeCloseTo(0.6, 9); // 600 ÷ (2 × 500)
+    expect(after.nodes.db1!.offeredLoad).toBeCloseTo(0.6, 9); // 600 ÷ 1,000, now that api1 drops nothing
+    expect(after.overall.successCombined).toBeCloseTo(1, 9);
+  });
+  it("has nothing to apply when no fix is recommended", () => {
+    const { model, r } = threeTier(6000);
+    expect(afterFixes(model, { ...r, nodes: Object.fromEntries(Object.entries(r.nodes).map(([id, n]) => { const { recommendation: _, ...rest } = n; return [id, rest]; })) })).toBeNull();
   });
 });

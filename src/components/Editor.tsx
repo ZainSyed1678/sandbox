@@ -145,7 +145,6 @@ export function Canvas({ lesson = false, tour = false }: { lesson?: boolean; tou
         onPaneClick={() => designStore.getState().select(null)}
         onMoveEnd={(_, viewport) => designStore.getState().setViewport(viewport)}
         connectionLineComponent={ConnectionLine}
-        forceColorMode="light"
         snapToGrid
         snapGrid={[GRID, GRID]}
         deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}

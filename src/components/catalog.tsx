@@ -40,18 +40,3 @@ export function configLine(node: ModelNode): string {
       return `${node.params.instances} × ${SIZE[node.params.size]}`;
   }
 }
-
-/** Family glyphs, 20px line drawings (DESIGN.md: one glyph per family). */
-export function Glyph({ family, className = "" }: { family: Family; className?: string }) {
-  const common = { width: 20, height: 20, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.25, "aria-hidden": true, className };
-  switch (family) {
-    case "traffic":
-      return <svg {...common}><path d="M3 10h14M13 6l4 4-4 4" /></svg>;
-    case "compute":
-      return <svg {...common}><rect x="3" y="4" width="14" height="12" /><path d="M3 8h14M6 12h4" /></svg>;
-    case "data":
-      return <svg {...common}><ellipse cx="10" cy="5" rx="7" ry="2.5" /><path d="M3 5v10c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V5M3 10c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" /></svg>;
-    case "messaging":
-      return <svg {...common}><path d="M3 5h14M3 10h14M3 15h14M6 5v10M10 5v10M14 5v10" /></svg>;
-  }
-}

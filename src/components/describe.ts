@@ -1,6 +1,7 @@
 // Results as a student reads them: formatted figures, worked lines and plain sentences.
 // Pure functions over the engine's Result; the engine never rounds, so all rounding happens here.
 import { REGISTRY } from "../engine/registry";
+import { analyze } from "../engine/analyze";
 import type { AnalysisResult, Flow, Model, ModelNode, NodeResult, Outcome } from "../engine/types";
 import { CATALOG } from "./catalog";
 
@@ -175,6 +176,37 @@ export function verdict(model: Model, r: AnalysisResult): { sentence: string; wo
   return { sentence: `${lead}. The busiest ${many ? "parts" : "part"}, ${name}, ${many ? "run" : "runs"} at ${pct(at)}${each}, under the 70% target.`, working };
 }
 
+/** The panel's headline: how the design copes, in a few words. The graphs under it show why. */
+export function headline(r: AnalysisResult): string {
+  const s = r.overall.successCombined;
+  if (r.overall.status === "noDemand" || s === null) return "No requests reach the design yet";
+  if (s < 1 - EPS) return `${failShare(s)} of requests fail`;
+  const load = r.bottlenecks.current?.offeredLoad ?? 0;
+  if (load >= 1 - EPS) return "Every request succeeds, but a backlog is growing"; // D15b: only a consumer behind a queue
+  return load >= TARGET - EPS ? "Every request succeeds, but close to the limit" : "Every request succeeds";
+}
+
+/** The design with every recommendation applied, analysed by the engine: the "after" in the Fix it graphs. null when there is nothing to apply. */
+export function afterFixes(model: Model, r: AnalysisResult): AnalysisResult | null {
+  let changed = false;
+  const nodes = model.nodes.map((node): ModelNode => {
+    const rec = r.nodes[node.id]?.recommendation;
+    if (!rec) return node;
+    if (rec.kind === "instances" && "instances" in node.params) {
+      changed = true;
+      return { ...node, params: { ...node.params, instances: rec.needed } } as ModelNode;
+    }
+    if (rec.kind === "sql" && node.type === "sql" && rec.size.needed !== null && rec.replicas.needed !== null) {
+      changed = true;
+      return { ...node, params: { ...node.params, size: rec.size.needed, readReplicas: rec.replicas.needed } };
+    }
+    return node;
+  });
+  if (!changed) return null;
+  const after = analyze({ ...model, nodes });
+  return after.status === "invalid" ? null : after;
+}
+
 export interface FixGroup {
   ids: string[];
   label: string;
@@ -238,9 +270,4 @@ export function spofLines(model: Model, r: AnalysisResult): { nodeId: string; la
 export function latencyText(o: Outcome): string {
   if (o.status === "noDemand" || o.successCombined === null || o.successCombined === 0 || o.latencyCombinedMs === null) return "n/a";
   return o.unreliable ? "unbounded" : ms(o.latencyCombinedMs);
-}
-
-/** "lb1 $40 + api1 $100 + db1 $200", in drawing order, free components left out. */
-export function costLine(model: Model, r: AnalysisResult): string {
-  return model.nodes.filter((n) => (r.nodes[n.id]?.monthlyCostUsd ?? 0) > 0).map((n) => `${n.id} ${usd(r.nodes[n.id]!.monthlyCostUsd)}`).join(" + ");
 }

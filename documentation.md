@@ -963,3 +963,50 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Linked from the top bar and the empty pad.
 - Tests: `src/tour/tour.test.ts`, hand-calculated (200% and 50% at 10,000 users; 666% and 15% at 100,000; finished design $5,360, nothing dropped; 72.5% with the primary down).
 - Existing faults fixed on the way: connections into cards with a load bar ended inside the card (React Flow picked up the bar tick's `target` class; renamed `goal`); the unlayered `button { font, color: inherit }` overrode utilities (dark text on blue buttons); the top bar overlapped the results below about 1440px; a saved or handed-over view was set before React Flow was ready; a doubled full stop in the database fix text; the card's wrapped "primary down" row.
+
+## Component icons, new colours and dark mode
+- User request: a proper icon for each component, a dark mode option in the top bar, and livelier colours in the same style.
+- `src/components/icons.tsx`: one drawing per component (12, plus the note), on a solid tile in its family's colour; used by the palette, the cards and the tour's dragged part. Replaces the four family glyphs in `catalog.tsx`. No new dependency.
+- Colours: cool drafting paper and navy ink replace the green-grey pad; dark mode is a navy blueprint. Both are token sets in `globals.css`. The top bar is navy in both modes. Amber and red still mean load and failure only. `DESIGN.md` updated.
+- Dark mode: `src/store/theme.ts` and `ThemeToggle.tsx`, in the top bar and on `/learn`. First visit follows the system; the choice is kept in `localStorage` (`sds:theme`), not in designs or share links. A script in `<head>` sets it before the first paint. React Flow follows `data-theme` (its forced light mode is gone).
+- The users slider and box are 20px and 8px narrower, so the toggle fits at 1280px; the box has no spinner arrows, so 10,000,000 fits in it.
+- Gates: 507 tests in 38 files; typecheck clean; build passes. Checked the build in the browser: both modes on the sandbox (80% and 266% load, a killed component), `/learn` and `/tour` in dark; the choice survives a reload; no console errors. Text contrast computed at 4.5:1 or better on every paper tone.
+- Not verified: other browsers.
+
+## Granite dark mode, red and yellow grid, icon style previews
+- User request: dark mode in granite grey instead of navy; pad grid with yellow fine lines and red major lines (grid only), in both modes; three new icon styles to choose from.
+- `globals.css`: the dark tokens are granite; `grid` and `grid-major` now belong to the pad ruling alone (scrollbars and the tour's divider moved to `rule`). The top bar stays navy in light mode.
+- Temporary: `/icons` (`src/app/icons/`) shows Duotone, Solid and Picture styles side by side on the real pad, through the `IconStyle` context in `icons.tsx`. The app keeps the tile icons until a style is chosen; then the winner moves to `icons.tsx` and the page and context are deleted.
+- Decided: Duotone, now in `icons.tsx` with no tiles; the `/icons` page and its context are deleted. The pad behind the grid is black in dark mode (light mode unchanged).
+
+## Cards in their icon's colour, and a results panel of graphs
+- User request: cards on the pad take the colour of their icon; the right panel shows simple graphs instead of explanations.
+- Cards: border and a light ground in the family colour. Load moved to a frame around the card (2px amber, 3px red), so a busy card keeps its colour.
+- Overview: a short headline, succeed/fail bar, load per component, now/after bars for each fix, a reads/writes grid for single points of failure, cost bars. Review findings and warnings are titles that open for the explanation. The full verdict sentence stays for screen readers.
+- Component panel: worked sums kept; traffic, time and fix are bars. Connection panel: reads and writes bars.
+- "After" loads and cost are real engine results: `afterFixes` in `describe.ts` applies every recommendation and runs `analyze` again. `headline` is new; `costLine` is gone (the cost bars replace it). The engine is unchanged.
+- Tests: hand-calculated in `describe.test.ts` (600 req/s on one 500 API server: "17% of requests fail", 60% on both parts after the fix). 510 tests, typecheck and build pass.
+- Temporary: `/grids` (grid line colours) and `/neon` (a neon red dark mode) are previews awaiting a decision; so is the `id` prop on `Canvas`.
+
+## One colour per component
+- User request: a separate colour for each component instead of one per category, from a palette they supplied.
+- `globals.css`: `--c` per `data-type`. The eight palette colours are used as given (read from the image: 1d356d, 52366f, 86396e, c23e73, 0b132b, 1c2541, 3a506b, 5bc0be); four more (CDN, worker, cache, NoSQL) are tints and a blend of them, as there are 12 components. The palette list keeps its group headings.
+- Cards are now solid in their colour, with the load figures on a dark strip so the warning colours stay readable on any of them. Icons keep the duotone drawing, on a swatch, because the darkest colours vanish as lines on a dark panel.
+- 510 tests, typecheck and build pass.
+
+## Colour by category, names by component
+- User request: the supplied palette and the earlier category tints did not work. The whole block is now coloured by category, and the name on the card has its own colour per component type. Names in the side panels stay plain.
+- `globals.css`: four category colours (`--c`) and 12 name colours (`--name`), replacing the 12 card colours. A down card goes grey, name included. `DESIGN.md` updated.
+- Name contrast is computed at 4.5:1 or better on its category.
+- Checked in the browser with all 12 types in light and dark, and a killed card. 510 tests and typecheck pass; the production build was not rerun.
+
+## Dark mode: grey against grid lines (previews)
+- Light mode and the category and name colours are approved by the user and stay as they are.
+- User request: the granite panels and the yellow and red grid lines do not go together in dark mode; preview a fix from each side.
+- Temporary: `/dark` (`src/app/dark/`) shows the whole sandbox with a switch: 1, new grey (warm charcoal panels, same lines); 2, new grid lines (same granite, graphite lines); and today's version. The app itself is unchanged until one is chosen; then `/dark`, `/grids` and `/neon` can go.
+- Checked in the browser at 1500px, no console errors; typecheck clean. Text contrast on the charcoal panels is computed at 7.6:1 or better.
+
+## Dark mode grid: graphite (decided)
+- User decision: keep the granite panels and change the grid lines. Dark `grid` is `#212427` and `grid-major` is `#4a5056`; light mode keeps yellow and red. `DESIGN.md` updated.
+- The preview pages `/dark`, `/grids` and `/neon` are out of the app, and so is the `id` prop on `Canvas` that `/grids` needed. The `built` launch config has its port back.
+- 510 tests, typecheck and build pass. Checked the build in `out/` in dark mode: the sandbox and `/learn`. Not verified: the live site, as this isn't pushed yet (a push to `main` redeploys it).

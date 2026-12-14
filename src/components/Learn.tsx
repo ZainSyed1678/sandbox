@@ -9,9 +9,10 @@ import { sendToSandbox } from "../store/handoff";
 import { designStore } from "../store/useDesign";
 import { Highlighted } from "./ComponentNode";
 import { Canvas } from "./Editor";
+import { ThemeToggle } from "./ThemeToggle";
 
 const secondary = "h-[30px] rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink disabled:cursor-not-allowed disabled:opacity-50";
-const primary = "h-[30px] rounded-sheet bg-pen px-3 text-[13px] font-semibold text-white hover:bg-pen-deep disabled:cursor-not-allowed disabled:opacity-50";
+const primary = "h-[30px] rounded-sheet bg-pen px-3 text-[13px] font-semibold text-on-pen hover:bg-pen-deep disabled:cursor-not-allowed disabled:opacity-50";
 
 /** D29f: lessons on the left, the read-only pad in the middle, the walkthrough on the right. */
 export function Learn() {
@@ -73,9 +74,10 @@ function LearnPage() {
 
   return (
     <div className="grid h-screen grid-rows-[60px_1fr]">
-      <header className="flex items-center gap-4 border-b border-rule bg-pad-raised px-5">
+      <header className="title-block flex items-center gap-4 border-b border-rule bg-pad-raised px-5">
         <h1 className="whitespace-nowrap text-[16px] font-bold leading-5">Learn classic architectures</h1>
         <a href="/" className="whitespace-nowrap text-[13px] font-semibold text-pen underline-offset-2 hover:underline">Back to the sandbox</a>
+        <div className="ml-auto"><ThemeToggle /></div>
       </header>
       <main className="grid min-h-0 grid-cols-[240px_1fr_360px]">
         <nav aria-label="Lessons" className="overflow-auto border-r border-rule bg-pad-raised p-4">

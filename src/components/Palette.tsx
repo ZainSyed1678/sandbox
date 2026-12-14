@@ -2,7 +2,8 @@
 
 import type { NodeType } from "../store/design";
 import { useDesign } from "../store/useDesign";
-import { CATALOG, FAMILIES, Glyph } from "./catalog";
+import { CATALOG, FAMILIES } from "./catalog";
+import { ComponentIcon } from "./icons";
 
 export const DRAG_TYPE = "application/x-sds-component";
 
@@ -11,7 +12,7 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType | "note") => void })
   const types = Object.keys(CATALOG) as NodeType[];
   const readOnly = useDesign((s) => s.readOnly);
   return (
-    <nav aria-label="Components" className="overflow-auto border-r border-rule px-5 pb-5">
+    <nav aria-label="Components" className="overflow-auto border-r border-rule bg-pad-raised px-5 pb-5">
       {readOnly && (
         <p className="mt-4 rounded-sheet border border-pen bg-pen-soft px-2 py-1.5 text-[12px] leading-4 text-pen-deep">
           Read-only: the design is locked. Change users or kill components to explore it.
@@ -36,9 +37,9 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType | "note") => void })
                     onClick={() => onAdd(type)}
                     title={CATALOG[type].note}
                     aria-label={`Add ${CATALOG[type].label}`}
-                    className="-mx-2 flex h-9 w-[calc(100%+16px)] cursor-grab items-center gap-2.5 rounded-sheet px-2 text-left hover:bg-pen-soft active:cursor-grabbing"
+                    className="-mx-2 flex h-9 w-[calc(100%+16px)] cursor-grab items-center gap-2 whitespace-nowrap rounded-sheet px-2 text-left hover:bg-pen-soft active:cursor-grabbing"
                   >
-                    <Glyph family={family} />
+                    <ComponentIcon type={type} />
                     {CATALOG[type].label}
                   </button>
                 </li>
@@ -53,9 +54,9 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType | "note") => void })
           onClick={() => onAdd("note")}
           title="A text note pinned to the pad"
           aria-label="Add note"
-          className="-mx-2 flex h-9 w-[calc(100%+16px)] items-center gap-2.5 rounded-sheet px-2 text-left hover:bg-pen-soft"
+          className="-mx-2 flex h-9 w-[calc(100%+16px)] items-center gap-2 whitespace-nowrap rounded-sheet px-2 text-left hover:bg-pen-soft"
         >
-          <span aria-hidden className="inline-block h-[14px] w-[14px] border border-dashed border-pencil" />
+          <ComponentIcon type="note" />
           Add note
         </button>
       </section>

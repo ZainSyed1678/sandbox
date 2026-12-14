@@ -1,10 +1,11 @@
 "use client";
 
+import { useMemo, type ReactNode } from "react";
 import type { AnalysisResult, Edge, Model } from "../engine/types";
-import { review, type Finding } from "../review/review";
+import { review } from "../review/review";
 import { designStore } from "../store/useDesign";
-import { costLine, delta, downTime, droppedText, fixGroups, ms, num, pct, share, spofLines, total, usd, verdict, workedLines, type FixGroup } from "./describe";
-import { Txt } from "./Figures";
+import { afterFixes, delta, downTime, droppedText, fixGroups, headline, levelOf, lost, ms, num, pct, share, spofLines, total, usd, verdict, workedLines, type FixGroup } from "./describe";
+import { LoadBar, toneOf, Txt } from "./Figures";
 
 const open = (id: string) => designStore.getState().select({ kind: "node", id });
 
@@ -19,140 +20,230 @@ function Working({ lines }: { lines: string[] }) {
   );
 }
 
-function Fix({ fix }: { fix: FixGroup }) {
+const percent = (part: number, whole: number) => `${whole > 0 ? Math.max(0, Math.min(1, part / whole)) * 100 : 0}%`;
+
+/** One row of a bar graph: name, bar, value. Pressing it opens the component, when it is one. */
+function Row({ name, value, tone = "", id, children }: { name: string; value: string; tone?: string; id?: string; children: ReactNode }) {
+  const cells = <><span title={name}>{name}</span><span aria-hidden>{children}</span><span className={tone}>{value}</span></>;
+  return id ? <button type="button" className="row" onClick={() => open(id)}>{cells}</button> : <div className="row">{cells}</div>;
+}
+
+/** A plain bar: `part` of `whole`, with a hatched end for what was lost. */
+function Meter({ part, whole, lostPart = 0, type }: { part: number; whole: number; lostPart?: number; type?: string }) {
   return (
-    <button type="button" onClick={() => open(fix.ids[0]!)} className="group block w-full py-1.5 text-left [&+&]:border-t [&+&]:border-dashed [&+&]:border-rule">
-      <span className="flex justify-between gap-3">
-        <span className="font-semibold group-hover:underline group-hover:underline-offset-3">{fix.label}</span>
-        <span className="fig whitespace-nowrap font-semibold">{delta(fix.deltaUsd)}</span>
-      </span>
-      <span className="block text-[13px] text-pencil">{fix.why}</span>
-    </button>
+    <span className="meter" data-type={type}>
+      <i style={{ width: percent(part, whole) }} />
+      {lostPart > 0 && <i className="lost" style={{ width: percent(lostPart, whole) }} />}
+    </span>
   );
 }
 
-/** D26: one review finding. Severity is a word, never amber or red (DESIGN.md Signal Only Rule). */
-function ReviewFinding({ finding }: { finding: Finding }) {
+/** Requests that succeed against requests that fail, as one bar. */
+function Split({ sent, success }: { sent: number; success: number }) {
   return (
-    <div className="py-1.5 [&+&]:border-t [&+&]:border-dashed [&+&]:border-rule">
-      <p className="text-[12px] leading-4 font-semibold tracking-wide text-pencil uppercase">{finding.severity}</p>
-      <p className="font-semibold">{finding.title}</p>
-      <p className="text-[13px] text-pencil">{finding.why}</p>
-      <p className="mt-1 flex flex-wrap gap-x-3 text-[13px]">
-        {finding.nodeIds.map((id) => (
-          <button key={id} type="button" onClick={() => open(id)} className="fig text-pen hover:underline hover:underline-offset-3">
-            {id}
-          </button>
-        ))}
+    <>
+      <span aria-hidden className="meter split">
+        <i style={{ flexGrow: success }} />
+        {success < 1 && <i className="lost" style={{ flexGrow: 1 - success }} />}
+      </span>
+      <p className="mt-1 flex justify-between text-[13px]">
+        <span><b className="fig">{share(success)}</b> succeed</span>
+        {success < 1 && <span><b className="fig text-hot">{lost(1 - success)}</b> fail</span>}
       </p>
+      <p className="fig text-[12px] text-pencil">{num(sent)} req/s sent</p>
+    </>
+  );
+}
+
+/** A title the student can open for the explanation. */
+function Why({ title, children }: { title: string; children: ReactNode }) {
+  return <details><summary>{title}</summary><p>{children}</p></details>;
+}
+
+/** A recommendation: the load now and, with every fix applied, after. `sum`: show how the number was worked out (the bars already say the loads that follow it). */
+function Fix({ fix, r, after, sum = false }: { fix: FixGroup; r: AnalysisResult; after: AnalysisResult | null; sum?: boolean }) {
+  const id = fix.ids[0]!;
+  const now = r.nodes[id]!;
+  const then = after?.nodes[id];
+  return (
+    <div className="py-2 [&+&]:border-t [&+&]:border-dashed [&+&]:border-rule">
+      <button type="button" onClick={() => open(id)} className="flex w-full justify-between gap-3 text-left font-semibold hover:underline hover:underline-offset-3">
+        <span>{fix.label}</span>
+        <span className="fig whitespace-nowrap">{delta(fix.deltaUsd)}</span>
+      </button>
+      <Row name="Now" value={pct(now.offeredLoad)} tone={toneOf(levelOf(now))}><LoadBar load={now.offeredLoad} level={levelOf(now)} /></Row>
+      {then && fix.deltaUsd !== null && (
+        <Row name="After" value={pct(then.offeredLoad)} tone={toneOf(levelOf(then))}><LoadBar load={then.offeredLoad} level={levelOf(then)} /></Row>
+      )}
+      {sum && <p className="mt-1 text-[12px] leading-4 text-pencil">{fix.why.split(". Now ")[0]}</p>}
     </div>
   );
 }
 
-/** Nothing selected: how the whole design copes, what to change, what can't fail, what it costs. */
+const words = (code: string) => {
+  const s = code.toLowerCase().replace(/_/g, " ").replace(/\b(lb|dns)\b/g, (w) => w.toUpperCase());
+  return s[0]!.toUpperCase() + s.slice(1);
+};
+
+/** Nothing selected: graphs of how the whole design copes, what to change, what can't fail, what it costs. */
 export function Overview({ model, r }: { model: Model; r: AnalysisResult }) {
-  const { sentence, working } = verdict(model, r);
+  const after = useMemo(() => afterFixes(model, r), [model, r]);
   const fixes = fixGroups(model, r);
-  const spofs = spofLines(model, r);
   const findings = review(model);
-  const fixTotal = fixes.reduce((s, f) => s + (f.deltaUsd ?? 0), 0);
+  const demand = Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0);
+  const success = r.overall.successCombined;
+  const loads = model.nodes
+    .filter((n) => n.type !== "client" && n.type !== "dns" && r.nodes[n.id])
+    .map((n) => ({ id: n.id, res: r.nodes[n.id]! }))
+    .sort((a, b) => (b.res.offeredLoad ?? Infinity) - (a.res.offeredLoad ?? Infinity) || (a.id < b.id ? -1 : 1));
+  const costs = model.nodes
+    .map((n) => ({ id: n.id, type: n.type, usd: r.nodes[n.id]?.monthlyCostUsd ?? 0 }))
+    .filter((c) => c.usd > 0)
+    .sort((a, b) => b.usd - a.usd || (a.id < b.id ? -1 : 1));
   return (
     <div className="results">
-      <p aria-live="polite" className="mb-4 text-[20px] font-semibold leading-7 text-pretty">{sentence}</p>
-      <Working lines={working} />
-      {r.overall.unreliable && r.overall.successCombined !== null && r.overall.successCombined > 0 && (
-        <p className="mt-2 text-[13px] text-pencil">No latency figure: a saturated component&apos;s queue keeps growing, so there is no stable average.</p>
-      )}
+      <p className="mb-4 text-[20px] font-semibold leading-7 text-balance">{headline(r)}</p>
+      {/* The graphs' story in a sentence, for screen readers. */}
+      <p aria-live="polite" className="sr-only">{verdict(model, r).sentence}</p>
+      {success !== null && demand > 0 && <Split sent={demand} success={success} />}
       {r.notices.length > 0 && (
         <>
           <h3>To finish the design</h3>
           <ul>{r.notices.map((n, i) => <li key={i} className="py-0.5 text-[13px]">{n.message}</li>)}</ul>
         </>
       )}
-      <h3>Fix it: capacity</h3>
-      {fixes.length ? (
+      {loads.length > 0 && (
         <>
-          {fixes.map((f) => <Fix key={f.ids.join()} fix={f} />)}
-          <p className="mt-1 text-[13px] text-pencil">
-            <span className="fig"><Txt>{`${usd(r.cost.monthlyUsd)}/mo now → ${usd(r.cost.monthlyUsd + fixTotal)}/mo`}</Txt></span> with these changes
-          </p>
+          <h3>Load</h3>
+          <div className="rows">
+            {loads.map(({ id, res }) => (
+              <Row key={id} id={id} name={id} value={res.status === "down" ? "down" : pct(res.offeredLoad)} tone={toneOf(levelOf(res))}>
+                <LoadBar load={res.offeredLoad} level={levelOf(res)} />
+              </Row>
+            ))}
+          </div>
         </>
-      ) : (
-        <p className="text-pencil">No capacity change needed: every component is at or under the 70% target.</p>
       )}
-      <h3>Resilience</h3>
-      {spofs.length ? (
-        spofs.map((s) => (
-          <button key={s.nodeId} type="button" onClick={() => open(s.nodeId)} className="group block w-full py-1.5 text-left [&+&]:border-t [&+&]:border-dashed [&+&]:border-rule">
-            <span className="block font-semibold group-hover:underline group-hover:underline-offset-3">{s.label}</span>
-            <span className="block text-[13px] text-pencil">{s.why}</span>
-          </button>
-        ))
+      <h3>Fix it: capacity</h3>
+      {fixes.length ? fixes.map((f) => <Fix key={f.ids.join()} fix={f} r={r} after={after} />) : <p className="text-pencil">Nothing to fix.</p>}
+      <h3>If it fails</h3>
+      {r.spofs.length ? (
+        <div className="stops">
+          <span /><span className="text-center text-[12px] text-pencil">Reads</span><span className="text-center text-[12px] text-pencil">Writes</span>
+          {r.spofs.map((s) => {
+            const name = s.part === "primary" ? `${s.nodeId} primary` : s.nodeId;
+            return [
+              <button key={name} type="button" onClick={() => open(s.nodeId)} className="min-h-6 truncate text-left hover:underline hover:underline-offset-3">{name}</button>,
+              ...(["reads", "writes"] as const).map((k) => {
+                const stops = s.affected.some((a) => a.class === k);
+                return <span key={name + k} className={`cell ${stops ? "stop" : ""}`}><span className="sr-only">{k} </span>{stops ? "stop" : "carry on"}</span>;
+              }),
+            ];
+          })}
+        </div>
       ) : (
-        <p className="text-pencil">No single points of failure: every path has a second copy.</p>
-      )}
-      <h3>Review</h3>
-      {findings.length ? (
-        findings.map((f) => <ReviewFinding key={f.rule + f.nodeIds.join()} finding={f} />)
-      ) : (
-        <p className="text-pencil">No design smells found: no direct database access, uncached read-heavy paths, unguarded DNS or workers called directly.</p>
+        <p className="text-pencil">No single point of failure.</p>
       )}
       <h3>Monthly cost</h3>
-      <p className="fig">{usd(r.cost.monthlyUsd)}/mo</p>
-      {costLine(model, r) && <p className="fig text-[12px] text-pencil">{costLine(model, r)}</p>}
-      {r.warnings.length > 0 && (
+      <div className="rows">
+        {costs.map((c) => (
+          <Row key={c.id} id={c.id} name={c.id} value={usd(c.usd)}><Meter part={c.usd} whole={costs[0]!.usd} type={c.type} /></Row>
+        ))}
+      </div>
+      <p className="mt-1 flex justify-between border-t border-rule pt-1 text-[13px] font-semibold"><span>Total</span><span className="fig">{usd(r.cost.monthlyUsd)}</span></p>
+      {after && <p className="flex justify-between text-[13px] text-pencil"><span>With the fixes</span><span className="fig">{usd(after.cost.monthlyUsd)}</span></p>}
+      {findings.length + r.warnings.length > 0 && (
         <>
           <h3>Also check</h3>
-          <ul>{r.warnings.map((w, i) => <li key={i} className="py-0.5 text-[13px] text-pencil">{w.message}</li>)}</ul>
+          {findings.map((f) => <Why key={f.rule + f.nodeIds.join()} title={f.title}>{f.why}</Why>)}
+          {r.warnings.map((w, i) => <Why key={i} title={`${words(w.code)}${w.nodeIds.length ? `: ${w.nodeIds.join(", ")}` : ""}`}>{w.message}</Why>)}
         </>
       )}
     </div>
   );
 }
 
-/** A selected component: its load sum, traffic, time, fix and cost. */
+/** A selected component: its load sum, then graphs of its traffic and time, its fix and cost. */
 export function NodeReport({ model, r, id }: { model: Model; r: AnalysisResult; id: string }) {
+  const after = useMemo(() => afterFixes(model, r), [model, r]);
   const node = model.nodes.find((n) => n.id === id);
   const res = r.nodes[id];
   if (!node || !res) return null;
   if (node.type === "client") {
     const c = r.clients[id];
     if (!c) return null;
+    const { reads, writes } = c.demand;
     return (
       <div className="results">
         <Working lines={workedLines(model, r, id)} />
         <h3>Requests</h3>
-        <dl>
-          <dt>Sent</dt><dd>{num(c.demand.reads)} reads + {num(c.demand.writes)} writes/s</dd>
-          <dt>Succeed</dt><dd>{c.successCombined === null ? "n/a" : share(c.successCombined)}</dd>
-          <dt>Average latency</dt><dd>{c.successCombined === null || c.successCombined === 0 || c.latencyCombinedMs === null ? "n/a" : c.unreliable ? "unbounded" : ms(c.latencyCombinedMs)}</dd>
-        </dl>
+        {c.successCombined !== null && <Split sent={reads + writes} success={c.successCombined} />}
+        <div className="rows mt-2">
+          <Row name="Reads" value={`${num(reads)}/s`}><Meter part={reads} whole={Math.max(reads, writes)} /></Row>
+          <Row name="Writes" value={`${num(writes)}/s`}><Meter part={writes} whole={Math.max(reads, writes)} /></Row>
+        </div>
+        <h3>Average latency</h3>
+        <p className="fig">{c.successCombined === null || c.successCombined === 0 || c.latencyCombinedMs === null ? "n/a" : c.unreliable ? "unbounded" : ms(c.latencyCombinedMs)}</p>
       </div>
     );
   }
   const lat = res.latency;
   const fix = fixGroups(model, r).find((f) => f.ids.includes(id));
+  const spof = spofLines(model, r).find((s) => s.nodeId === id);
   const down = downTime(model, r, id);
+  const widest = Math.max(res.offered.reads, res.offered.writes);
+  const dropping = res.dropFraction > 0 && total(res.offered) > 0;
+  const wants = res.potential.offeredLoad;
+  const held = res.offeredLoad !== null && wants !== null && wants > res.offeredLoad + 1e-9;
+  // null: no honest figure (the queue never settles), drawn as a full hatched bar.
+  const endless = lat.unreliable.reads || lat.unreliable.writes;
+  const times: [string, number | null][] = [
+    ["Average here", lat.saturated ? null : lat.meanMs],
+    ["Slow (p95)", lat.percentileStatus === "stable" ? lat.p95Ms : null],
+    ["To the end", endless ? null : Math.max(lat.endToEndMs.reads, lat.endToEndMs.writes)],
+  ];
+  const longest = Math.max(...times.map(([, t]) => t ?? 0));
   return (
     <div className="results">
       <Working lines={workedLines(model, r, id)} />
       <h3>Traffic</h3>
-      <dl>
-        <dt>Arriving</dt><dd>{num(res.offered.reads)} reads + {num(res.offered.writes)} writes/s</dd>
-        <dt>Handled</dt><dd>{num(res.accepted.reads)} + {num(res.accepted.writes)}</dd>
-        <dt>Dropped</dt><dd className={res.dropFraction > 0 && total(res.offered) > 0 ? "text-hot" : ""}>{droppedText(res)}</dd>
-        <dt>If everything before it kept up</dt><dd>{pct(res.potential.offeredLoad)}</dd>
-      </dl>
+      <div className="rows">
+        {(["reads", "writes"] as const).map((k) => (
+          <Row key={k} name={k === "reads" ? "Reads" : "Writes"} value={`${num(res.offered[k])}/s`}>
+            <Meter part={res.accepted[k]} whole={widest} lostPart={res.offered[k] * res.classDrop[k]} type={node.type} />
+          </Row>
+        ))}
+      </div>
+      {dropping && <p className="text-[13px]"><b className="fig text-hot">{droppedText(res)}</b> dropped</p>}
+      {held && (
+        <>
+          <h3>Load</h3>
+          <Row name="Now" value={pct(res.offeredLoad)}><LoadBar load={res.offeredLoad} level={levelOf(res)} /></Row>
+          <Row name="Full demand" value={pct(wants)}><LoadBar load={wants} level={wants! >= 1 ? "hot" : wants! >= 0.7 ? "warm" : "ok"} /></Row>
+        </>
+      )}
       <h3>Time</h3>
-      <dl>
-        <dt>Each request spends here</dt><dd>{down ?? (res.status === "idle" ? "n/a" : lat.saturated ? "unbounded" : ms(lat.meanMs))}</dd>
-        <dt>Typical / slow (p50 / p95)</dt><dd>{down ? "down" : lat.percentileStatus === "stable" && lat.p50Ms !== null && lat.p95Ms !== null ? `${ms(lat.p50Ms)} / ${ms(lat.p95Ms)}` : "not stable"}</dd>
-        <dt>From here to the end</dt><dd>{down ?? (res.status === "idle" ? "n/a" : lat.unreliable.reads || lat.unreliable.writes ? "unbounded" : ms(Math.max(lat.endToEndMs.reads, lat.endToEndMs.writes)))}</dd>
-      </dl>
+      {down || res.status === "idle" ? (
+        <p className="fig text-[13px]">{down ?? "no traffic"}</p>
+      ) : (
+        <div className="rows">
+          {times.map(([name, t]) => (
+            <Row key={name} name={name} value={t === null ? "unbounded" : ms(t)} tone={t === null ? "text-hot" : ""}>
+              {t === null ? <Meter part={0} whole={1} lostPart={1} /> : <Meter part={t} whole={longest} />}
+            </Row>
+          ))}
+        </div>
+      )}
       <h3>Fix it</h3>
-      {fix ? <Fix fix={fix} /> : <p className="text-pencil">No change needed at the 70% target.</p>}
+      {fix ? <Fix fix={fix} r={r} after={after} sum /> : <p className="text-pencil">Nothing to fix.</p>}
+      {spof && (
+        <>
+          <h3>Resilience</h3>
+          <Why title="Single point of failure">{spof.why}</Why>
+        </>
+      )}
       <h3>Monthly cost</h3>
-      <p className="fig">{usd(res.monthlyCostUsd)}/mo</p>
+      <p className="fig">{usd(res.monthlyCostUsd)}</p>
     </div>
   );
 }
@@ -161,15 +252,18 @@ export function NodeReport({ model, r, id }: { model: Model; r: AnalysisResult; 
 export function EdgeReport({ r, edge }: { r: AnalysisResult; edge: Edge }) {
   const res = r.edges[edge.id];
   if (!res) return null;
-  const why = { active: "flowing", filtered: "not carried", idle: "no traffic", targetDown: "target removed by health check" } as const;
+  const why = { active: "", filtered: "not carried", idle: "none", targetDown: "target down" } as const;
   return (
     <div className="results">
       <h3>Traffic</h3>
-      <dl>
-        <dt>Reads</dt><dd>{num(res.traffic.reads)}/s · {why[res.status.reads]}</dd>
-        <dt>Writes</dt><dd>{num(res.traffic.writes)}/s · {why[res.status.writes]}</dd>
-        <dt>Total</dt><dd>{num(total(res.traffic))} req/s</dd>
-      </dl>
+      <div className="rows">
+        {(["reads", "writes"] as const).map((k) => (
+          <Row key={k} name={k === "reads" ? "Reads" : "Writes"} value={why[res.status[k]] || `${num(res.traffic[k])}/s`}>
+            <Meter part={res.traffic[k]} whole={Math.max(res.traffic.reads, res.traffic.writes)} />
+          </Row>
+        ))}
+      </div>
+      <p className="mt-1 fig text-[12px] text-pencil">{num(total(res.traffic))} req/s in total</p>
     </div>
   );
 }

@@ -14,7 +14,7 @@ import { TopBar } from "./TopBar";
 const SHOTS = shots();
 const FIRST = CHAPTERS.map((_, c) => SHOTS.findIndex((s) => s.chapter === c));
 const secondary = "h-9 whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink disabled:cursor-not-allowed disabled:opacity-50";
-const primary = "h-9 whitespace-nowrap rounded-sheet border border-pen bg-pen px-3 text-[13px] font-semibold text-white hover:bg-pen-deep";
+const primary = "h-9 whitespace-nowrap rounded-sheet border border-pen bg-pen px-3 text-[13px] font-semibold text-on-pen hover:bg-pen-deep";
 
 /** "How it works": the real editor, worked by a scripted pointer, with captions and playback controls underneath. */
 export function Tour() {
@@ -124,7 +124,7 @@ function TourPage() {
         </div>
       </div>
 
-      <main className="border-t border-grid-major bg-pad-raised px-5 pb-4 pt-3">
+      <main className="border-t border-rule bg-pad-raised px-5 pb-4 pt-3">
         <h1 className="sr-only">How the System Design Sandbox works</h1>
         <nav aria-label="Chapters" className="grid grid-cols-6 gap-2">
           {CHAPTERS.map((c, i) => (

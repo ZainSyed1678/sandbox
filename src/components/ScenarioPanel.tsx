@@ -8,7 +8,7 @@ import { scenarioStore, useScenario } from "../store/useScenario";
 import { useDocumentActions } from "./Persistence";
 
 const secondary = "h-[30px] rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink";
-const primary = "h-[30px] rounded-sheet bg-pen px-3 text-[13px] font-semibold text-white hover:bg-pen-deep";
+const primary = "h-[30px] rounded-sheet bg-pen px-3 text-[13px] font-semibold text-on-pen hover:bg-pen-deep";
 
 /** D28d: the brief, the current step's goals ticking live, hints, the solution, and leaving. */
 export function ScenarioPanel() {

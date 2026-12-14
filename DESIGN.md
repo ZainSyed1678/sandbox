@@ -2,22 +2,56 @@
 name: System Design Sandbox
 description: A worked solution on an engineering pad. Every figure is shown with its working.
 colors:
-  pad: "#eef2ea"
-  pad-raised: "#f5f7f2"
-  sheet: "#fbfcf9"
-  grid: "#c9d6c4"
-  grid-major: "#b3c4ad"
-  track: "#dbe3d6"
-  ink: "#1e2a23"
-  pencil: "#56625a"
-  pen: "#2346a8"
-  pen-deep: "#1b3787"
-  pen-soft: "#e3e9f6"
-  warm: "#9a5c00"
-  hot: "#b42318"
-  hot-soft: "#f6e3e0"
-  down: "#6b746e"
+  rule: "#cdd9ee"
+  pad: "#f1f5fd"
+  pad-raised: "#fafcff"
+  sheet: "#ffffff"
+  grid: "#f0e2a4"
+  grid-major: "#df9a94"
+  ink: "#17223d"
+  pencil: "#506080"
+  pen: "#2455d6"
+  pen-deep: "#173fab"
+  pen-soft: "#e2eafe"
   on-pen: "#ffffff"
+  warm: "#955800"
+  hot: "#c0271c"
+  hot-soft: "#fde5e2"
+  track: "#dbe4f3"
+  down: "#66728a"
+  dark-pad: "#000000"
+  dark-pad-raised: "#3f4246"
+  dark-sheet: "#4a4e52"
+  dark-grid: "#212427"
+  dark-grid-major: "#4a5056"
+  dark-rule: "#62676d"
+  dark-ink: "#f0f1f2"
+  dark-pencil: "#cfd2d6"
+  dark-pen: "#b3caff"
+  dark-pen-deep: "#d2dfff"
+  dark-pen-soft: "#4a5878"
+  dark-on-pen: "#1f2124"
+  dark-warm: "#f9c469"
+  dark-hot: "#ffb8ae"
+  dark-hot-soft: "#5f3b39"
+  dark-track: "#6c7279"
+  dark-down: "#b9bdc2"
+  category-traffic: "#01517c"
+  category-compute: "#54189b"
+  category-data: "#0a512d"
+  category-messaging: "#8b1759"
+  name-client: "#fee252"
+  name-dns: "#98f283"
+  name-lb: "#feb7c9"
+  name-cdn: "#74ecfd"
+  name-gateway: "#e4bbfe"
+  name-api: "#4ff7cc"
+  name-worker: "#feb079"
+  name-sql: "#a4d4fe"
+  name-nosql: "#fea4eb"
+  name-cache: "#fef2c5"
+  name-objectStorage: "#bdb7fe"
+  name-queue: "#d8fa52"
 typography:
   headline:
     fontFamily: "Overpass, system-ui, sans-serif"
@@ -171,7 +205,7 @@ components:
 
 **Creative North Star: "The Engineering Pad"**
 
-The sandbox is a worked solution, not a dashboard. The ground is a pale green-grey engineering pad ruled at 20px with a stronger 100px grid. The architecture is drawn on it in graphite-green ink, and every load figure is written out beside its component the way a student would solve it on paper: `1,000 ÷ 500 = 200%`, then `→ 500 req/s dropped`. Proposed changes are written in one blue engineering pen. Amber and red appear only when the engine reports load or failure.
+The sandbox is a worked solution, not a dashboard. The ground is cool drafting paper, or black inside granite grey panels in dark mode, ruled at 20px and more strongly every 100px: soft yellow and red on paper, two graphite greys on black. The architecture is drawn on it in navy ink, and every load figure is written out beside its component the way a student would solve it on paper: `1,000 ÷ 500 = 200%`, then `→ 500 req/s dropped`. Proposed changes are written in one blue engineering pen. Amber and red appear only when the engine reports load or failure.
 
 Density is that of a working sheet: 14px prose, 12px mono working, 1px rules everywhere, and a fixed three-column frame (palette, pad, results). Nothing floats: there are no shadows and no decorative tints. Depth comes from paper tone (pad, raised pad, sheet), from 1px ink rules, and for multi-instance components, from literal stacked card outlines. The pad owns the field; side columns are quieter paper.
 
@@ -186,32 +220,42 @@ The system rejects the category default of a neutral node editor with KPI cards,
 
 ## Colors
 
-A paper-and-ink palette: three tones of green-grey paper, one graphite ink, one pencil grey, one blue pen, and two signal colours reserved for load.
+A paper-and-ink palette: three tones of cool paper, one navy ink, one pencil blue-grey, one blue pen, two signal colours reserved for load, one colour per category, used on icons, cards and cost bars, and one name colour per component.
+
+**Two modes.** Light is drafting paper; dark is granite grey around a black pad, with its own values (`dark-*`), set by `data-theme` on `<html>`. The first visit follows the system; the top-bar toggle saves a choice in this browser (`sds:theme`), never in the design. The title block (top bar) is navy in light mode and granite in dark.
+
+### Category and name colours
+The card says which category a component belongs to, and its name says which component it is. Both are the same in light and dark mode.
+- **Category** (`category-*`): Traffic blue, Compute violet, Data green, Messaging magenta. The whole card, the icon swatch and the results bars take it. Text on it is white.
+- **Name** (`name-*`): one light colour for each of the 12 component types, used only for the id on the card (`api1` and `api2` share theirs). Each is at least 4.5:1 on its category. In side panels the names stay in ink.
+
+Colour never stands alone: the drawing, the id and the type label are always there. A down component goes grey, name included.
 
 ### Primary
 - **Engineering Pen Blue** (pen): the only accent. Selection outlines, focus rings, primary and secondary buttons, the pressed segment, the Users slider, proposed fixes written on the canvas, and the "changed" values after fixes are applied. Its hover deepens to **Deep Pen** (pen-deep); its tint **Pen Wash** (pen-soft) is the hover/pressed ground for secondary controls and the text-selection colour.
 
 ### Secondary
-- **Load Amber** (warm): a component at or above the 70% target and under 100%. Card border, load bar fill and load row. Darkened from the contract's #b86e00 so 12px text on the pad passes WCAG AA (about 4.7:1).
+- **Load Amber** (warm): a component at or above the 70% target and under 100%. Card border, load bar fill and load row. 12px text on the pad passes WCAG AA (5.2:1 light, 13:1 dark).
 - **Failure Red** (hot): at or over 100% load, dropped requests, failing edges, failed success figures, confirmed single points of failure and destructive actions. **Failure Wash** (hot-soft) is the failure banner ground, the danger-button hover and the light half of the drop hatch.
 
 ### Neutral
-- **Pad Green** (pad): the canvas ground and the page body; also the knock-out behind labels written on the grid.
+- **Pad** (pad): the canvas ground and the page body; also the knock-out behind labels written on the grid.
 - **Raised Pad** (pad-raised): the scenario bar, results column, legend, sticky action bar and down components.
 - **Sheet** (sheet): component cards, controls and buttons that are not filled with pen. Hover lifts a card to pure white.
-- **Fine Rule** (grid): the 20px ruling and every 1px structural rule between regions and sections.
-- **Major Rule** (grid-major): the 100px ruling and the scrollbar thumb.
+- **Grid Yellow** (grid): the 20px ruling on the pad, nothing else. Graphite in dark mode.
+- **Fine Rule** (rule): every 1px structural rule between regions and sections, and the scrollbar thumb.
+- **Grid Red** (grid-major): the 100px ruling on the pad, nothing else. A lighter graphite in dark mode.
 - **Track** (track): the empty load-bar track.
-- **Graphite Ink** (ink): text, card borders, edges, load fill under 70%, bar ticks.
+- **Navy Ink** (ink): text, card borders, edges, load fill under 70%, bar ticks.
 - **Pencil** (pencil): secondary text, component notes, idle edges, field and segment borders.
 - **Down Grey** (down): the dashed border of a component that is down.
 
 ### Named Rules
 **The One Pen Rule.** Blue means "you chose this or the sandbox proposes this". It is never used for status, decoration or links that are not actions.
 
-**The Signal Only Rule.** Amber and red appear only for engine-reported load or failure. No other surface may borrow them, and no status is carried by colour alone: every coloured state also has a word, a dash pattern or a hatch.
+**The Signal Only Rule.** Amber and red appear only for engine-reported load or failure. The one exception is the light mode pad ruling, which has its own muted yellow and red (grid, grid-major). No other surface may borrow them, and no status is carried by colour alone: every coloured state also has a word, a dash pattern or a hatch.
 
-**The No Decorative Tint Rule.** Tinted grounds exist only for the failure banner (Failure Wash) and pen hover/pressed states (Pen Wash). Cards and panels stay on paper tones.
+**The No Decorative Tint Rule.** Tinted grounds exist only for the failure banner (Failure Wash) and pen hover/pressed states (Pen Wash). Cards and panels stay on paper tones. Category colours belong to the icon, the card on the pad and the bars in the results; name colours belong to the name on the card. Nowhere else.
 
 ## Typography
 
@@ -284,10 +328,10 @@ A sheet strip with a 1px pencil border, 3px corners and a 2px inset; options are
 ### Cards / Containers (component card)
 The signature object on the pad.
 - **Corner Style:** 3px.
-- **Background:** Sheet; hover to white; down components take Raised Pad.
-- **Border:** 1px ink; amber at 70–99% load; red at 100% and over; 1px dashed Down Grey when down.
+- **Background:** the category's solid colour, with the load figures on a near-black strip at the foot so amber and red read the same on every card; down components take plain Raised Pad.
+- **Border:** 1px, a step of the card's colour that shows on the pad; 1px dashed Down Grey when down. Load is a frame outside the card, across a 2px gap: 2px amber at 70–99%, 3px red at 100% and over.
 - **Internal Padding:** 10px 11px; fixed 120px height.
-- **Content:** category glyph and id (Title), a two-line pencil note (type, then config such as "1 × medium"), and a load row pinned to the bottom: "load" and the percentage in mono, coloured by state, over the load bar.
+- **Content:** component icon and id (Title, 700, in the component's name colour), a two-line pencil note (type, then config such as "1 × medium"), and a load row pinned to the bottom: "load" and the percentage in mono, coloured by state, over the load bar.
 - **Selected:** 2px pen outline, 3px offset.
 
 ### Load bar
@@ -297,10 +341,10 @@ A 6px bar on a 0–200% track (Track colour). Fill is ink, amber or red by state
 Mono 12px text written directly on the pad under each card, knocked out with a 2px pad-coloured ground so the ruling does not cross the figures. Red when requests are dropped. Below the working, proposed fixes ("→ 3 instances", "+$200/mo") or applied changes ("changed: 1 → 3 instances") are written in semibold pen blue. Edge labels use the same style, red with "→ failing" on failing edges, pencil on idle ones.
 
 ### Results column
-Leads with the verdict sentence (Headline), then the working block (mono, ruled above and below), then sections headed by Section type over a 1px rule: Fix it, Resilience, Monthly cost, Also check. Each fix is a row with a semibold name and a mono cost delta right-aligned, a pencil reason beneath; rows are separated by dashed rules and underline their name on hover. Figures in tables and definition lists are mono and right-aligned with pencil terms. The action bar sticks to the bottom on Raised Pad with a top rule.
+Graphs, not paragraphs. Leads with a headline of a few words, then one bar of succeeded against failed (hatched) requests. Then: Load (every component on the 0–200% bar, busiest first), Fix it (load now and after, with the cost change), If it fails (a grid of what stops, always with the word), Monthly cost (bars in each category's colour). Every row is name, bar, value, and pressing it opens the component. Explanations sit behind a disclosure, and the worked sums live on the pad and in the component's own panel. Screen readers also get the full verdict sentence.
 
 ### Navigation (component palette)
-Grouped list (Traffic, Compute, Data, Messaging) with Section group heads, 36px rows, a 20px line glyph (1.25px stroke) per category, and pencil "later" items for components not yet available.
+Grouped list (Traffic, Compute, Data, Messaging) with Section group heads, 36px rows, each with its own component icon (a duotone drawing on a swatch of its category's colour; `src/components/icons.tsx`), and pencil "later" items for components not yet available.
 
 ### Failure banner and legend
 The failure banner spans the pad top: Failure Wash ground, 1px red border, sentence with the failed part in bold red, and a plain Restore button. The legend sits at the pad's bottom-left on Raised Pad with a rule border, explaining fill colours, the hatch and the ticks in words.
@@ -309,8 +353,8 @@ The failure banner spans the pad top: Failure Wash ground, 1px red border, sente
 
 ### Do:
 - **Do** write the working beside every load figure in Overpass Mono, in the form `offered ÷ capacity = load%`, with the consequence on the next line.
-- **Do** use pen blue (#2346a8) for selection, primary actions, proposed fixes and what fixes changed, and nothing else.
-- **Do** keep amber (#9a5c00) and red (#b42318) for engine-reported load and failure, always paired with a word, dash pattern or hatch.
+- **Do** use pen blue for selection, primary actions, proposed fixes and what fixes changed, and nothing else.
+- **Do** keep amber and red for engine-reported load and failure, always paired with a word, dash pattern or hatch.
 - **Do** place every canvas element on 20px multiples and draw the stage at 1:1, scaling only when the pad cannot hold it.
 - **Do** show instance count as stacked card outlines offset 4px and 8px.
 - **Do** say "unbounded" or "n/a" with a reason when the engine has no stable figure.
@@ -321,6 +365,6 @@ The failure banner spans the pad top: Failure Wash ground, 1px red border, sente
 - **Don't** use radii other than 3px (2px inside the segmented control).
 - **Don't** set prose, headings or labels in Overpass Mono.
 - **Don't** type arrow or ceiling glyphs into rendered text; Overpass does not have them.
-- **Don't** use the contract's lighter amber (#b86e00); it fails AA for 12px text on the pad.
+- **Don't** hard-code a colour in a component; use a token, so both modes work.
 - **Don't** add eyebrow lines or kicker labels above headings; sections are a ruled heading and content.
 - **Don't** add KPI tiles, pastel status badges or tinted cards; status lives on the component and its working.

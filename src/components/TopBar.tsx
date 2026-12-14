@@ -7,6 +7,7 @@ import { NumberInput } from "./Inspector";
 import { useDocumentActions } from "./Persistence";
 import { TEMPLATES } from "../templates";
 import { SCENARIOS } from "../scenarios";
+import { ThemeToggle } from "./ThemeToggle";
 import { useScenario } from "../store/useScenario";
 
 /** 1,234 ⇒ 1,200: two significant figures, so the slider lands on round numbers. */
@@ -32,7 +33,7 @@ export function TopBar() {
   const [copied, setCopied] = useState(false);
 
   return (
-    <header className="flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
+    <header className="title-block flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
       <div className="flex min-w-0 flex-1 items-center gap-3 px-5">
         <div className="whitespace-nowrap">
           <h1 className="text-[16px] font-bold leading-5">System Design Sandbox</h1>
@@ -43,7 +44,7 @@ export function TopBar() {
         </div>
         <div className="flex items-center gap-2 whitespace-nowrap text-[12px] text-pencil">
           <label htmlFor="users-slider">Users</label>
-          <span className="flex w-[124px] flex-col">
+          <span className="flex w-[104px] flex-col">
             <input
               id="users-slider"
               type="range"
@@ -63,7 +64,7 @@ export function TopBar() {
             step={1000}
             label="Users, exact number"
             onChange={(v) => setUsers(Math.round(v))}
-            className="h-[30px] w-[96px] rounded-sheet border border-pencil bg-sheet px-2 text-right font-figures text-[14px] font-semibold text-ink hover:border-ink"
+            className="no-spin h-[30px] w-[88px] rounded-sheet border border-pencil bg-sheet px-2 text-right font-figures text-[14px] font-semibold text-ink hover:border-ink"
           />
         </div>
         <div className="ml-auto flex items-center gap-1">
@@ -130,6 +131,7 @@ export function TopBar() {
           >
             <span aria-live="polite">{copied ? "Copied" : "Share"}</span>
           </button>
+          <ThemeToggle />
         </div>
       </div>
       <div className="flex w-[360px] flex-none items-center justify-between border-l border-rule px-5" aria-label="Result">

@@ -179,7 +179,7 @@ export function Inspector() {
   );
 
   return (
-    <aside aria-label="Inspector" className="flex flex-col overflow-auto border-l border-rule bg-pad-raised p-5">
+    <aside aria-label="Inspector" className="relative flex flex-col overflow-auto border-l border-rule bg-pad-raised p-5">
       <ScenarioPanel />
       {node && (
         <>
