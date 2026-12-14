@@ -1019,3 +1019,11 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Tests: `src/tour/guide.test.ts` (reach at 0° and 90°, mirroring, head clear of the top bar, no two poses alike).
 - Checked in headless Chrome: the whole tour playing at 1440px, most of it at 390px in dark mode, and all 22 stills at 1440px and at 390px with reduced motion.
 - Not verified: other browsers. The character comes from a commercial game, so permission to publish her is the user's to settle before this is deployed.
+
+## Sounds for the tour
+- User request: sounds for the guide, three from files they supplied. Stone while she drags a component, whoosh while she moves, click when she clicks or highlights something; fitting sounds for the rest.
+- `public/tour/stone.mp3`, `whoosh.mp3` and `click.mp3` (27 KB together) are the supplied files with the silence trimmed, in mono.
+- `src/tour/sounds.ts` plays them. The whoosh is stretched to each movement, so longer ones are slower and deeper, and short hops are quieter. The stone lasts exactly as long as the drag. The other sounds are formulas, so no more files: drop, pen and join for connections, typed characters, notches of the Users slider, kill and restore primary, a note per card a request reaches, and her goodbye.
+- Pausing holds the sound too, and a jump cuts it. There is no separate mute button. Stills (reduced motion) are silent.
+- Browsers can keep a page silent until the reader first clicks or presses a key, so a tour opened directly by its address may start silent.
+- 529 tests, typecheck and build pass. Checked in the browser pane by logging every sound of a full run, plus pause and resume; the mix peaks at about 0.67 of full scale. Not verified: how it sounds to the ear, and other browsers. Who made the moving stone sound and on what terms is unknown, so that is the user's to settle before this is deployed.

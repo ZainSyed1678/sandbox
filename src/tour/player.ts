@@ -4,6 +4,7 @@ import type { Viewport } from "@xyflow/react";
 import { CATALOG } from "../components/catalog";
 import { designStore } from "../store/useDesign";
 import { createGuide, type PoseName, type Pt, type Side } from "./guide";
+import { createSounds, type SoundName } from "./sounds";
 import { applyStep, SPOTS, type Shot, type Step } from "./tour";
 
 interface Box extends Pt { w: number; h: number }
@@ -54,6 +55,7 @@ const centre = (b: Box): Pt => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEvents, reduced: boolean) {
   const { frame, stage, guide: figure, tag, pulse, ring, ghost, line, routes, dot } = parts;
   const guide = createGuide(figure, tag);
+  const sounds = createSounds();
   let index = 0;
   let playing = false;
   /** The pad shows a moment's end state, not a moment in progress. */
@@ -146,7 +148,8 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     tag.textContent = text;
     tag.hidden = text === "";
   };
-  const press = () => {
+  const press = (sound: SoundName) => {
+    sounds.play(sound);
     guide.press();
     pulse.style.transform = `translate(${at.x}px, ${at.y}px)`;
     pulse.firstElementChild!.animate(
@@ -241,7 +244,8 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     return null;
   };
 
-  const moveTo = (target: Target, reach: Reach, pose: PoseName, ms: number, pressed = true): Beat => {
+  /** `touch` is the sound of her hand arriving (null: it only points), `travel` the sound of the way there. */
+  const moveTo = (target: Target, reach: Reach, pose: PoseName, ms: number, touch: SoundName | null = "click", travel: SoundName = "whoosh"): Beat => {
     let from = at;
     let scroll: ReturnType<typeof scrollFor> = null;
     return {
@@ -250,6 +254,12 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
         from = at;
         scroll = scrollFor(target);
         show(true);
+        const b = target();
+        if (!b) return;
+        const to = reach(b);
+        const far = Math.hypot(to.x - from.x, to.y - from.y);
+        if (travel !== "whoosh") sounds.play(travel, { ms });
+        else if (far > 12) sounds.play(travel, { ms, gain: clamp(far / 600, 0.25, 1) }); // a short hop is quieter
       },
       frame(k) {
         if (scroll) scroll.el.scrollTop = mix(scroll.from, scroll.to, Math.min(1, k * 1.6));
@@ -261,13 +271,13 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
         placeHand({ x: mix(from.x, to.x, e), y: mix(from.y, to.y, e) });
       },
       end() {
-        if (pressed) press();
+        if (touch) press(touch);
       },
     };
   };
 
   /** Walk to the corner she watches and waves from. */
-  const toCorner = (pose: PoseName) => moveTo(() => ({ ...stand(), w: 0, h: 0 }), (b) => ({ x: b.x, y: b.y, side: "left" }), pose, 500, false);
+  const toCorner = (pose: PoseName) => moveTo(() => ({ ...stand(), w: 0, h: 0 }), (b) => ({ x: b.x, y: b.y, side: "left" }), pose, 500, null);
 
   const thumb = (users: number): Target => () => {
     const b = boxOf($("#users-slider"));
@@ -317,7 +327,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     shown.add(step.do);
     const pace = (slow: number, fast: number) => (quick ? fast : slow);
     const run = () => applyStep(designStore, step);
-    const go = (target: Target, reach: Reach, pose: PoseName, pressed = true) => moveTo(target, reach, pose, pace(650, 400), pressed);
+    const go = (target: Target, reach: Reach, pose: PoseName, touch?: SoundName | null) => moveTo(target, reach, pose, pace(650, 400), touch);
     const rest = wait(pace(220, 90), () => {
       ringed = null;
       say("");
@@ -326,13 +336,16 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     switch (step.do) {
       case "point": {
         const { target, reach, pose } = lastTouch(step)!;
-        return [go(target, reach, pose, false), wait(700, () => (ringed = target))];
+        return [go(target, reach, pose, null), wait(700, () => {
+          ringed = target;
+          sounds.play("click");
+        })];
       }
 
       case "add": {
         // She holds the part by its right end, and lets go with it in the middle of its spot.
         const held: Reach = (b) => ({ x: b.x + b.w / 2 + ghost.offsetWidth / 2 - 6, y: b.y + b.h / 2, side: "right" });
-        const drag = moveTo(() => dropSpot(SPOTS[step.id]!), held, "carry", pace(950, 520));
+        const drag = moveTo(() => dropSpot(SPOTS[step.id]!), held, "carry", pace(950, 520), "drop", "stone");
         const follow = () => (ghost.style.transform = `translate(${at.x + 6 - ghost.offsetWidth}px, ${at.y - 18}px)`);
         return [
           go(() => boxOf(part(step.type)), besideRow, "carry"),
@@ -356,7 +369,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
           },
           rest,
           // Dropped at the edge of the pad: step round, off the panel and back into sight.
-          ...(besideCard(dropSpot(SPOTS[step.id]!)).side === "left" ? [go(() => boxOf(card(step.id)), besideCard, "present", false)] : []),
+          ...(besideCard(dropSpot(SPOTS[step.id]!)).side === "left" ? [go(() => boxOf(card(step.id)), besideCard, "present", null)] : []),
         ];
       }
 
@@ -370,6 +383,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
             start() {
               say("Drag");
               from = designStore.getState().positions[step.id]!;
+              sounds.play("stone", { ms: 750 });
             },
             frame(k) {
               const e = glide(k);
@@ -379,7 +393,10 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
               if (snapped.x !== now.x || snapped.y !== now.y) designStore.getState().moveNode(step.id, snapped);
               placeHand(heldCard(dropSpot(to)));
             },
-            end: run,
+            end() {
+              sounds.play("drop");
+              run();
+            },
           },
           rest,
         ];
@@ -387,7 +404,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
 
       case "connect": {
         const out: Target = () => boxOf(handle(step.from, "source"));
-        const draw = moveTo(() => boxOf(handle(step.to, "target")), behindLine, "draw", pace(900, 450));
+        const draw = moveTo(() => boxOf(handle(step.to, "target")), behindLine, "draw", pace(900, 450), "join", "pen");
         return [
           go(out, behindLine, "draw"),
           {
@@ -447,6 +464,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
           wait(pace(190, 110), () => {
             const value = Number(text.slice(0, i + 1));
             if (value > 0) applyStep(designStore, { ...step, value });
+            sounds.play("key");
           }),
         );
         return [
@@ -463,6 +481,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
 
       case "users": {
         const from = designStore.getState().settings.totalUsers;
+        let notch = 0;
         return [
           go(thumb(from), below, "push"),
           {
@@ -474,6 +493,10 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
               designStore.getState().setUsers(Math.round(users / unit) * unit);
               const b = thumb(users)();
               if (b) placeHand(b);
+              const passed = Math.floor(glide(k) * 16);
+              if (passed === notch) return;
+              notch = passed;
+              sounds.play("key", { pitch: 0.7 + passed / 20 }); // the higher, the more users
             },
             end: run,
           },
@@ -488,6 +511,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
           wait(pace(600, 250), () => {
             say("Click");
             run();
+            sounds.play(step.down ? "down" : "up");
           }),
           rest,
         ];
@@ -495,9 +519,13 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
 
       case "trace": {
         const reached = [step.edges[0]!.split("->")[0]!];
+        const hop = () => {
+          sounds.play("hop", { pitch: 1 + (reached.length - 1) / 8 }); // a step higher at each card
+          events.onReached([...reached]);
+        };
         return [
           toCorner("watch"),
-          wait(120, () => events.onReached([...reached])),
+          wait(120, hop),
           ...step.edges.map((id): Beat => ({
             ms: 750,
             start: () => addRoute(id, 0),
@@ -513,7 +541,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
             },
             end() {
               reached.push(id.split("->")[1]!);
-              events.onReached([...reached]);
+              hop();
             },
           })),
           wait(600),
@@ -521,7 +549,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
       }
 
       case "wave":
-        return [toCorner("wave"), wait(1800)];
+        return [toCorner("wave"), wait(1800, () => sounds.play("hello"))];
     }
   }
 
@@ -599,6 +627,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
 
   function jump(to: number) {
     const i = clamp(to, 0, shots.length - 1);
+    sounds.cut();
     if (reduced || !playing) return settle(i);
     shown = new Set(shots.slice(0, i).flatMap((s) => s.steps.map((x) => x.do)));
     load(shots[i]!.before);
@@ -660,6 +689,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
   function setPlaying(on: boolean) {
     if (on === playing) return;
     playing = on;
+    sounds.run(on);
     events.onPlaying(on);
     if (!on) return;
     if (index === shots.length - 1) jump(0); // Replay
@@ -670,6 +700,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
   return {
     start(autoplay: boolean) {
       playing = autoplay;
+      sounds.run(autoplay);
       events.onPlaying(autoplay);
       jump(0);
       resized.observe(frame);
@@ -678,6 +709,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     stop() {
       cancelAnimationFrame(raf);
       resized.disconnect();
+      sounds.close();
     },
     toggle: () => setPlaying(!playing),
     jump,
