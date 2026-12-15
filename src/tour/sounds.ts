@@ -13,7 +13,8 @@ const slide = (from: number, to: number, seconds: number, t: number) => wave(fro
 
 export const SUMS = {
   /** A part landing on the pad: a low thud with a little grit. */
-  drop: { seconds: 0.3, at: (t, noise) => 0.8 * wave(70 + 45 * Math.exp(-t * 30), t) * Math.exp(-t * 18) + 0.5 * noise * Math.exp(-t * 70) },
+  // Thump at most 0.7 plus hiss at most 0.3, so the random hiss can never push it past 1. LEVEL makes up the loudness.
+  drop: { seconds: 0.3, at: (t, noise) => 0.7 * wave(70 + 45 * Math.exp(-t * 30), t) * Math.exp(-t * 18) + 0.3 * noise * Math.exp(-t * 70) },
   /** The pen drawing a connection. */
   pen: { seconds: 1, at: (t, noise) => noise * (0.6 + 0.35 * wave(7, t)) },
   /** A connection made: two quick notes, going up. */
@@ -34,7 +35,7 @@ export type SoundName = keyof typeof SUMS | (typeof RECORDED)[number];
 
 /** How loud each is, so that the ones heard most stay in the background. */
 const LEVEL: Record<SoundName, number> = {
-  whoosh: 0.35, stone: 0.45, click: 0.6, drop: 0.7, pen: 0.25, join: 0.35, key: 0.35, down: 0.45, up: 0.4, hop: 0.35, hello: 0.4,
+  whoosh: 0.35, stone: 0.45, click: 0.6, drop: 0.8, pen: 0.25, join: 0.35, key: 0.35, down: 0.45, up: 0.4, hop: 0.35, hello: 0.4,
 };
 
 export function samplesOf(sum: Sum, rate: number): Float32Array<ArrayBuffer> {
