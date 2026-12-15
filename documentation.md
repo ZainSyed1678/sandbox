@@ -1055,3 +1055,23 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Quality, judged by hand against the engine: from raw JSON several answers were wrong (one agreed with a false claim, one missed a total read outage). From sentences the main point was right in all 4 repeated questions, with small errors in side remarks.
 - The first run of the two failure questions was thrown out: the throwaway Worker set the kill flags in the wrong place, so nothing was killed. They were fixed and run again.
 - Not verified: CPU time per request on the free plan (it needs a deploy), the live site (not pushed yet), and Granite (M34).
+
+## M32 (started): how the tutor's number check works
+- D35 (the tutor) is written as Proposed and waits for the user's review. No app code or dependency added.
+- Before writing it, three ways of keeping the AI's figures honest were tried on GLM with the same 10 questions, through a throwaway Worker (about 450 neurons). Placeholders, as the lessons use, failed: the model couldn't follow the format. Plain numbers with a check that ties each figure to its component worked best: 9 of 10 answers shown, at 11.6 neurons each. The table is in D35d.
+- This corrects an assumption: a check that a number merely exists in the engine's results would have passed "reduce its load to 50%", because 50% is db1's load.
+- Not verified: more than 10 questions, follow-up questions in a longer chat, and designs other than the four templates.
+
+## M32: AI tutor
+- D35 accepted and built. The right panel has a Tutor tab: starter questions, a chat, Stop and Clear chat, and the engine's own before and after under every what-if.
+- Tests written first with a fake model: 50 for the facts, the tool, the number check, the agent, the calls and the chat, and 18 for the Worker.
+- Tried in the browser on the production build with the local Worker and the real model, on the four templates and two challenges. That found six problems the fake model couldn't show; they are in D35i. After the last fix, 7 questions took 8 model calls with none refused.
+- Also seen for real: the 60-calls-a-day message, Stop, the chat kept across tabs and cleared by opening another design, nothing in browser storage, no tabs in the tour's panel.
+- First page load is 328 KB gzipped (324 before). LangGraph (242 KB) loads with the first question. The Worker is 123 KB. Engine untouched; benchmark 70 ms.
+- Placeholders: Question my design (M33), offline tutor (M37) and sources (M39) are shown as "later"; `LIVE_SITE_KEY` in `src/tutor/botCheck.ts` is empty, so the tutor is off on the live site until the user creates the Turnstile widget and sets the two secrets.
+- Fixed in passing: the tour's "drop" sound has random hiss, and its test failed in 3 of 8 runs because the peak sometimes passed 1. The thump is now at most 0.7 and the hiss at most 0.3, so it can't; its level went from 0.7 to 0.8 to keep the loudness. The test passed 30 runs in a row. Not listened to.
+- Not verified: the live site, CPU time on the free plan, other browsers, a screen reader, small screens, and light mode for this panel.
+
+## Roadmap: Phase 13 added
+- The user wants the fine-tuned model to help build designs, improve them and explain their pros and setbacks, and the AI to draft the low-level design. Their choice: keep Phases 8–12 as planned, then focus on these.
+- Added as Phase 13 (M46–M49) in ROADMAP.md, waiting for the user's approval. No code.

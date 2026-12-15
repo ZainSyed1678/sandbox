@@ -1,6 +1,6 @@
 // D34: the AI Worker's two routes. Everything from outside (clock, counter, bot check, model) comes in through Deps.
 import { z } from "zod";
-import { MAX_ANSWER_TOKENS, SYSTEM_PROMPT, TOOLS } from "./prompt";
+import { MAX_ANSWER_TOKENS, systemPrompt, tools } from "./prompt";
 import { personKey, sessionValid, signSession } from "./session";
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -49,6 +49,7 @@ const Message = z.discriminatedUnion("role", [
 // Strict: an extra field (tools, model, a system message) is refused, not ignored.
 const ChatBody = z.strictObject({
   session: z.string(),
+  mode: z.enum(["sandbox", "scenario"]),
   messages: z.array(Message).min(1).max(MAX_MESSAGES).refine((m) => m.at(-1)?.role !== "assistant"),
 });
 const SessionBody = z.strictObject({ token: z.string().min(1) });
@@ -99,7 +100,7 @@ async function openSession(request: Request, deps: Deps) {
 }
 
 async function chat(request: Request, deps: Deps) {
-  const { session, messages } = await readBody(request, ChatBody);
+  const { session, mode, messages } = await readBody(request, ChatBody);
   const now = deps.now();
   if (!(await sessionValid(deps.secret, session, now))) throw new Refusal("SESSION_EXPIRED");
 
@@ -110,8 +111,9 @@ async function chat(request: Request, deps: Deps) {
 
   const reply = Reply.parse(
     await deps.runModel({
-      messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
-      tools: TOOLS,
+      messages: [{ role: "system", content: systemPrompt(mode) }, ...messages],
+      tools: tools(mode),
+      temperature: 0.2,
       max_completion_tokens: MAX_ANSWER_TOKENS,
       chat_template_kwargs: { enable_thinking: false },
     }),

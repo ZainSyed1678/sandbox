@@ -80,6 +80,8 @@ export interface DesignState {
   /** D24b: while on, design edits are refused; users, kills and selection still work. */
   readOnly: boolean;
   selected: Selection;
+  /** Goes up each time another design replaces this one (load, reset). UI state; never saved. */
+  opened: number;
   /** A design that couldn't be loaded or imported, and why. UI state; never saved. */
   problem: { title: string; errors: string[] } | null;
   /** Returns the new id, or null when read-only. */
@@ -131,6 +133,7 @@ export const createDesignStore = () =>
     notes: [],
     readOnly: false,
     selected: null,
+    opened: 0,
     problem: null,
 
     addNode: (type, at) => {
@@ -183,8 +186,8 @@ export const createDesignStore = () =>
     setViewport: (viewport) => set({ viewport }),
     setProblem: (problem) => set({ problem }),
     load: ({ model, layout }) =>
-      set({ settings: model.settings, nodes: model.nodes, edges: model.edges, ...layout, selected: null }),
-    reset: () => set({ settings: DEFAULT_SETTINGS, nodes: [], edges: [], positions: {}, viewport: null, notes: [], readOnly: false, selected: null }),
+      set((s) => ({ settings: model.settings, nodes: model.nodes, edges: model.edges, ...layout, selected: null, opened: s.opened + 1 })),
+    reset: () => set((s) => ({ settings: DEFAULT_SETTINGS, nodes: [], edges: [], positions: {}, viewport: null, notes: [], readOnly: false, selected: null, opened: s.opened + 1 })),
     };
   });
 

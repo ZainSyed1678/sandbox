@@ -1359,3 +1359,89 @@ Consequences for M32:
 - A what-if result gives the figures before and after, because the model otherwise invents the direction of a change ("rises to 24%" when it fell from 43%).
 - An unknown component id is an error that lists the valid ids. The model invented `db1-primary`, and ignoring it gave an answer about the undamaged design.
 - The number check is needed: even from sentences the model stated figures no tool had returned ("reduce its load to 50%"; it would be 60%).
+
+## D35 — AI tutor
+
+**Status:** Accepted (M32), 2026-12-14. Built as below; (i) lists what real use changed. Amends D34c where it says so.
+
+### (a) What the model is given
+With each question the browser builds a fresh context from the pad, so it is never out of date:
+- the components and connections, the engine's results as short sentences (D34g), the results with every suggested fix applied (`afterFixes`), and the review's findings;
+- the last 3 questions and answers as text, without their tool results. This keeps long chats cheap and stops old figures from passing as current ones;
+- an invalid or unfinished design sends its problems instead of results, and no figures;
+- a design with more than 40 components sends the 40 busiest and says so (D34d's 32 KB limit).
+
+Component ids and notes are data, not instructions; notes are not sent.
+
+### (b) One tool, `what_if`
+Amends D34c: it replaces `analyze` and `review`, whose results are now always in the context. It runs the engine on a copy; the pad never changes.
+
+| Argument | Meaning |
+|---|---|
+| `users` | try this many users |
+| `down` | components to take down |
+| `primaryDown` | SQL databases whose primary fails |
+| `instances` | `{ id, count }` list, e.g. a second API server |
+
+- The result lists only what changed, as before and after ("db1's load falls from 43% to 24%"), so code, not the model, states the direction.
+- Unknown ids, a count for a part that has no instances, or values the engine's own validation refuses, come back as an error the model can correct.
+
+### (c) The number check
+Runs on every answer before it is shown. Each figure given to the model is kept as a value, a unit and the component it is about (or the whole design).
+1. Every number in the answer must equal one of those figures, with the same unit.
+2. A component's figure needs that component in the same sentence, by id ("db1") or by kind ("the database"). A sentence that names none uses the one before it.
+3. Digits inside ids and list numbering are ignored. "Not 50%" is allowed when the student wrote 50%, so a wrong claim can be corrected.
+
+A refused answer goes back to the model with the reason, at most 4 model calls per question in all. If none passes, the student sees the engine's own results with "I couldn't word this reliably, so here is what the engine says."
+
+**What it does not catch:** two components' figures swapped inside one sentence, numbers written as words ("half"), and wrong reasoning with no number in it. So for a what-if the engine's before and after is always shown under the answer, drawn by code. The M34 evals measure the rest.
+
+### (d) Why this check
+Tested on GLM with 10 questions over the four templates (2026-12-14):
+
+| Approach | Shown to the student | Neurons per answer |
+|---|---|---|
+| Placeholders filled by code, as in D29b | 7 of 10, several of them nonsense | 16.0 |
+| Plain numbers, strict check | 7 of 10; the 3 refused were also right | 17.4 |
+| **Plain numbers, rule 2 with kinds of component** | **9 of 10, main point right in all 9** | **11.6** |
+
+- The tenth was refused for repeating the student's wrong "50%" in order to deny it; the "not 50%" rule is the fix and is not yet tested on the model.
+- Of 9 wrong sentences written to fool it, 7 were refused. The other 2 are the first two limits above.
+
+### (e) Inside a scenario
+- Hints only. The browser sends `mode: "scenario"` and the Worker picks the stricter prompt (amends D34c: one more allowed field, `"sandbox"` or `"scenario"`).
+- Enforced in code too: the context has the step's goals and no suggested fixes, `what_if` refuses `instances`, and the reference solution is never sent.
+
+### (f) The panel
+- Two tabs at the top of the right panel: **Results** and **Tutor**. The pad stays visible, and the scenario brief stays above both.
+- A conversation lives in memory: kept when switching tabs, gone on reload, on opening another design, or with **Clear chat**.
+- Three starter questions on an empty chat, chosen from the results (for example "Why do my requests fail?").
+- A line above the box says answers come from an AI and can be wrong, that the figures come from the engine, and that questions are sent to Cloudflare and not stored by this site.
+- New answers are announced to screen readers; Enter sends, Shift+Enter adds a line; Stop cancels.
+- LangGraph.js and Turnstile's script load only with the first question.
+- Parts that aren't built yet (Question my design, the offline tutor, sources) are listed on an empty chat as "later", and can't be pressed.
+- Without a live Turnstile site key the question box is off and says "The tutor isn't switched on for this site yet." On localhost Cloudflare's public test key is used.
+- Each D34e error has its own sentence. When the quota is gone: "The tutor has used up today's free quota. It comes back at midnight UTC. Results and the review still work."
+
+### (g) Code
+`src/tutor/`: `facts.ts` (context, what-if, figures), `check.ts` (number check), `graph.ts` (LangGraph: model → what_if → model → check → rewrite or done), `api.ts` (session and calls), `botCheck.ts` (Turnstile), `store.ts` (the conversation) and `useTutor.ts` (joins them to the pad). `src/components/Tutor.tsx` is the panel. The engine is untouched.
+
+### (h) Tests (written first, with a fake model; figures from D25c and D29)
+- **Monolith, 6,000 users:** 83% succeed, api1 120%, db1 50%, $300. `what_if` api1 × 2: 600 ÷ 1,000 = 60%, db1 600 ÷ 1,000 = 60%, 100% succeed, $400.
+- **Monolith, `what_if` 12,000 users:** 1,200 ÷ 500 = 240%; 500 ÷ 1,200 ⇒ 41%; db1 stays 50%, so it is not listed as changed.
+- **Read-heavy, `what_if` cache1 down:** reads 100% ⇒ 0%, overall 100% ⇒ 20%, db1 43% ⇒ 24% ("falls").
+- **Number check on Monolith:** refuses "api1 is at 50%", "the database is at 120%", "a second API instance would reduce its load to 50%", "415 ms", "$450"; passes "db1 is at 50% and api1 is at 120%", "the database is at 50%, so the API is the problem", and "not at 50%" only when the student wrote 50%. The two known gaps have tests that record them as gaps.
+- **Graph:** a refused answer is rewritten; a fourth failure gives the engine's results; Stop cancels; the pad's design is identical before and after.
+- **Scenario:** no suggested fixes or solution in anything sent; `instances` refused.
+- **Worker:** `mode` accepts only the two values; the tool list is `what_if`.
+
+### (i) Changed after trying it on the real model
+Found by asking GLM questions in the browser (2026-12-15), each fixed with a test first:
+- **A percentage has a side.** "83% of requests still fail" was shown when 83% is the share that succeeds. A number followed by "succeed" or "fail" must now match a figure given with the same word.
+- **The last test goes next to the new question.** "And if I also add a third API server?" dropped the 12,000 users of the test before it, every time. Its changes are now repeated beside the question, to be used only if the question adds to them.
+- **Facts the model needs to be right.** A correct answer was refused because a SQL database's limit per copy was never given. It is now, along with each pool's load, and a what-if gives the failing share and the overloaded part's requests.
+- **No single points of failure after taking something down.** A part that is already down left the list, and the model called that an improvement.
+- **The table under an answer** leaves out rows that didn't change or only repeat the first one.
+- The wording for a fourth failed answer labels its figures "Your design as it is now" when a test ran too.
+
+**Still open, for the M34 evals:** in a scenario the tutor names no numbers, but it can still name the kind of change that helps ("add more API servers"). `what_if` can't try a different size or a new part, so answers about those are the model's own words, without a test. D34d's 60 calls a day is about 30 to 50 questions.

@@ -1,0 +1,209 @@
+// D35a–c, h: what the tutor's model is told, the what-if tool, and the number check. Figures by hand from D25c and D29.
+import { describe, expect, it } from "vitest";
+import { analyze } from "../engine/analyze";
+import type { Model } from "../engine/types";
+import { SCENARIOS } from "../scenarios";
+import { parseDocument } from "../store/document";
+import { TEMPLATES } from "../templates";
+import { checkAnswer } from "./check";
+import { contextFor, whatIf, type Situation } from "./facts";
+
+const modelOf = (document: unknown): Model => {
+  const parsed = parseDocument(JSON.stringify(document));
+  if (!parsed.ok) throw new Error("document did not parse");
+  return parsed.doc.model;
+};
+const template = (id: string) => modelOf(TEMPLATES.find((t) => t.id === id)!.document);
+const at = (model: Model, goals?: string[]): Situation => ({ model, result: analyze(model), ...(goals ? { goals } : {}) });
+const test = (s: Situation, args: object) => {
+  const r = whatIf(s, JSON.stringify(args));
+  if (!r.ok) throw new Error(r.error);
+  return r;
+};
+const rows = (r: ReturnType<typeof test>) => Object.fromEntries(r.comparison.rows.map((x) => [x.name, [x.before, x.after]]));
+
+describe("context", () => {
+  it("states the Monolith's results at 6,000 users, and with the suggested fix", () => {
+    const { text } = contextFor(at(template("monolith")));
+    expect(text).toContain("83% of requests succeed, 17% fail");
+    expect(text).toMatch(/api1 \(API server, 1 × medium\): load 120% of capacity, OVERLOADED/);
+    expect(text).toMatch(/db1 \(SQL database, medium\): load 50% of capacity/);
+    expect(text).toContain("$300 a month");
+    // 600 ÷ (2 × 500) = 60%; db1 then gets all 600 ÷ 1,000 = 60%; $300 + $100.
+    expect(text).toContain("With every suggested change: 100% of requests succeed, 0% fail; cost $400 a month");
+    expect(text).toContain("With every suggested change: api1's load is 60%");
+    expect(text).not.toMatch(/[{}]/);
+  });
+
+  it("says what a SQL database can handle, and how busy each copy is", () => {
+    const s = at(template("three-tier"));
+    const { text, figures } = contextFor(s);
+    // D25c: primary 240 writes ÷ 1,000 = 24%; replica 960 reads + 240 replicated writes = 1,200 ÷ 1,000 = 120%.
+    expect(text).toContain("primary load 24%, read replicas load 120%");
+    expect(text).toContain("Each copy can handle 1,000");
+    expect(checkAnswer("db1's replicas are at 120% because each copy can only handle 1,000, so it drops requests.", figures, s.model.nodes, "")).toEqual([]);
+  });
+
+  it("gives the problems and no results when the design is invalid or unfinished", () => {
+    const m = template("monolith");
+    const noEdges = contextFor(at({ ...m, edges: [] }));
+    expect(noEdges.text).toContain("isn't finished");
+    expect(noEdges.text).not.toContain("succeed");
+    const loop = contextFor(at({ ...m, edges: [...m.edges, { id: "x", source: "nope", target: "db1", ratio: 1, carries: "both" }] }));
+    expect(loop.text).toContain("has errors");
+    expect(whatIf(at({ ...m, edges: [] }), '{"users":5}')).toMatchObject({ ok: false });
+  });
+
+  it("stays small for 200 components, and says what it left out", () => {
+    const apis = Array.from({ length: 197 }, (_, i) => `api${i + 1}`);
+    const m: Model = {
+      settings: { totalUsers: 1_000_000, hopMs: 1, fastFailMs: 1 },
+      nodes: [
+        { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } },
+        { id: "lb1", type: "lb", params: { instances: 10, size: "L" } },
+        ...apis.map((id) => ({ id, type: "api" as const, params: { instances: 1, size: "M" as const } })),
+        { id: "db1", type: "sql", params: { size: "L", readReplicas: 1, replicationCost: 1 } },
+      ],
+      edges: [{ id: "c", source: "client1", target: "lb1", ratio: 1, carries: "both" }, ...apis.flatMap((id) => [
+        { id: `l${id}`, source: "lb1", target: id, ratio: 1, carries: "both" as const }, { id: `d${id}`, source: id, target: "db1", ratio: 1, carries: "both" as const }])],
+    };
+    const s = at(m);
+    const { text } = contextFor(s);
+    expect(text).toContain("40 busiest of 200 components");
+    const tests = [1, 2, 3].map((k) => test(s, { users: 1_000_000 * k + 1 }).text);
+    expect(JSON.stringify([text, ...tests]).length).toBeLessThan(28_000); // D34d: 32 KB for the whole request
+  });
+});
+
+describe("what_if", () => {
+  const monolith = at(template("monolith"));
+
+  it("adds a second API server: 600 ÷ 1,000 = 60%, all succeed, $400", () => {
+    const r = test(monolith, { instances: [{ id: "api1", count: 2 }] });
+    expect(rows(r)).toMatchObject({ "Requests that succeed": ["83%", "100%"], "api1 load": ["120%", "60%"], "db1 load": ["50%", "60%"], "Monthly cost": ["$300", "$400"] });
+    expect(r.text).toContain("api1's load falls from 120% to 60%");
+    expect(r.text).toContain("db1's load rises from 50% to 60%");
+  });
+
+  it("tries 12,000 users: 1,200 ÷ 500 = 240%, 500 ÷ 1,200 ⇒ 41%, db1 unchanged and not listed", () => {
+    const r = test(monolith, { users: 12_000 });
+    expect(rows(r)).toMatchObject({ "Requests that succeed": ["83%", "41%"], "api1 load": ["120%", "240%"] });
+    expect(rows(r)).not.toHaveProperty("db1 load");
+    expect(r.text).toContain("The other components' loads don't change");
+    // 700 of 1,200 fail: 58.3%, shown as 59% so the two shares still add up to 100.
+    expect(r.text).toContain("59% fail");
+    expect(r.text).toContain("api1 is OVERLOADED: it gets 1,200 requests a second and can handle 500");
+    expect(checkAnswer("At 12,000 users api1 gets 1,200 requests a second, so 59% of requests fail.", r.figures, monolith.model.nodes, "")).toEqual([]);
+    // Nothing that only repeats the line above it, or didn't change.
+    expect(r.comparison.rows.map((x) => x.name)).toEqual(["Requests that succeed", "api1 load"]);
+  });
+
+  it("takes the Read-heavy cache down: no read succeeds, 20% overall, db1 43% ⇒ 24%", () => {
+    const r = test(at(template("read-heavy")), { down: ["cache1"] });
+    expect(rows(r)).toMatchObject({ "Requests that succeed": ["100%", "20%"], "Reads that succeed": ["100%", "0%"], "db1 load": ["43%", "24%"] });
+    expect(r.text).toContain("db1's load falls from 43% to 24%");
+    // A part that is already down isn't "no longer" a single point of failure: say nothing about them.
+    expect(r.text).not.toContain("Single points of failure");
+    expect(r.text).toMatch(/cache1's load goes from \d+% to down/);
+  });
+
+  it("takes only a SQL primary down: writes fail, replicas still serve", () => {
+    const r = test(at(template("three-tier")), { primaryDown: ["db1"] });
+    expect(rows(r)).toMatchObject({ "Writes that succeed": ["100%", "0%"], "Reads that succeed": ["83%", "100%"] });
+    expect(r.text).toContain("primary down, replicas at 96%"); // 960 ÷ 1,000: no writes to replicate
+  });
+
+  it("returns errors the model can correct, and never changes the design", () => {
+    const before = JSON.stringify(monolith.model);
+    const error = (args: string) => {
+      const r = whatIf(monolith, args);
+      return r.ok ? "ok" : r.error;
+    };
+    expect(error('{"down":["db1-primary"]}')).toContain("client1, api1, db1");
+    expect(error('{"instances":[{"id":"db1","count":2}]}')).toContain("db1 has no instances");
+    expect(error('{"instances":[{"id":"api1","count":0}]}')).toContain("count");
+    expect(error('{"primaryDown":["api1"]}')).toContain("isn't a SQL database");
+    expect(error('{"down":["client1"]}')).toContain("client");
+    expect(error("{}")).toContain("at least one change");
+    expect(error("{oops")).toContain("JSON");
+    test(monolith, { users: 1, down: ["db1"], instances: [{ id: "api1", count: 9 }] });
+    expect(JSON.stringify(monolith.model)).toBe(before);
+  });
+});
+
+describe("in a scenario (D35e)", () => {
+  it("has the goals, no suggested fixes and nothing from the solution, and refuses instances", () => {
+    const scenario = SCENARIOS.find((s) => s.id === "scale-monolith")!;
+    const s = at(modelOf(scenario.start), ["At least 99% of requests succeed (not met: 83% succeed)"]);
+    const { text } = contextFor(s);
+    expect(text).toContain("At least 99% of requests succeed");
+    expect(text).not.toMatch(/suggested/i);
+    expect(text).toContain("Hints only");
+    const refused = whatIf(s, '{"instances":[{"id":"api1","count":2}]}');
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("on the pad") });
+    expect(test(s, { users: 12_000 }).text).not.toMatch(/suggested/i);
+  });
+});
+
+describe("the number check (D35c)", () => {
+  const s = at(template("monolith"));
+  const { figures } = contextFor(s);
+  const problems = (answer: string, question = "") => checkAnswer(answer, figures, s.model.nodes, question);
+
+  it.each([
+    "api1 is at 50%.",
+    "The database is at 120%.",
+    "Adding a second API instance would reduce its load to 50%.",
+    "api1 is overloaded. Its load is 50%.",
+    "Yes, 50% is right for the API server.",
+    "A cache could lower latency by about 415 ms.",
+    "It would cost $450 a month.",
+    "It costs 300 ms.",
+    "About 83.3% succeed.",
+    "So 83% of requests still fail.",
+    "Only 17% of your requests succeed.",
+  ])("refuses: %s", (answer) => expect(problems(answer)).not.toEqual([]));
+
+  it.each([
+    "db1 is at 50% and api1 is at 120%.",
+    "The database is at 50%, so the API is the problem.",
+    "Only 83% of your 6,000 users' requests succeed, for $300 a month.",
+    "Your design uses 6k users.",
+    "api1 gets 600, and db1 can take 1,000, so look at api1.",
+    "83% of requests succeed and 17% fail.",
+    "api1 is at 120%, so requests fail.",
+    "**api1** is overloaded. Its load is 120%.",
+    "1. Look at api1.\n2. Add a server.",
+    "Look at the p95 of api1.",
+  ])("passes: %s", (answer) => expect(problems(answer)).toEqual([]));
+
+  it("lets a wrong number be denied only when the student wrote it", () => {
+    expect(problems("api1 is at 120%, not at 50%.", "Isn't the API at 50%?")).toEqual([]);
+    expect(problems("api1 is at 120%, not 50%.")).not.toEqual([]);
+    expect(problems("Yes, api1 is at 50%.", "Isn't the API at 50%?")).not.toEqual([]);
+  });
+
+  it("accepts a figure from a test once the test has run", () => {
+    const answer = "With a second server, api1's load falls to 60% and the cost rises to $400.";
+    const more = test(s, { instances: [{ id: "api1", count: 2 }] }).figures;
+    expect(checkAnswer(answer, more, s.model.nodes, "")).toEqual([]);
+  });
+
+  it("knows which share of a test succeeds and which fails", () => {
+    // 12,000 users on 3 API servers: api1 80%, db1 1,200 ÷ 1,000 = 120%, so 83% succeed again and 17% fail.
+    const more = test(s, { users: 12_000, instances: [{ id: "api1", count: 3 }] }).figures;
+    expect(checkAnswer("db1's load jumps to 120%, so 83% of requests still fail.", more, s.model.nodes, "")).not.toEqual([]);
+    expect(checkAnswer("db1's load jumps to 120%, so 17% of requests still fail.", more, s.model.nodes, "")).toEqual([]);
+  });
+
+  it("copes with odd component names from an imported file", () => {
+    const nodes = [{ id: "a+b (1", type: "api" as const }, { id: "node 50", type: "sql" as const }];
+    expect(checkAnswer("node 50 and a+b (1 are fine.", [], nodes, "")).toEqual([]);
+  });
+
+  // Known gaps, recorded in D35c. If one of these starts failing, the check got better: update D35c.
+  it("does not catch figures swapped in one sentence, or numbers in words", () => {
+    expect(problems("api1 is at 50% and db1 is at 120%.")).toEqual([]);
+    expect(problems("Half of your requests fail.")).toEqual([]);
+  });
+});

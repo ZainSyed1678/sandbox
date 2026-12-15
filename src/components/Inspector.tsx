@@ -6,6 +6,7 @@ import type { Carries, ModelNode } from "../engine/types";
 import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { CATALOG } from "./catalog";
 import { EdgeReport, NodeReport, Overview } from "./Results";
+import { Tutor } from "./Tutor";
 
 const box = "h-[30px] rounded-sheet border border-pencil bg-sheet px-2 text-[14px] hover:border-ink";
 const input = `${box} w-[96px] text-right font-figures`;
@@ -162,13 +163,33 @@ function FailureControls({ node }: { node: Exclude<ModelNode, { type: "client" }
   );
 }
 
-/** One panel: the selected node or edge (its fields, then its results), or with nothing selected the results overview. */
-export function Inspector() {
+/** D35f: results or the tutor. The scenario brief stays above both. */
+function Tabs({ tutor, onChange }: { tutor: boolean; onChange: (tutor: boolean) => void }) {
+  return (
+    <div role="group" aria-label="Panel" className="mb-4 flex flex-none rounded-sheet border border-pencil bg-sheet p-[2px]">
+      {[false, true].map((t) => (
+        <button key={String(t)} type="button" aria-pressed={tutor === t} onClick={() => onChange(t)} className={`h-[28px] flex-1 rounded-[2px] text-[13px] font-semibold ${tutor === t ? "bg-pen text-on-pen" : "hover:bg-pen-soft"}`}>
+          {t ? "Tutor" : "Results"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One panel: the selected node or edge (its fields, then its results), or with nothing selected the results overview.
+ * `withTutor`: the sandbox's panel also has the Tutor tab; the How it works tour's doesn't.
+ */
+export function Inspector({ withTutor = false }: { withTutor?: boolean }) {
   const selected = useDesign((s) => s.selected);
   const node = useDesign((s) => (s.selected?.kind === "node" ? s.nodes.find((n) => n.id === s.selected!.id) : undefined));
   const edge = useDesign((s) => (s.selected?.kind === "edge" ? s.edges.find((e) => e.id === s.selected!.id) : undefined));
   const settings = useDesign((s) => s.settings);
   const readOnly = useDesign((s) => s.readOnly);
+  const [tutor, setTutor] = useState(false);
+  useEffect(() => {
+    if (selected) setTutor(false); // a component was picked: show its fields
+  }, [selected]);
   const { model, result } = useAnalysis();
   const r = result.status === "invalid" ? null : result;
   const { deleteNode, deleteEdge, updateEdge, select } = designStore.getState();
@@ -178,9 +199,20 @@ export function Inspector() {
     </button>
   );
 
+  const frame = "relative flex flex-col overflow-auto border-l border-rule bg-pad-raised p-5";
+  if (tutor)
+    return (
+      <aside aria-label="Inspector" className={frame}>
+        <ScenarioPanel />
+        <Tabs tutor onChange={setTutor} />
+        <Tutor />
+      </aside>
+    );
+
   return (
-    <aside aria-label="Inspector" className="relative flex flex-col overflow-auto border-l border-rule bg-pad-raised p-5">
+    <aside aria-label="Inspector" className={frame}>
       <ScenarioPanel />
+      {withTutor && <Tabs tutor={false} onChange={setTutor} />}
       {node && (
         <>
           {back}

@@ -23,6 +23,8 @@
     "wrangler": "^4.173.1"
   },
   "dependencies": {
+    "@langchain/core": "^1.5.4",
+    "@langchain/langgraph": "^1.8.0",
     "@xyflow/react": "^13.0.3",
     "next": "^16.5.1",
     "react": "^19.3.1",

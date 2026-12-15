@@ -194,7 +194,7 @@ export function Editor() {
         <main className="grid min-h-0 grid-cols-[180px_1fr_360px]">
           <Palette onAdd={(type) => canvasApi?.(type)} />
           <Canvas />
-          <Inspector />
+          <Inspector withTutor />
         </main>
       </div>
       <AddAtCentre register={setCanvasApi} />

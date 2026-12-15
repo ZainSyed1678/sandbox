@@ -163,7 +163,7 @@ Free only, all in the browser; the engine stays pure, deterministic and hand-che
   - Content: a lesson or scenario where a backlog drains after a spike, and the Async lesson's "steady state, not a timeline" stop updated to point to it.
   - Accept: typecheck clean; build passes; played in the browser.
 
-## Phases 8–12: AI and low-level design
+## Phases 8–13: AI and low-level design
 User decisions, for all five phases:
 - **Purpose:** a portfolio project that is also a real learning tool. No deadline. Order: tutor, fine-tune, knowledge, agents, low-level design (LLD), then M28–M30.
 - **Free tiers only**, never one that can bill (no card on file, no paid plan). When a quota runs out, the AI says so and the rest of the app keeps working.
@@ -181,7 +181,7 @@ Each milestone's decision is recorded in DECISIONS.md at its start, numbered fro
   - Limits: about 15 questions per person per day, a bot check, a cap on message size, and a clear "out of quota for today" answer.
   - Accept: limit and validation tests with a fake model; typecheck clean; build passes; the static pages still work with the AI route down; the real cost per answer measured (estimate: 55 neurons on GLM-4.7-Flash, of 10,000 a day shared by all users).
 - **M32:** Tutor.
-  - The agent loop runs in the browser and calls the engine as tools: analyse, change users, kill or restore a part, review. Tools work on a copy of the design, so the pad never changes.
+  - The agent loop runs in the browser and calls the engine through one tool, `what_if`: change users, take a part down, change instances (D35b). It works on a copy of the design, so the pad never changes.
   - Chat panel: guides first (a question or a hint), gives the full answer when asked; inside a scenario, hints only.
   - A number check in code: any figure about the design that doesn't match an engine result stops the answer from being shown.
   - Accept: tool and number-check tests written first, with a fake model; checked in the browser on the four templates.
@@ -234,6 +234,22 @@ Double-click a component to open its inside view. Object-oriented LLD (class dia
 - **M45:** Inside choices change the main canvas.
   - Opt-in and off by default: for example, removing an index lowers the database's capacity and the whole system's numbers follow.
   - Accept: golden tests first; option off ⇒ identical results for every template, scenario and lesson; benchmark ≤ 100 ms; a lesson stop or scenario that teaches it; the tutor can explain it.
+
+## Phase 13: Fine-tuned design assistant and AI-drafted LLD
+User decision (2026-12-15): Phases 8–12 keep their order; after them the work centres on a much better fine-tuned model and on the AI drafting the low-level design. Phase 9's model stays the narrow explainer; this phase widens it. Every job stays checked by code and the engine. The details below are proposals from the 2026-12-15 discussion, settled when the phase is reached.
+- **M46:** Where the model runs.
+  - Measure Cloudflare's hosted fine-tunes (LoRA adapters: which base models, size limits, whether still free) against Phase 9's model in the browser.
+  - Accept: a written decision with measurements; nothing trained for it until the user accepts.
+- **M47:** Build, improve, explain.
+  - One model, three jobs: draft a design from a description (it must pass M40's checks), suggest improvements (each tested with `what_if` before it is shown), and give the pros and setbacks of a choice (only from the reviewed notes of M38).
+  - Accept: checker tests first; a test set reviewed by the user and kept out of training; scored against GLM on the M34 evals extended with the three jobs.
+- **M48:** AI-drafted low-level design.
+  - From the pad and one line on what the app does, the AI fills the M42–M44 inside views: endpoints, tables and indexes, cache keys and expiry, queue messages. Code checks the draft against the design (every endpoint reads or writes a table that exists, a frequent lookup has an index); a failed check goes back with the reason; the student edits the result; the engine supplies every number.
+  - Accept: a firing and a non-firing test for every check; pass rate on about 30 fixed designs recorded before and after repairs; the cost per draft measured.
+- **M49:** Second training round and the switch.
+  - Retrain with low-level drafting as a fourth job.
+  - Ships in place of GLM only if it beats it: design numbers 100%, right bottleneck at least 90%, drafts passing at least 90% after repairs, a scenario's solution never given away. Otherwise GLM stays.
+  - Accept: one command prints both models' scores; the decision written up.
 
 ## Later
 - Free only (user decision): multi-region (geography, latency between regions, region failure), deferred at the Phase 7 plan. Accounts and cloud saves only if a free option is chosen then; the app already saves in the browser and shares by link.

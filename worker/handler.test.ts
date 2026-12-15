@@ -39,14 +39,14 @@ const ask = { role: "user", content: "Why does it break?" };
 const session = (at = NOON) => signSession(SECRET, at);
 const read = async (r: Response) => ({ status: r.status, body: (await r.json()) as Record<string, unknown> });
 const chat = async (deps: Deps, messages: unknown[] = [ask], extra: object = {}, ip = IP) =>
-  read(await handle(post("/api/chat", { session: await session(), messages, ...extra }, ip), deps));
+  read(await handle(post("/api/chat", { session: await session(), mode: "sandbox", messages, ...extra }, ip), deps));
 
 describe("session", () => {
   it("turns a passed bot check into a session that chat accepts", async () => {
     const { deps } = setup();
     const made = await read(await handle(post("/api/session", { token: "human" }), deps));
     expect(made.status).toBe(200);
-    const r = await handle(post("/api/chat", { session: made.body.session, messages: [ask] }), deps);
+    const r = await handle(post("/api/chat", { session: made.body.session, mode: "sandbox", messages: [ask] }), deps);
     expect(r.status).toBe(200);
   });
 
@@ -69,7 +69,7 @@ describe("session", () => {
     const good = await session();
     for (let i = 0; i < good.length; i++) {
       const bad = good.slice(0, i) + (good[i] === "1" ? "2" : "1") + good.slice(i + 1);
-      const r = await handle(post("/api/chat", { session: bad, messages: [ask] }), deps);
+      const r = await handle(post("/api/chat", { session: bad, mode: "sandbox", messages: [ask] }), deps);
       expect(r.status, `character ${i}`).toBe(401);
     }
     expect(seen.model).toHaveLength(0);
@@ -83,7 +83,7 @@ describe("daily limit", () => {
     seen.clock = late;
     const at = async (clock: number) => {
       seen.clock = clock;
-      return read(await handle(post("/api/chat", { session: await session(late), messages: [ask] }), deps));
+      return read(await handle(post("/api/chat", { session: await session(late), mode: "sandbox", messages: [ask] }), deps));
     };
     expect((await at(late)).body.callsLeft).toBe(59);
     for (let i = 2; i < 60; i++) await at(late);
@@ -122,7 +122,7 @@ describe("what a request may contain", () => {
   it("passes 32,768 bytes and refuses 32,769, counting bytes and not characters", async () => {
     const { deps, seen } = setup();
     const s = await session();
-    const body = (content: string) => JSON.stringify({ session: s, messages: [{ role: "user", content }] });
+    const body = (content: string) => JSON.stringify({ session: s, mode: "sandbox", messages: [{ role: "user", content }] });
     const room = 32_768 - body("").length;
     expect((await handle(post("/api/chat", body("a".repeat(room))), deps)).status).toBe(200);
     expect(await read(await handle(post("/api/chat", body("a".repeat(room + 1))), deps))).toEqual({ status: 413, body: { error: "TOO_LARGE" } });
@@ -155,9 +155,21 @@ describe("the model call", () => {
     expect(r).toEqual({ status: 200, body: { message: { role: "assistant", content: "api1 is overloaded." }, callsLeft: 59 } });
     const input = seen.model[0] as { messages: { role: string }[]; tools: { function: { name: string } }[]; max_completion_tokens: number };
     expect(input.messages.map((m) => m.role)).toEqual(["system", "user"]);
-    expect(input.tools.map((t) => t.function.name)).toEqual(["analyze", "review"]);
+    expect(input.tools.map((t) => t.function.name)).toEqual(["what_if"]);
     expect(input.max_completion_tokens).toBe(800);
     expect(MODEL).toBe("@cf/zai-org/glm-4.7-flash");
+  });
+
+  it("picks the stricter prompt and a smaller tool in a scenario, and refuses other modes (D35e)", async () => {
+    const { deps, seen } = setup();
+    await chat(deps);
+    await chat(deps, [ask], { mode: "scenario" });
+    const [free, exercise] = seen.model as { messages: { content: string }[]; tools: unknown[] }[];
+    expect(exercise!.messages[0]!.content).toContain("hints only");
+    expect(free!.messages[0]!.content).not.toContain("hints only");
+    expect(JSON.stringify(free!.tools)).toContain("instances");
+    expect(JSON.stringify(exercise!.tools)).not.toContain("instances");
+    expect((await chat(deps, [ask], { mode: "admin" })).status).toBe(400);
   });
 
   it("passes tool calls out and tool results back in", async () => {
