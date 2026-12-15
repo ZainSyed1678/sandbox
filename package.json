@@ -9,7 +9,8 @@
     "test": "vitest run --passWithNoTests --exclude \"bench/**\"",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
-    "bench": "vitest run --dir bench --silent=false"
+    "bench": "vitest run --dir bench --silent=false",
+    "eval": "node evals/eval.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261211.1",

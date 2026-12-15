@@ -102,6 +102,15 @@ describe("other styles (D36c)", () => {
     expect(table(back)).toMatchObject({ "Requests that succeed": ["96%", "100%"], "Monthly cost": ["$500", "$560"] });
   });
 
+  it("says which parts a version adds or takes away, and leaves out lines with nothing in them (M34)", () => {
+    const cache = rule(asked("three-tier"), "CACHE_OR_REPLICA")!.facts.text;
+    expect(cache).not.toContain("—");
+    expect(cache).toContain("With a cache, cache1's load would be 1% (cache1 is the part this version adds; it isn't on the pad).");
+    const direct = rule(asked("async"), "QUEUE_OR_DIRECT")!.facts.text;
+    expect(direct).not.toContain("—");
+    expect(direct).toContain("With a direct call there would be no queue1 (queue1's load is 1% now).");
+  });
+
   it("never changes the design on the pad", () => {
     for (const m of [template("three-tier"), template("async"), asyncDirect()]) {
       const before = JSON.stringify(m);

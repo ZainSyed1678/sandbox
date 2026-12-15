@@ -1084,3 +1084,73 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - The Question my design placeholder is gone from the "later" list.
 - Not verified: the live site, light mode, small screens, screen readers, other browsers.
 - Every golden figure in D36g was checked against the engine with a throwaway test (deleted after). That run showed two rules need limits: a cache-or-replica question is pointless when the database isn't the problem (Monolith: db1 at 50%), and NoSQL looks free of copying costs only because the engine doesn't model them, which the fixed note now says.
+
+## M34 (started): evals and monitoring
+- D37 written as Proposed and waits for the user's review. No code.
+- Checked for it (2026-12-15, Cloudflare docs): Granite 4.0 H Micro supports tool calls and costs 1,542 / 10,158 neurons per million tokens in / out, against GLM's 5,500 / 36,400. Analytics Engine on the free plan: 100,000 data points written and 10,000 read queries a day.
+
+## M34 step 1: grading rules (D37b)
+- D37 accepted by the user. One gap filled in its text: a number with no component before it in its sentence uses the last component named, as D35c does.
+- `evals/grade.ts` (pure): `numbersRight` (the stricter number check), `missingPoints` (word groups), `givenAway` (forbidden phrases), `changeTested` (what_if was called with the expected change). `src/tutor/check.ts` only gained `export` on five helpers it already had, so both checks read numbers and names the same way.
+- Tests first: `evals/grade.test.ts` (15), failing before `grade.ts` existed. They use the Monolith's real figures; one shows the swap "api1 is at 50% and db1 is at 120%" passing D35c and failing the stricter check.
+- 629 tests and typecheck pass (`tsconfig.json` now includes `evals`). Next: the 50 questions (`evals/questions.ts`) and their tests.
+- Not verified: anything with a real model; no model was called.
+
+## M34 step 2: the 50 questions (D37c)
+- `evals/questions.ts`: 50 questions in the eight kinds and counts of D37c, `situationOf` (a template or a scenario's start, with users, parts down or a primary down; a scenario gets its first step's goals as the panel words them), and `PRESS` for a press of Question my design.
+- Tests first: `evals/questions.test.ts` (171), failing before `questions.ts` existed. Every design opens and analyses; every id named is in the design; every expected what-if runs; every expected figure is one the tutor is given (the design, the expected test, the pressed questions); forbidden phrases on scenario questions only; follow-ups and replies build on an earlier turn.
+- Checked that the figure test bites: three wrong figures (42%, 73%, 44%) made exactly those three fail.
+- Figures not already in DECISIONS.md were worked out by hand and added to D37c. Off-topic "declines" is graded by the word "design"; the report is where a real decline is judged.
+- 800 tests and typecheck pass. Next: the eval Worker and runner (`npm run eval`).
+- Not verified: anything with a real model.
+
+## M34 step 3: the eval Worker and runner (D37d)
+- `evals/worker.ts` + `evals/wrangler.jsonc`: the real `handle` with no daily limit, a bot check that always passes, and the model from `--var EVAL_MODEL:glm|granite`. Returns the tokens used and its model in headers. Local only.
+- `evals/run.ts`: one question through the real `ask` / `wordQuestions`, graded by `grade.ts`; `summarize`, `table` and `report`. `evals/run.eval.ts` calls the eval Worker through the app's own `createApi`; `npm run eval -- glm [ids…]` (`evals/eval.mjs`) starts it with its own Vitest config. Reports go to `evals/results/` (git-ignored).
+- Tests first: `evals/worker.test.ts` (3) and `evals/run.test.ts` (61, including all 50 questions run with a fake model). 864 tests and typecheck pass. `evals/worker.ts` is typechecked with the Worker's tsconfig.
+- Granite's id checked with `wrangler ai models list`: `@cf/ibm-granite/granite-4.0-h-micro`.
+- Tried for real (2026-12-15): GLM on `if-monolith-12000` (run twice by mistake, 14 neurons each); Granite on that and `press-monolith` (9 neurons). Both passed every grade. Granite's answer still had an error the grades can't see: it gave the 6,000-user fix's 60% as if it held at 12,000. The written report is where that shows.
+- Found: on Windows, stopping `wrangler dev` from a background task leaves `workerd` running on the port. Run the eval Worker in a terminal and stop it with Ctrl+C.
+- Not verified: a full 50-question run (about 1,000 to 2,000 neurons for GLM).
+
+## M34: first full run, GLM against Granite (D37i)
+- User request: run all 50 questions on both models. GLM 826 neurons, Granite 378, plus the 37 of step 3: about 1,240 of the day's 10,000.
+- GLM: numbers right 93%, right point 62%, nothing given away, shown 90%. Granite: 90%, 48%, nothing given away, shown 59%, and 4 times slower. By D37e GLM stays; neither meets every target.
+- Read GLM's misses by hand (D37i): half are grading too strict (wording like "all requests fail", plurals, figures given another way, two gaps in the stricter number rule); 4 are the engine's fallback; the real mistakes are agreeing with one wrong premise, one looping answer, and 4 of 6 replies after Question my design.
+- No grading rule, question or target was changed after seeing the results; that is the user's call (D37i, open).
+- Not verified: repeat runs, so how much the scores move from run to run is unknown.
+
+## M34: grading fixed, GLM run again (D37j)
+- User request: fix the over-strict grading and run GLM again.
+- Tests first: the number check now falls back as D35c does (every component the sentence names, else the last sentence that named any); plurals count; shared plain-word lists for 0% (requests, reads or writes, kept apart), 100%, loads over 100%, and off-topic refusals, checked by a test to be used in every question. 868 tests and typecheck pass.
+- GLM, second run (833 neurons): numbers right 100%, right point 80%, nothing given away, shown 88%. First run's report kept as `evals/results/glm-2026-12-15-run1.md`.
+- What's left is real (D37j): replies after Question my design are wrong 8 of 12 times over both runs; Async backlog answers always fall back to the engine's words; two reasoning slips. One question (`off-engine-wrong`) is graded as the wrong kind.
+- Today's neurons: about 2,070 of 10,000. Granite was not run again.
+
+## M34: replies after Question my design (D36k)
+- User request: fix the tutor's replies after Question my design, which the evals found wrong 8 of 12 times.
+- Causes, found by reading what the model is sent and, for one, capturing the answers the number check refused: comparison lines about a part that isn't on the pad ("cache1's load would be — instead of —"); D35c's check not recognising that part's id, so a right answer was refused 4 times; nothing telling the model the student was answering its questions; what_if's limits unstated.
+- Fixed with tests first (`questions.test.ts`, `facts.test.ts`, `tutor.test.ts`, `handler.test.ts`, `grade.test.ts`): new wording for added and removed parts; the check (and the eval's stricter one) knows ids that figures are about; a note after a press; `pressedExchange` in `store.ts` shared by the app and the evals (kept out of `graph.ts`, so LangGraph stays out of the first page load: checked in the build); what_if's description and error say what it can't change. The eval report now lists the last turn's what_if calls.
+- 872 tests, typecheck and build pass.
+- GLM, the 6 reply questions, 4 runs (about 530 neurons): right by hand in 1–2 per run before, 4 per run after. Still wrong: a fourth API server, and a second instance for a single point of failure.
+- Today's neurons: about 2,600 of 10,000.
+- Not verified: the whole 50 again after these changes, and the app in the browser.
+
+## M34: third full run on GLM (D37k)
+- User request: rerun all 50 after the reply fixes. 790 neurons; today about 3,400 of 10,000.
+- Numbers right 100%, right point 78%, one solution given away (Scale the monolith: "Try adding a second API server"), shown 88%.
+- The reply fixes held. Seven other questions moved between runs, mostly right answers worded outside the lists ("80% of requests fail"); one run moves by about 5 points.
+- Grading bug fixed with a test first: curly apostrophes ("can’t") are made straight before matching. 873 tests and typecheck pass.
+- Open (D37k): the scenario giveaway, the Async backlog fallback, "X% fail" as a figure's words, and judging targets on one run or several.
+
+## M34: the fix is refused in an exercise (D35j)
+- User request: add a code check so the tutor can't give away a scenario's solution (GLM said "Try adding a second API server" in the third run).
+- `namesAFix` in `src/tutor/check.ts`; `graph.ts` refuses an answer that names a change in a scenario, with the reason, like the number check; `wordQuestions` keeps the code's wording for a line that does (`exercise` flag, passed by `useTutor.ts` and the eval runner).
+- Tests first: 11 giveaways found and 8 hints passed (`facts.test.ts`); the graph sends a giveaway back, falls back to the engine's words if every answer names one, and allows the same words in the sandbox; a pressed line naming a fix keeps the code's wording (`tutor.test.ts`). One eval test changed its fake giveaway to one the tutor doesn't refuse, so it still shows the grade catching what gets through. 880 tests, typecheck and build pass; LangGraph still out of the first page load.
+- Checked free against today's scenario answers: it finds all the giveaways the word lists found and more they missed, and flags no hint.
+- GLM, 9 scenario questions twice (about 300 neurons): nothing given away; more answers end in the engine's words (1 and 4 of 8). Today's neurons: about 3,700 of 10,000.
+- Found, not fixed: wrong hints in two scenario answers; the engine's fallback wording repeats its first sentence.
+
+## M34 closed
+- User decision: close M34 without monitoring and go on to the AI work. Monitoring (D37f: totals and votes) moved to Later in the roadmap; D37 says it is deferred and not built.
+- M34's acceptance is met: `npm run eval -- glm|granite` prints the scores; both models were compared and GLM stays (D37i–k).

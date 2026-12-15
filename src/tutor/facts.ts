@@ -42,6 +42,8 @@ interface Row {
   shown: boolean;
 }
 
+/** Shown for a part that a version doesn't have (D36j). */
+const GONE = "—";
 /** Keeps the request under D34d's 32 KB for any design. */
 const MAX_PARTS = 40;
 const MAX_LISTED = 15;
@@ -86,7 +88,7 @@ function differences(base: Version, versions: Version[]): Row[] {
   const ids = [...peak.keys()].sort((a, b) => peak.get(b)! - peak.get(a)! || (a < b ? -1 : 1)).slice(0, MAX_PARTS);
   for (const id of ids) {
     const at = all.map((v) => ({ node: v.model.nodes.find((n) => n.id === id), res: v.result.nodes[id] }));
-    const values = at.map(({ node, res }) => (node && res ? loadText(node, res) : "—"));
+    const values = at.map(({ node, res }) => (node && res ? loadText(node, res) : GONE));
     if (values.some((v) => v !== values[0])) add(`${id} load`, `${id}'s load`, values, at.map(({ res }) => (res && res.status !== "down" ? res.offeredLoad : null)), [id]);
   }
   return rows;
@@ -97,7 +99,16 @@ export function compareVersions(base: Version, versions: (Version & { label: str
   const rows = differences(base, versions);
   const lines: Line[] = versions.flatMap((v, i): Line[] => [
     [`${v.says}: ${success(v.result)}.`],
-    ...rows.slice(1).filter((r) => r.shown).map((r): Line => [`${v.says}, ${r.sentence[0]!.toLowerCase()}${r.sentence.slice(1)} would be ${r.values[i + 1]} instead of ${r.values[0]}.`, r.about]),
+    ...rows.slice(1).filter((r) => r.shown).flatMap((r): Line[] => {
+      const [now, then] = [r.values[0]!, r.values[i + 1]!];
+      const sentence = `${r.sentence[0]!.toLowerCase()}${r.sentence.slice(1)}`;
+      const id = r.about[0];
+      // M34: a part only one side has. "cache1's load would be — instead of —" made the model look for cache1 on the pad.
+      if (now === GONE && then === GONE) return [];
+      if (now === GONE) return [[`${v.says}, ${sentence} would be ${then} (${id} is the part this version adds; it isn't on the pad).`, r.about]];
+      if (then === GONE) return [[`${v.says} there would be no ${id} (${sentence} is ${now} now).`, r.about]];
+      return [[`${v.says}, ${sentence} would be ${then} instead of ${now}.`, r.about]];
+    }),
   ]);
   return {
     ...tell(lines, base.model),
@@ -212,7 +223,7 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
   for (const id of primaryDown) if (byId.get(id)!.type !== "sql") return fail(`${id} isn't a SQL database, so it has no primary.`);
   for (const { id, count } of instances) {
     const params = byId.get(id)!.params;
-    if (!("instances" in params)) return fail(`${id} has no instances to change.`);
+    if (!("instances" in params)) return fail(`${id} has no instances to change. what_if can't change replicas or sizes, or add or remove a part: say the engine hasn't tested that, unless its figures were given above.`);
     if (params.instances === count) return fail(`${id} already has ${count}. Test a different number, or say you can't test this change.`);
   }
   if (users === model.settings.totalUsers) return fail(`the design already has ${num(users)} users. Test a different number.`);

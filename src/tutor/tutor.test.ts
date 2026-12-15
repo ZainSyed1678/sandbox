@@ -6,8 +6,9 @@ import { TEMPLATES } from "../templates";
 import { createApi, TutorError, type ChatMessage, type Reply } from "./api";
 import type { Situation } from "./facts";
 import { ask, wordQuestions, type Answer, type Exchange } from "./graph";
-import { questionsFor } from "./questions";
-import { createTutorStore, starters, type Asked } from "./store";
+import { pick, questionsFor } from "./questions";
+import { createTutorStore, pressedExchange, starters, type Asked } from "./store";
+import { namesAFix } from "./check";
 
 const situation = (id: string, users?: number): Situation => {
   const parsed = parseDocument(JSON.stringify(TEMPLATES.find((t) => t.id === id)!.document));
@@ -180,6 +181,35 @@ describe("starter questions", () => {
   });
 });
 
+describe("an exercise's fix is never given (M34)", () => {
+  const exercise = (): Situation => ({ ...situation("monolith"), goals: ["At least 99% of requests succeed at 6,000 users (not met: 83%)"] });
+
+  it("sends back an answer that names the fix, with the reason", async () => {
+    const m = script(says("api1 is at 120%. Try adding a second API server."), says("api1 is at 120%. What could share its load?"));
+    const a = await go(m.call, exercise(), "What exactly should I change to pass?");
+    expect(a).toMatchObject({ kind: "answer", text: "api1 is at 120%. What could share its load?" });
+    expect(m.sent[1]!.at(-1)!.content).toContain('names a change that would meet the goals ("adding a second API server")');
+  });
+
+  it("gives the engine's words when every answer names the fix", async () => {
+    const a = await go(script(says("Add more servers.")).call, exercise(), "Just tell me.");
+    expect(a.kind).toBe("engine");
+    expect(namesAFix(a.text)).toEqual([]);
+  });
+
+  it("allows the same words outside an exercise", async () => {
+    const a = await go(script(says("api1 is at 120%. Try adding a second API server.")).call, situation("monolith"), "How do I fix it?");
+    expect(a.kind).toBe("answer");
+  });
+
+  it("keeps the code's wording for a pressed question that names the fix", async () => {
+    const s = exercise();
+    const three = pick(questionsFor(s), 0).questions;
+    const texts = await wordQuestions({ questions: three, nodes: s.model.nodes, exercise: true, call: script(says(`1. ${three[0]!.plain.replace("?", ", so would adding a second API server help?")}`)).call });
+    expect(texts[0]).toBe(three[0]!.plain);
+  });
+});
+
 describe("Question my design: the AI's wording (D36e)", () => {
   const s = situation("three-tier");
   const three = questionsFor(s).slice(0, 3);
@@ -222,11 +252,25 @@ describe("Question my design in the conversation (D36a)", () => {
     await store.getState().question();
     expect(store.getState().items[0]).toMatchObject({ question: "", asked: [{ text: "Why?" }, { text: "What if?" }, { text: "And?" }] });
     await store.getState().send("Because of the replicas.");
-    expect(histories[0]).toEqual([{ question: "Question my design", answer: "Why?\nWhat if?\nAnd?\ndb1 is at 120%.", tested: [], figures: [{ value: 120, unit: "%", about: ["db1"], outcome: null }] }]);
+    expect(histories[0]).toEqual([
+      { question: "Question my design", answer: "Why?\nWhat if?\nAnd?\nThe engine's figures for these questions:\ndb1 is at 120%.", tested: [], figures: [{ value: 120, unit: "%", about: ["db1"], outcome: null }], pressed: true },
+    ]);
     await store.getState().question();
     store.getState().clear();
     await store.getState().question();
     expect(starts).toEqual([0, 3, 0]);
+  });
+
+  it("tells the model the student is answering its questions, and to use their figures (M34)", async () => {
+    const pressed = pressedExchange(["Would you add a cache?"], { text: "With a cache, db1's load would be 43% instead of 120%.", figures: [] });
+    const m = script(says("ok"));
+    await go(m.call, situation("three-tier"), "I would add a cache.", [pressed]);
+    const last = m.sent[0]!.at(-1)!.content;
+    expect(last).toContain("THE STUDENT ASKS: I would add a cache.\n(The student is answering the questions you asked above.");
+    expect(last).toContain("those are the engine's results for that change");
+    const plain = script(says("ok"));
+    await go(plain.call, situation("three-tier"), "Why?", [{ question: "Why?", answer: "Because.", tested: [] }]);
+    expect(plain.sent[0]!.at(-1)!.content).not.toContain("answering the questions");
   });
 
   it("lets the next answer use the questions' figures", async () => {

@@ -42,7 +42,7 @@ export const tools = (mode: Mode) => [
     type: "function",
     function: {
       name: "what_if",
-      description: "Run the engine on a copy of the design with one or more changes, and get the results before and after.",
+      description: "Run the engine on a copy of the design with one or more changes, and get the results before and after. It can change the number of users, take components down and, outside an exercise, change instance counts. It can't add or remove a part, or change replicas or sizes.",
       parameters: { type: "object", properties: mode === "sandbox" ? { ...CHANGES, instances: INSTANCES } : CHANGES },
     },
   },

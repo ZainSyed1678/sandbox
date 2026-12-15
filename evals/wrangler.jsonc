@@ -1,0 +1,8 @@
+// D37d: the eval Worker. Local only: run it with `npx wrangler dev --config evals/wrangler.jsonc --var EVAL_MODEL:glm`.
+// Never deploy it: it has no daily limit and no bot check.
+{
+  "name": "sandbox-eval",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-08",
+  "ai": { "binding": "AI", "remote": true }
+}

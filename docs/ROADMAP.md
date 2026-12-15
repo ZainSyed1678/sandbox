@@ -189,10 +189,9 @@ Each milestone's decision is recorded in DECISIONS.md at its start, numbered fro
   - Code chooses what to ask about; the AI only words the question. Two kinds: weak parts (near capacity, single points of failure, review findings) and other styles (SQL or NoSQL, direct call or queue, cache or read replicas).
   - Up to 3 questions, only when the student clicks the button. For another style, both versions' engine numbers can be shown side by side.
   - Accept: a firing and a non-firing test for every rule, hand-calculated; checked in the browser.
-- **M34:** Evals and monitoring.
+- **M34:** Evals. Done 2026-12-15 (D37); GLM-4.7-Flash kept.
   - About 50 fixed questions with known answers, run on demand and before an AI release (they use the same daily quota as users).
   - Targets: design numbers match the engine 100%; names the right bottleneck or failure at least 90%; gives away a scenario's solution never.
-  - Anonymous totals as listed above.
   - Accept: one command prints the scores; GLM-4.7-Flash and Granite compared and the model chosen from the result.
 
 ## Phase 9: Fine-tuned explainer
@@ -252,5 +251,6 @@ Approved by the user (2026-12-15). Phases 8–12 keep their order; after them th
   - Accept: one command prints both models' scores; the decision written up.
 
 ## Later
+- Monitoring, moved out of M34 by the user (2026-12-15) to get to the AI work sooner: anonymous totals (errors, response time, quota used) and Helpful / Not helpful votes, as designed in D37f. Not built; until then nothing is kept at all.
 - Free only (user decision): multi-region (geography, latency between regions, region failure), deferred at the Phase 7 plan. Accounts and cloud saves only if a free option is chosen then; the app already saves in the browser and shares by link.
 - CI/CD, object-oriented LLD, and making the repo public (first settle the rights to the tour character and the stone sound; this also matters for the live site).

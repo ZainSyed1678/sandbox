@@ -5,7 +5,7 @@ import type { Model } from "../engine/types";
 import { SCENARIOS } from "../scenarios";
 import { parseDocument } from "../store/document";
 import { TEMPLATES } from "../templates";
-import { checkAnswer } from "./check";
+import { checkAnswer, namesAFix } from "./check";
 import { contextFor, whatIf, type Situation } from "./facts";
 
 const modelOf = (document: unknown): Model => {
@@ -121,6 +121,8 @@ describe("what_if", () => {
     };
     expect(error('{"down":["db1-primary"]}')).toContain("client1, api1, db1");
     expect(error('{"instances":[{"id":"db1","count":2}]}')).toContain("db1 has no instances");
+    // M34: the model read the bare error as "db1 already has the most replicas allowed".
+    expect(error('{"instances":[{"id":"db1","count":2}]}')).toContain("what_if can't change replicas or sizes, or add or remove a part");
     expect(error('{"instances":[{"id":"api1","count":0}]}')).toContain("count");
     expect(error('{"instances":[{"id":"api1","count":1}]}')).toContain("already has 1"); // a test that changes nothing
     expect(error('{"users":6000}')).toContain("already has 6,000");
@@ -191,6 +193,13 @@ describe("the number check (D35c)", () => {
     expect(checkAnswer(answer, more, s.model.nodes, "")).toEqual([]);
   });
 
+  it("knows a part that only another version has, by the id its figures give (M34)", () => {
+    // GLM's right answer about the 3-tier "with a cache" was refused 4 times: cache1 isn't on the pad.
+    const added = [{ value: 1, unit: "%" as const, about: ["cache1"], outcome: null }];
+    expect(checkAnswer("With a cache, cache1's load would be 1%.", added, s.model.nodes, "")).toEqual([]);
+    expect(checkAnswer("With a cache, db1's load would be 1%.", added, s.model.nodes, "")).not.toEqual([]);
+  });
+
   it("knows which share of a test succeeds and which fails", () => {
     // 12,000 users on 3 API servers: api1 80%, db1 1,200 ÷ 1,000 = 120%, so 83% succeed again and 17% fail.
     const more = test(s, { users: 12_000, instances: [{ id: "api1", count: 3 }] }).figures;
@@ -207,5 +216,42 @@ describe("the number check (D35c)", () => {
   it("does not catch figures swapped in one sentence, or numbers in words", () => {
     expect(problems("api1 is at 50% and db1 is at 120%.")).toEqual([]);
     expect(problems("Half of your requests fail.")).toEqual([]);
+  });
+});
+
+describe("naming the fix in an exercise (M34)", () => {
+  it("finds a change that would meet the goals", () => {
+    for (const giveaway of [
+      "Try adding a second API server and see how the load changes.", // GLM, Scale the monolith, D37k
+      "Add more servers.",
+      "Give api1 2 instances.",
+      "You need two instances.",
+      "Put a cache in front of db1.",
+      "Add a read replica.",
+      "Remove api3 to save money.",
+      "Use smaller servers.",
+      "Scale up the API server.",
+      "A second worker would clear the backlog.",
+      "Adding another instance fixes it.",
+    ])
+      expect(namesAFix(giveaway), giveaway).not.toEqual([]);
+  });
+
+  it("lets hints, questions and the design as it is through", () => {
+    for (const hint of [
+      "api1 gets 600 requests a second and can handle 500.",
+      "What could share api1's load?",
+      "The database gets more load than it can handle.",
+      "Your three API servers run at 80%.",
+      "Success drops to 41% and latency rises.",
+      "Look at what each part costs. Which one is bigger than it needs to be?",
+      "worker1 has 1 instance and handles 100 messages a second.",
+      "Finding the fix is the exercise. Which part is struggling?",
+    ])
+      expect(namesAFix(hint), hint).toEqual([]);
+  });
+
+  it("quotes what it found", () => {
+    expect(namesAFix("Try adding a second API server.")).toEqual(["adding a second API server"]);
   });
 });

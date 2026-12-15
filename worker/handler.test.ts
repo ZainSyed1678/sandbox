@@ -169,6 +169,8 @@ describe("the model call", () => {
     expect(free!.messages[0]!.content).not.toContain("hints only");
     expect(JSON.stringify(free!.tools)).toContain("instances");
     expect(JSON.stringify(exercise!.tools)).not.toContain("instances");
+    // M34: the model kept asking what_if for changes it can't make (a cache, a replica, a direct call).
+    expect(JSON.stringify(free!.tools)).toContain("It can't add or remove a part, or change replicas or sizes.");
     expect((await chat(deps, [ask], { mode: "admin" })).status).toBe(400);
   });
 

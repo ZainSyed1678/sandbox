@@ -39,6 +39,15 @@ export interface TutorState {
 type Asker = (q: { question: string; history: Exchange[]; signal: AbortSignal }) => Promise<Answer>;
 type Questioner = (q: { start: number; signal: AbortSignal }) => Promise<Asked>;
 
+/** D36a, j: a press of Question my design as one turn of the conversation, with the figures behind its questions. */
+export const pressedExchange = (texts: string[], told: Told): Exchange => ({
+  question: "Question my design",
+  answer: [...texts, "The engine's figures for these questions:", told.text].join("\n"),
+  tested: [],
+  figures: told.figures,
+  pressed: true,
+});
+
 export function createTutorStore(asker: Asker, questioner?: Questioner) {
   let current: AbortController | null = null;
   let nextId = 1;
@@ -52,7 +61,7 @@ export function createTutorStore(asker: Asker, questioner?: Questioner) {
       const mine = new AbortController();
       current = mine;
       const history = get().items.flatMap((i): Exchange[] => {
-        if (i.asked && i.told) return [{ question: "Question my design", answer: [...i.asked.map((a) => a.text), i.told.text].join("\n"), tested: [], figures: i.told.figures }];
+        if (i.asked && i.told) return [pressedExchange(i.asked.map((a) => a.text), i.told)];
         return i.answer ? [{ question: i.question, answer: i.answer.text, tested: i.answer.comparisons.map((c) => c.title) }] : [];
       });
       set((s) => ({ busy: true, items: [...s.items, { id, question, answer: null, error: null }] }));

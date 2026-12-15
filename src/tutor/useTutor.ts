@@ -33,7 +33,7 @@ export const tutorStore = createTutorStore(
     const { questions, next } = pick(questionsFor(now), start);
     if (!questions.length) return { shown: [{ text: "There is nothing to ask about yet. Finish the design so the engine has results, then ask again." }], next, told: { text: "", figures: [] } };
     const { wordQuestions } = await import("./graph");
-    const texts = await wordQuestions({ questions, nodes: now.model.nodes, signal, call: (messages, s) => api(messages, now.goals ? "scenario" : "sandbox", s) });
+    const texts = await wordQuestions({ questions, nodes: now.model.nodes, signal, exercise: Boolean(now.goals), call: (messages, s) => api(messages, now.goals ? "scenario" : "sandbox", s) });
     return {
       shown: questions.map((q, i) => ({ text: texts[i]!, ...(q.comparison ? { comparison: q.comparison } : {}), ...(q.note ? { note: q.note } : {}) })),
       next,

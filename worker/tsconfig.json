@@ -6,6 +6,6 @@
     "incremental": false,
     "plugins": []
   },
-  "include": ["."],
+  "include": [".", "../evals/worker.ts"],
   "exclude": ["*.test.ts"]
 }
