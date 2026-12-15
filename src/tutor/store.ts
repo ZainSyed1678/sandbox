@@ -3,26 +3,46 @@ import { createStore } from "zustand/vanilla";
 import { num, TARGET } from "../components/describe";
 import type { Model, Result } from "../engine/types";
 import { TutorError, type TutorCode } from "./api";
+import type { Comparison, Told } from "./facts";
 import type { Answer, Exchange } from "./graph";
 
+/** A question the tutor put to the student (D36). */
+export interface Shown {
+  text: string;
+  comparison?: Comparison;
+  note?: string;
+}
+/** One press of Question my design: what to show, where the next press starts, and the figures the questions used. */
+export interface Asked {
+  shown: Shown[];
+  next: number;
+  told: Told;
+}
 export interface Item {
   id: number;
+  /** Empty for the tutor's own questions. */
   question: string;
   answer: Answer | null;
   error: TutorCode | null;
+  asked?: Shown[];
+  told?: Told;
 }
 export interface TutorState {
   items: Item[];
   busy: boolean;
   send: (question: string) => Promise<void>;
+  /** D36: Question my design, the next 3. */
+  question: () => Promise<void>;
   stop: () => void;
   clear: () => void;
 }
 type Asker = (q: { question: string; history: Exchange[]; signal: AbortSignal }) => Promise<Answer>;
+type Questioner = (q: { start: number; signal: AbortSignal }) => Promise<Asked>;
 
-export function createTutorStore(asker: Asker) {
+export function createTutorStore(asker: Asker, questioner?: Questioner) {
   let current: AbortController | null = null;
   let nextId = 1;
+  let nextQuestion = 0;
   return createStore<TutorState>()((set, get) => ({
     items: [],
     busy: false,
@@ -31,9 +51,10 @@ export function createTutorStore(asker: Asker) {
       const id = nextId++;
       const mine = new AbortController();
       current = mine;
-      const history = get().items.flatMap((i): Exchange[] =>
-        i.answer ? [{ question: i.question, answer: i.answer.text, tested: i.answer.comparisons.map((c) => c.title) }] : [],
-      );
+      const history = get().items.flatMap((i): Exchange[] => {
+        if (i.asked && i.told) return [{ question: "Question my design", answer: [...i.asked.map((a) => a.text), i.told.text].join("\n"), tested: [], figures: i.told.figures }];
+        return i.answer ? [{ question: i.question, answer: i.answer.text, tested: i.answer.comparisons.map((c) => c.title) }] : [];
+      });
       set((s) => ({ busy: true, items: [...s.items, { id, question, answer: null, error: null }] }));
       const settle = (patch: Partial<Item>) => {
         if (current !== mine) return; // stopped or cleared meanwhile
@@ -46,6 +67,24 @@ export function createTutorStore(asker: Asker) {
         settle({ error: e instanceof TutorError ? e.code : "AI_UNAVAILABLE" });
       }
     },
+    question: async () => {
+      if (get().busy || !questioner) return;
+      const id = nextId++;
+      const mine = new AbortController();
+      current = mine;
+      set((s) => ({ busy: true, items: [...s.items, { id, question: "", answer: null, error: null }] }));
+      try {
+        const asked = await questioner({ start: nextQuestion, signal: mine.signal });
+        if (current !== mine) return; // stopped or cleared meanwhile
+        current = null;
+        nextQuestion = asked.next;
+        set((s) => ({ busy: false, items: s.items.map((i) => (i.id === id ? { ...i, asked: asked.shown, told: asked.told } : i)) }));
+      } catch {
+        if (current !== mine) return;
+        current = null;
+        set((s) => ({ busy: false, items: s.items.map((i) => (i.id === id ? { ...i, error: "AI_UNAVAILABLE" } : i)) }));
+      }
+    },
     stop: () => {
       if (!current) return;
       current.abort();
@@ -55,6 +94,7 @@ export function createTutorStore(asker: Asker) {
     clear: () => {
       current?.abort();
       current = null;
+      nextQuestion = 0;
       set({ items: [], busy: false });
     },
   }));

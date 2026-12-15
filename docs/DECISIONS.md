@@ -1445,3 +1445,81 @@ Found by asking GLM questions in the browser (2026-12-15), each fixed with a tes
 - The wording for a fourth failed answer labels its figures "Your design as it is now" when a test ran too.
 
 **Still open, for the M34 evals:** in a scenario the tutor names no numbers, but it can still name the kind of change that helps ("add more API servers"). `what_if` can't try a different size or a new part, so answers about those are the model's own words, without a test. D34d's 60 calls a day is about 30 to 50 questions.
+
+## D36 — Question my design
+
+**Status:** Accepted (M33), 2026-12-15, and built; (j) lists what real use changed. Builds on D26 (review) and D35 (tutor).
+
+### (a) What it is
+- A button in the Tutor tab, **Question my design**. Pressed, the tutor puts up to 3 questions about the design in the chat. The student answers in the chat as usual, and D35 answers them.
+- **Code chooses every question and works out every figure in it; the AI only words it.** Nothing is asked unless the student presses the button.
+- Pressed again (**Ask me something else**), it gives the next 3 from the same list, starting over at the end.
+
+### (b) Weak parts
+Each is a question with its figures. Order: capacity, then single points of failure by id, then review findings in D26 order.
+
+| Rule | Fires when | Figures (all from the engine) | Wording if the AI's fails |
+|---|---|---|---|
+| `OVERLOADED` | the busiest part is over 100% | its load, the share of requests that fail | "{id} is at {load}, so {fail} of requests fail. What is sending it more than it can handle?" A worker behind a queue fails no one (D15b), so instead: "{id} is at {load}, so its backlog grows by {backlog} messages a second. What happens to that work?" |
+| `NEAR_CAPACITY` | the busiest part is from 70% (D10d's target) to 100% | its load; the users at which it reaches 100% = users ÷ load | "{id} is at {load}. At {users} users it reaches 100%. What would you change before then?" |
+| `SPOF` | each single point of failure (D18) | the share that succeeds now and with that part down (`what_if`) | "If {part} fails, {after} of requests succeed instead of {now}. What would keep them working?" |
+| `REVIEW` | each D26 finding | none | "{title} ({ids}). What could go wrong with that?" |
+
+Only the busiest part is asked about for capacity (ties by ascending id); the others show in Results.
+
+### (c) Other styles
+Code builds the other version of the design, runs the engine on it, and shows both side by side under the question (the D35 table, with columns **Now** and **Instead**). The pad never changes. Each has a fixed note on what the numbers don't show, reviewed here, because the engine can't check those claims.
+
+| Rule | Fires when | The other version |
+|---|---|---|
+| `CACHE_OR_REPLICA` | a SQL database's reads are served at 70% or more (its replica pool, or its primary with no replicas) and no cache is in front of it | two columns, not one: one more read replica, and a cache-aside cache (M, hit rate 0.8) on every read edge into it, as in the Read-heavy template |
+| `QUEUE_OR_DIRECT` | a queue with exactly one publisher and one consumer, a worker | the publisher calls the worker directly, with the publish edge's ratio and classes |
+| `DIRECT_OR_QUEUE` | a worker called directly (D26's `WORKER_WITHOUT_QUEUE`) | a queue (M) between each caller and the worker |
+| `SQL_OR_NOSQL` | each SQL database | a NoSQL store of the same size, with 1 + replicas instances |
+
+Order: as listed, then by ascending id.
+
+**What the numbers don't show** (shown under the table, written in code, not by the AI):
+- **Cache or replica:** a cache can return old data until it expires and needs code to fill it. A replica is the same data a moment behind, needs no code change, but costs a whole database.
+- **Queue or direct call:** with a queue the caller answers before the work is done, so results arrive later, and a spike becomes a backlog instead of failures. A direct call is simpler and the work is done when the caller answers, but a slow worker now fails users.
+- **SQL or NoSQL:** NoSQL has no joins and usually no transactions across rows: tables are designed around the questions the app asks. The engine doesn't model NoSQL's own copies, so it shows none of their cost or delay.
+
+### (d) Choosing 3
+Two lists, weak parts (b) and other styles (c), each in its own order. A press takes the next weak part, the next other style, then the next weak part; if one list is used up, the other fills in. "Next" continues where the last press stopped.
+
+### (e) The AI's part
+- One model call per press: the 3 questions with their figures as sentences (D34g), and "Write each as one short question for the student, one per line, using these numbers only."
+- Each line goes through D35's number check against its own figures, must keep every number of the code's wording, and must end with a question mark. A line that fails, or is missing, uses the wording in (b) or (c). No second call.
+- If the tutor can't answer (quota, limit, not switched on), all 3 use the code's wording, so the button always works.
+- Their figures join that conversation's facts, so the student's answer and D35's reply can use them.
+
+### (f) Inside a scenario
+Weak parts only. Other styles could hand the student the solution (Too many readers is solved by a cache), so (c) is off.
+
+### (g) Golden numbers (hand-calculated from D25c, D15, D16, D18, D20)
+- **Monolith, 6,000:** `OVERLOADED` api1, 120%, 17% fail. `SPOF` api1: 0% instead of 83%. `SQL_OR_NOSQL` db1: 500 ÷ 4,000 ⇒ 12% (12.5% floored, as Results shows it) instead of 50%; $300 ⇒ $260 (−200 + 160); success stays 83%. `CACHE_OR_REPLICA` does not fire (db1 at 50%).
+- **3-tier, 12,000:** `OVERLOADED` db1, 120%, 14% fail (13/15 succeed, shown 86%). `CACHE_OR_REPLICA` db1:
+  - one more replica: (960 + 2 × 240) ÷ 2,000 = 72%, 100% succeed, $945 (+200);
+  - a cache: 960 × 0.2 + 240 = 432 ÷ 1,000 ⇒ 43%, 100% succeed, $825 (+80).
+  `SPOF` db1's primary: 80% instead of 86% (writes 0%, reads 100%). `SQL_OR_NOSQL` db1: 1,200 ÷ (2 × 4,000) = 15%, 100% succeed, $745 ⇒ $665 (−400 + 320).
+  First press: db1 overloaded, cache or replica, db1's primary. Second press: dns1, nosql, lb1 (`SPOF`), then on to the review finding.
+- **Read-heavy, 12,000:** `NEAR_CAPACITY` api1 (api1–api3 tie at 80%): 12,000 ÷ 0.8 = 15,000 users. No `OVERLOADED`, no `REVIEW`.
+- **Async, 6,000:** `NEAR_CAPACITY` is not asked: worker1 is the busiest, at 120%, so `OVERLOADED` worker1. No request fails (consume is async, D15b), so it uses the backlog wording: 120 − 100 = 20 messages a second. `QUEUE_OR_DIRECT` queue1: worker1 called directly drops 20 of 120 writes, so writes 5/6 ⇒ 83%, all requests (480 + 100) ÷ 600 = 29/30 ⇒ 96% (floored), $560 ⇒ $500. `DIRECT_OR_QUEUE` on that direct version gives Async's own figures back.
+
+### (h) Code
+`src/tutor/questions.ts`: the rules, the other versions and the choice of 3 (pure, no AI). A comparison of two designs is taken out of D35's `what_if` and shared. The model call and the fallback wording go in `graph.ts`; the button in `Tutor.tsx`. The engine is untouched.
+
+### (i) Tests (written first; figures from (g))
+- Every rule fires on the design named in (g) with those figures, and does not fire on one where it shouldn't: Read-heavy for `OVERLOADED` and `REVIEW`, Monolith for `CACHE_OR_REPLICA` and `QUEUE_OR_DIRECT`, Async for `DIRECT_OR_QUEUE`, a design with no single point of failure, a design with no SQL database.
+- The choice of 3 for the Monolith and the 3-tier, the second press, and the wrap to the start.
+- No other version changes the design on the pad.
+- In a scenario, no question from (c).
+- With a fake model: good lines are used; a line with a wrong number, a missing line, or a model error each falls back to the code's wording; one call per press.
+
+### (j) Changed after trying it on the real model
+Found by pressing the button on GLM in the browser (2026-12-15), each fixed with a test first:
+- **The AI's wording must keep the code's numbers.** It reworded "db1 is at 120%, so 14% of requests fail. What is sending it more than it can handle?" as "What is sending more requests to db1 than it can handle?", every time. The figures are what teaches, so a line that drops one now uses the code's wording.
+- **`what_if` refuses a test that changes nothing** (amends D35b): asked "would a direct call be simpler?", the model ran "api1 with 2 instances instead of 2". It now gets an error and says it can't test that change.
+- A part that isn't in a version shows "—" in the table, not "none", which read as no load.
+
+**Still open, for the M34 evals:** after the direct-call table was shown, the tutor said it couldn't test a direct call rather than using that table. Once, a correct student reply to a question fell back to the engine's own words; it didn't happen again in a repeat.

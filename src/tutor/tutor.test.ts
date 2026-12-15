@@ -5,8 +5,9 @@ import { parseDocument } from "../store/document";
 import { TEMPLATES } from "../templates";
 import { createApi, TutorError, type ChatMessage, type Reply } from "./api";
 import type { Situation } from "./facts";
-import { ask, type Answer, type Exchange } from "./graph";
-import { createTutorStore, starters } from "./store";
+import { ask, wordQuestions, type Answer, type Exchange } from "./graph";
+import { questionsFor } from "./questions";
+import { createTutorStore, starters, type Asked } from "./store";
 
 const situation = (id: string, users?: number): Situation => {
   const parsed = parseDocument(JSON.stringify(TEMPLATES.find((t) => t.id === id)!.document));
@@ -58,7 +59,7 @@ describe("graph", () => {
     expect(loops.sent).toHaveLength(4);
     expect(a.kind).toBe("engine");
     expect(a.text).toContain("Your design as it is now: 17% of requests fail");
-    expect(a.comparisons[0]!.rows).toContainEqual({ name: "api1 load", before: "120%", after: "240%" });
+    expect(a.comparisons[0]!.rows).toContainEqual({ name: "api1 load", values: ["120%", "240%"] });
   });
 
   it("keeps the last 3 exchanges, as text only", async () => {
@@ -134,7 +135,7 @@ describe("conversation", () => {
 
   it("remembers which tests an answer was about, for \"and if I also…\"", async () => {
     const histories: unknown[] = [];
-    const store = createTutorStore(async ({ history }) => (histories.push(history), { ...answer("ok"), comparisons: [{ title: "12,000 users instead of 6,000", rows: [] }] }));
+    const store = createTutorStore(async ({ history }) => (histories.push(history), { ...answer("ok"), comparisons: [{ title: "12,000 users instead of 6,000", columns: [], rows: [] }] }));
     await store.getState().send("one");
     await store.getState().send("two");
     expect(histories[1]).toEqual([{ question: "one", answer: "ok", tested: ["12,000 users instead of 6,000"] }]);
@@ -176,5 +177,61 @@ describe("starter questions", () => {
     expect(of(situation("read-heavy"))[0]).toBe("Which part breaks first as I grow?");
     const m = situation("monolith").model;
     expect(of({ model: { ...m, edges: [] }, result: analyze({ ...m, edges: [] }) })).toEqual(["What is missing from my design?"]);
+  });
+});
+
+describe("Question my design: the AI's wording (D36e)", () => {
+  const s = situation("three-tier");
+  const three = questionsFor(s).slice(0, 3);
+  const word = (call: (m: ChatMessage[]) => Promise<Reply>) => wordQuestions({ questions: three, nodes: s.model.nodes, call });
+
+  it("uses lines that pass the number check, and the code's wording for the rest, in one call", async () => {
+    const m = script(says("1. db1 is at 120% and 14% of requests fail: what sends it more than it can take?\n2. db1 is at 50%, so is a cache worth it?"));
+    expect(await word(m.call)).toEqual(["db1 is at 120% and 14% of requests fail: what sends it more than it can take?", three[1]!.plain, three[2]!.plain]);
+    expect(m.sent).toHaveLength(1);
+    expect(m.sent[0]!.at(-1)!.content).toContain("Question my design");
+    expect(m.sent[0]!.at(-1)!.content).toContain("With a cache: 100% of requests succeed");
+  });
+
+  it("uses the code's wording for a line that isn't a question, a tool call or an error", async () => {
+    expect(await word(script(says("1. db1 is at 120%.")).call)).toEqual(three.map((q) => q.plain));
+    // The code's numbers are what teaches: a line that drops one isn't used.
+    expect((await word(script(says("1. What is sending db1 more requests than it can handle?")).call))[0]).toBe(three[0]!.plain);
+    expect(await word(script(calls('{"users":1}')).call)).toEqual(three.map((q) => q.plain));
+    expect(await word(() => Promise.reject(new TutorError("QUOTA_USED")))).toEqual(three.map((q) => q.plain));
+  });
+
+  it("stops when cancelled", async () => {
+    const stop = new AbortController();
+    const hangs = wordQuestions({ questions: three, nodes: s.model.nodes, call: () => new Promise(() => {}), signal: stop.signal });
+    stop.abort();
+    await expect(hangs).rejects.toThrow();
+  });
+});
+
+describe("Question my design in the conversation (D36a)", () => {
+  const asked = (texts: string[], next: number): Asked => ({ shown: texts.map((text) => ({ text })), next, told: { text: "db1 is at 120%.", figures: [{ value: 120, unit: "%", about: ["db1"], outcome: null }] } });
+
+  it("puts the questions in the chat, moves on 3 each press, and starts over after a clear", async () => {
+    const starts: number[] = [];
+    const histories: unknown[] = [];
+    const store = createTutorStore(
+      async ({ history }) => (histories.push(history), { kind: "answer", text: "ok", comparisons: [] }),
+      async ({ start }) => (starts.push(start), asked(["Why?", "What if?", "And?"], start + 3)),
+    );
+    await store.getState().question();
+    expect(store.getState().items[0]).toMatchObject({ question: "", asked: [{ text: "Why?" }, { text: "What if?" }, { text: "And?" }] });
+    await store.getState().send("Because of the replicas.");
+    expect(histories[0]).toEqual([{ question: "Question my design", answer: "Why?\nWhat if?\nAnd?\ndb1 is at 120%.", tested: [], figures: [{ value: 120, unit: "%", about: ["db1"], outcome: null }] }]);
+    await store.getState().question();
+    store.getState().clear();
+    await store.getState().question();
+    expect(starts).toEqual([0, 3, 0]);
+  });
+
+  it("lets the next answer use the questions' figures", async () => {
+    const m = script(says("db1 is at 120%."));
+    const a = await go(m.call, situation("monolith"), "Why?", [{ question: "Question my design", answer: "Why?", tested: [], figures: [{ value: 120, unit: "%", about: ["db1"], outcome: null }] }]);
+    expect(a.kind).toBe("answer"); // in the Monolith db1 is at 50%; 120% for db1 comes only from the question
   });
 });

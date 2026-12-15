@@ -1074,4 +1074,13 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 
 ## Roadmap: Phase 13 added
 - The user wants the fine-tuned model to help build designs, improve them and explain their pros and setbacks, and the AI to draft the low-level design. Their choice: keep Phases 8–12 as planned, then focus on these.
-- Added as Phase 13 (M46–M49) in ROADMAP.md, waiting for the user's approval. No code.
+- Added as Phase 13 (M46–M49) in ROADMAP.md and approved by the user on 2026-12-15. No code.
+
+## M33: Question my design
+- D36 accepted and built. The Tutor tab has a **Question my design** button (then **Ask me something else**): 3 questions a press, chosen and worked out by code in `src/tutor/questions.ts`, reworded by the AI in one call, with the engine's side-by-side table and a fixed note for other ways to build it.
+- D35's before/after table became one table for any number of versions, so `what_if` and the other styles share it.
+- Tests written first: 12 for the rules and the choice of 3 (every D36g figure), 5 for the AI's wording and the conversation, and checks for a no-op `what_if` added to an existing test. 614 tests pass; typecheck clean; engine untouched.
+- Tried in the browser with the real model on the four templates and Too many readers: 3 problems found and fixed, in D36j. After the fixes, 5 presses and 1 answer took 6 calls with no errors, and every question kept its numbers.
+- The Question my design placeholder is gone from the "later" list.
+- Not verified: the live site, light mode, small screens, screen readers, other browsers.
+- Every golden figure in D36g was checked against the engine with a throwaway test (deleted after). That run showed two rules need limits: a cache-or-replica question is pointless when the database isn't the problem (Monolith: db1 at 50%), and NoSQL looks free of copying costs only because the engine doesn't model them, which the fixed note now says.

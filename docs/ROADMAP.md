@@ -236,7 +236,7 @@ Double-click a component to open its inside view. Object-oriented LLD (class dia
   - Accept: golden tests first; option off ⇒ identical results for every template, scenario and lesson; benchmark ≤ 100 ms; a lesson stop or scenario that teaches it; the tutor can explain it.
 
 ## Phase 13: Fine-tuned design assistant and AI-drafted LLD
-User decision (2026-12-15): Phases 8–12 keep their order; after them the work centres on a much better fine-tuned model and on the AI drafting the low-level design. Phase 9's model stays the narrow explainer; this phase widens it. Every job stays checked by code and the engine. The details below are proposals from the 2026-12-15 discussion, settled when the phase is reached.
+Approved by the user (2026-12-15). Phases 8–12 keep their order; after them the work centres on a much better fine-tuned model and on the AI drafting the low-level design. Phase 9's model stays the narrow explainer; this phase widens it. Every job stays checked by code and the engine. The details below are proposals from the 2026-12-15 discussion, settled when the phase is reached.
 - **M46:** Where the model runs.
   - Measure Cloudflare's hosted fine-tunes (LoRA adapters: which base models, size limits, whether still free) against Phase 9's model in the browser.
   - Accept: a written decision with measurements; nothing trained for it until the user accepts.

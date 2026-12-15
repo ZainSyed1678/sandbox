@@ -37,7 +37,7 @@ export const ID_PREFIX: Record<NodeType, string> = {
 };
 
 /** The lowest free `prefix + n` id. */
-function freeId(prefix: string, ids: string[]): string {
+export function freeId(prefix: string, ids: string[]): string {
   const taken = new Set(ids);
   let n = 1;
   while (taken.has(`${prefix}${n}`)) n++;

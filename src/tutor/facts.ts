@@ -19,10 +19,27 @@ export interface Told {
   text: string;
   figures: Figure[];
 }
-/** The engine's before and after, shown to the student as they are. */
+/** The engine's figures for two or more versions of a design, shown to the student as they are. The first column is the design now. */
 export interface Comparison {
   title: string;
-  rows: { name: string; before: string; after: string }[];
+  columns: string[];
+  rows: { name: string; values: string[] }[];
+}
+/** A design with its results. */
+export interface Version {
+  model: Model;
+  result: AnalysisResult;
+}
+/** One figure across the versions. `shown`: it goes in the table; the success row always does. */
+interface Row {
+  name: string;
+  /** Starts a sentence: "api1's load". */
+  sentence: string;
+  values: string[];
+  /** For "rises" or "falls"; null when not a plain number. */
+  nums: (number | null)[];
+  about: string[];
+  shown: boolean;
 }
 
 /** Keeps the request under D34d's 32 KB for any design. */
@@ -30,8 +47,8 @@ const MAX_PARTS = 40;
 const MAX_LISTED = 15;
 
 /** A sentence, and the components its figures are about (none ⇒ the whole design). */
-type Line = [text: string, about?: string[] | undefined];
-const tell = (lines: Line[], model: Model): Told => {
+export type Line = [text: string, about?: string[] | undefined];
+export const tell = (lines: Line[], model: Model): Told => {
   const ids = model.nodes.map((n) => n.id);
   return { text: lines.map(([text]) => text).join("\n"), figures: lines.flatMap(([text, about = []]) => figuresIn(text, about, ids)) };
 };
@@ -42,13 +59,59 @@ const success = (r: AnalysisResult) => {
   return s === null ? "no requests are made" : `${share(s)} of requests succeed, ${lost(1 - s)} fail`;
 };
 
+const part = (x: number | null) => (x === null ? "n/a" : share(x));
+
+/** D35b, D36c: what differs between the design now and other versions of it. Loads only for parts whose load changed. */
+function differences(base: Version, versions: Version[]): Row[] {
+  const all = [base, ...versions];
+  const rows: Row[] = [];
+  const add = (name: string, sentence: string, values: string[], nums: (number | null)[], about: string[] = [], always = false) => {
+    const changed = values.some((v) => v !== values[0]);
+    rows.push({ name, sentence, values, nums, about, shown: always || changed });
+  };
+  const overall = all.map((v) => v.result.overall);
+  add("Requests that succeed", "The share of requests that succeed", overall.map((o) => part(o.successCombined)), overall.map((o) => o.successCombined), [], true);
+  for (const k of ["reads", "writes"] as const) {
+    const values = overall.map((o) => part(o.success[k]));
+    const repeats = values.every((v, i) => v === rows[0]!.values[i]);
+    if (values.some((v) => v !== values[0]) && !repeats) add(`${k === "reads" ? "Reads" : "Writes"} that succeed`, `The share of ${k} that succeed`, values, overall.map((o) => o.success[k]));
+  }
+  add("Average latency", "Average latency", overall.map(latencyText), overall.map((o) => (o.unreliable ? null : o.latencyCombinedMs)));
+  const costs = all.map((v) => v.result.cost.monthlyUsd);
+  if (costs.some((c) => c !== costs[0])) add("Monthly cost", "The monthly cost", costs.map(usd), costs);
+
+  // Every part busy in some version, busiest first; a part missing from a version shows "—".
+  const peak = new Map<string, number>();
+  for (const v of all) for (const n of busiest(v.model, v.result)) peak.set(n.id, Math.max(peak.get(n.id) ?? -1, v.result.nodes[n.id]!.offeredLoad ?? Infinity));
+  const ids = [...peak.keys()].sort((a, b) => peak.get(b)! - peak.get(a)! || (a < b ? -1 : 1)).slice(0, MAX_PARTS);
+  for (const id of ids) {
+    const at = all.map((v) => ({ node: v.model.nodes.find((n) => n.id === id), res: v.result.nodes[id] }));
+    const values = at.map(({ node, res }) => (node && res ? loadText(node, res) : "—"));
+    if (values.some((v) => v !== values[0])) add(`${id} load`, `${id}'s load`, values, at.map(({ res }) => (res && res.status !== "down" ? res.offeredLoad : null)), [id]);
+  }
+  return rows;
+}
+
+/** D36c: the design now against other versions of it, for the table and for the model. */
+export function compareVersions(base: Version, versions: (Version & { label: string; says: string })[], title: string): Told & { comparison: Comparison } {
+  const rows = differences(base, versions);
+  const lines: Line[] = versions.flatMap((v, i): Line[] => [
+    [`${v.says}: ${success(v.result)}.`],
+    ...rows.slice(1).filter((r) => r.shown).map((r): Line => [`${v.says}, ${r.sentence[0]!.toLowerCase()}${r.sentence.slice(1)} would be ${r.values[i + 1]} instead of ${r.values[0]}.`, r.about]),
+  ]);
+  return {
+    ...tell(lines, base.model),
+    comparison: { title, columns: ["Now", ...versions.map((v) => v.label)], rows: rows.filter((r) => r.shown).map(({ name, values }) => ({ name, values })) },
+  };
+}
+
 /** A SQL node whose primary is down can still serve reads from its replicas (D18a). */
 function loadText(node: ModelNode, res: NodeResult): string {
   if (node.type === "sql" && !node.killed && res.status === "down" && res.pools?.replicas) return `primary down, replicas at ${pct(res.pools.replicas.offeredLoad)}`;
   if (res.status === "down") return "down";
   return pct(res.offeredLoad);
 }
-const busiest = (model: Model, r: AnalysisResult) =>
+export const busiest = (model: Model, r: AnalysisResult) =>
   model.nodes
     .filter((n) => n.type !== "client" && n.type !== "dns" && r.nodes[n.id])
     .sort((a, b) => (r.nodes[b.id]!.offeredLoad ?? Infinity) - (r.nodes[a.id]!.offeredLoad ?? Infinity) || (a.id < b.id ? -1 : 1))
@@ -147,7 +210,12 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
   if (unknown.length) return fail(`no component is called ${unknown.join(", ")}. The ids are ${model.nodes.slice(0, MAX_PARTS).map((n) => n.id).join(", ")}.`);
   for (const id of down) if (byId.get(id)!.type === "client") return fail(`${id} is a client; it can't be taken down.`);
   for (const id of primaryDown) if (byId.get(id)!.type !== "sql") return fail(`${id} isn't a SQL database, so it has no primary.`);
-  for (const { id } of instances) if (!("instances" in byId.get(id)!.params)) return fail(`${id} has no instances to change.`);
+  for (const { id, count } of instances) {
+    const params = byId.get(id)!.params;
+    if (!("instances" in params)) return fail(`${id} has no instances to change.`);
+    if (params.instances === count) return fail(`${id} already has ${count}. Test a different number, or say you can't test this change.`);
+  }
+  if (users === model.settings.totalUsers) return fail(`the design already has ${num(users)} users. Test a different number.`);
 
   const count = new Map(instances.map((i) => [i.id, i.count]));
   const changed: Model = {
@@ -163,14 +231,7 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
   const after = analyze(changed);
   if (after.status !== "ok") return fail((after.status === "invalid" ? after.errors : after.notices).map((e) => e.message).join("; "));
 
-  const rows: Comparison["rows"] = [];
   const lines: Line[] = [];
-  /** Code says which way a figure moved; the model gets it wrong (D34g). `sentence` starts the line: "api1's load". */
-  const compare = (name: string, sentence: string, before: string, then: string, from: number | null, to: number | null, about: string[] = []) => {
-    if (before !== then || rows.length === 0) rows.push({ name, before, after: then }); // success always shows
-    const numeric = from !== null && to !== null && /\d/.test(before) && /\d/.test(then);
-    lines.push([before === then ? `${sentence} stays at ${then}.` : `${sentence} ${numeric ? (to > from ? "rises" : "falls") : "goes"} from ${before} to ${then}.`, about]);
-  };
   const changes: Line[] = [
     ...(users === undefined ? [] : [[`${num(users)} users instead of ${num(model.settings.totalUsers)}`] as Line]),
     ...down.map((id): Line => [`${id} down`, [id]]),
@@ -178,33 +239,27 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
     ...instances.map(({ id, count: c }): Line => [`${id} with ${c} instance${c === 1 ? "" : "s"} instead of ${(byId.get(id)!.params as { instances: number }).instances}`, [id]]),
   ];
 
-  const was = result.overall;
-  const now = after.overall;
-  const part = (x: number | null) => (x === null ? "n/a" : share(x));
-  compare("Requests that succeed", "The share of requests that succeed", part(was.successCombined), part(now.successCombined), was.successCombined, now.successCombined);
-  if (now.successCombined !== null) lines.push([`After the change ${success(after)}.`]);
-  for (const k of ["reads", "writes"] as const) {
-    const title = k === "reads" ? "Reads" : "Writes";
-    const [a, b] = [part(was.success[k]), part(now.success[k])];
-    const repeats = a === part(was.successCombined) && b === part(now.successCombined);
-    if (a !== b && !repeats) compare(`${title} that succeed`, `The share of ${k} that succeed`, part(was.success[k]), part(now.success[k]), was.success[k], now.success[k]);
+  const rows = differences({ model, result }, [{ model: changed, result: after }]);
+  let moved = false;
+  for (const r of rows) {
+    const [before, then] = r.values as [string, string];
+    const [from, to] = r.nums;
+    const numeric = from != null && to != null && /\d/.test(before) && /\d/.test(then);
+    // Code says which way a figure moved; the model gets it wrong (D34g).
+    lines.push([before === then ? `${r.sentence} stays at ${then}.` : `${r.sentence} ${numeric ? (to > from ? "rises" : "falls") : "goes"} from ${before} to ${then}.`, r.about]);
+    if (r === rows[0] && after.overall.successCombined !== null) lines.push([`After the change ${success(after)}.`]);
+    const id = r.about[0];
+    if (id) {
+      moved = true;
+      const node = changed.nodes.find((n) => n.id === id)!;
+      if ((after.nodes[id]!.offeredLoad ?? 0) > 1) lines.push([`${id} is OVERLOADED${handles(node, after.nodes[id]!)}.`, [id]]);
+    }
   }
-  const speed = (o: typeof now) => (o.unreliable ? null : o.latencyCombinedMs);
-  compare("Average latency", "Average latency", latencyText(was), latencyText(now), speed(was), speed(now));
-  if (result.cost.monthlyUsd !== after.cost.monthlyUsd) compare("Monthly cost", "The monthly cost", usd(result.cost.monthlyUsd), usd(after.cost.monthlyUsd), result.cost.monthlyUsd, after.cost.monthlyUsd);
-
-  const moved = busiest(changed, after).filter((n) => loadText(byId.get(n.id)!, result.nodes[n.id]!) !== loadText(n, after.nodes[n.id]!));
-  for (const n of moved) {
-    const [a, b] = [result.nodes[n.id]!, after.nodes[n.id]!];
-    const plain = a.status !== "down" && b.status !== "down";
-    compare(`${n.id} load`, `${n.id}'s load`, loadText(byId.get(n.id)!, a), loadText(n, b), plain ? a.offeredLoad : null, plain ? b.offeredLoad : null, [n.id]);
-    if ((b.offeredLoad ?? 0) > 1) lines.push([`${n.id} is OVERLOADED${handles(n, b)}.`, [n.id]]);
-  }
-  lines.push([moved.length ? "The other components' loads don't change." : "No component's load changes."]);
+  lines.push([moved ? "The other components' loads don't change." : "No component's load changes."]);
   if (down.length + primaryDown.length === 0 && spofs(result) !== spofs(after)) lines.push([`Single points of failure after the change: ${spofs(after)}. Before it: ${spofs(result)}.`]);
   lines.push(...some(after.warnings).map((w): Line => [`Warning after the change: ${w.message}`, w.nodeIds]));
   if (!goals) lines.push(...fixes(changed, after).map(([text, about]): Line => [`After the change. ${text}`, about]));
 
   const told = tell([["TEST RESULT (a copy; the student's pad is unchanged)"], ...changes.map(([text, about]): Line => [`Change: ${text}.`, about]), ...lines], model);
-  return { ok: true, ...told, comparison: { title: `${changes.map(([text]) => text).join(", ")}`, rows } };
+  return { ok: true, ...told, comparison: { title: `${changes.map(([text]) => text).join(", ")}`, columns: ["Before", "After"], rows: rows.filter((r) => r.shown).map(({ name, values }) => ({ name, values })) } };
 }

@@ -3,8 +3,10 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph/web";
 import { headline, verdict } from "../components/describe";
 import type { ChatMessage, Reply } from "./api";
-import { checkAnswer, type Figure } from "./check";
+import { checkAnswer, figuresIn, type Figure } from "./check";
+import type { ModelNode } from "../engine/types";
 import { contextFor, whatIf, type Comparison, type Situation } from "./facts";
+import type { AskedQuestion } from "./questions";
 
 const MAX_CALLS = 4;
 const REMEMBERED = 3;
@@ -20,6 +22,8 @@ export interface Exchange {
   answer: string;
   /** What its tests changed, such as "12,000 users instead of 6,000". */
   tested: string[];
+  /** D36e: figures the tutor gave with its own questions, which the next answers may use. */
+  figures?: Figure[];
 }
 export interface Question {
   situation: Situation;
@@ -76,8 +80,50 @@ export async function ask({ situation, question, history, call, signal }: Questi
   const tested = history.at(-1)?.tested ?? [];
   const reminder = tested.length ? `\n(The student's last test was: ${tested.join("; ")}. Only if this question adds to that test, call what_if with those changes and the new ones together. Otherwise ignore it.)` : "";
   const end = await graph.invoke(
-    { messages: [...remembered, { role: "user", content: `${context.text}\n\nTHE STUDENT ASKS: ${question}${reminder}` }], figures: context.figures, calls: 0, answer: null },
+    {
+      messages: [...remembered, { role: "user", content: `${context.text}\n\nTHE STUDENT ASKS: ${question}${reminder}` }],
+      figures: [...context.figures, ...history.slice(-REMEMBERED).flatMap((h) => h.figures ?? [])],
+      calls: 0,
+      answer: null,
+    },
     signal ? { signal } : {},
   );
   return end.answer!;
+}
+
+/**
+ * D36e: one model call rewords the questions code chose. Each line must pass the number check against its own
+ * question's figures and end with a question mark; anything else, and any failure of the call, uses the code's wording.
+ */
+export async function wordQuestions({ questions, nodes, call, signal }: {
+  questions: AskedQuestion[];
+  nodes: Pick<ModelNode, "id" | "type">[];
+  call: (messages: ChatMessage[], signal?: AbortSignal) => Promise<Reply>;
+  signal?: AbortSignal;
+}): Promise<string[]> {
+  const plain = questions.map((q) => q.plain);
+  const content = [
+    'THE STUDENT PRESSED "Question my design". Reword each question below as one short question for the student, in plain words.',
+    `Write them one per line, numbered 1 to ${questions.length}, and nothing else. Keep each one's meaning and every number in it, and use no number that isn't in its facts.`,
+    ...questions.map((q, i) => `\n${i + 1}. ${q.plain}\nFacts for ${i + 1}:\n${q.facts.text}`),
+  ].join("\n");
+  let reply: Reply;
+  try {
+    const cancelled = new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(new Error("STOPPED")), { once: true }));
+    reply = await Promise.race([call([{ role: "user", content }], signal), cancelled]);
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return plain; // quota, limit, not switched on: the code's wording still works
+  }
+  if (reply.tool_calls?.length) return plain;
+  const lines = new Map<number, string>();
+  for (const m of reply.content.matchAll(/^\s*(\d+)[.)]\s*(.+?)\s*$/gm)) lines.set(Number(m[1]), m[2]!.replace(/[*_`]+/g, ""));
+  const ids = nodes.map((n) => n.id);
+  return questions.map((q, i) => {
+    const line = lines.get(i + 1);
+    // The code's numbers are what teaches, so the AI's wording must keep every one of them.
+    const kept = (text: string) => figuresIn(q.plain, [], ids).every((f) => figuresIn(text, [], ids).some((g) => g.value === f.value && g.unit === f.unit));
+    const ok = line !== undefined && line.length <= 300 && line.endsWith("?") && kept(line) && checkAnswer(line, q.facts.figures, nodes, "").length === 0;
+    return ok ? line : q.plain;
+  });
 }

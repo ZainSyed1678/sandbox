@@ -28,7 +28,6 @@ const ERRORS: Record<TutorCode, string> = {
 
 /** PLACEHOLDERS: planned parts of the tutor, in roadmap order. Remove a row when its milestone ships. */
 const LATER = [
-  { name: "Question my design", what: "The tutor asks you about weak spots and other ways to build it." }, // M33
   { name: "Offline tutor", what: "A small model of our own that runs in your browser." }, // M37
   { name: "Sources", what: "Answers that link to a short note on each idea." }, // M39
 ];
@@ -48,16 +47,20 @@ function Prose({ text }: { text: string }) {
 
 /** D35c: the engine's own before and after, drawn by code, so a slip in the wording can't hide it. */
 function Figures({ comparison }: { comparison: Comparison }) {
+  const versions = comparison.columns[0] === "Now"; // D36c: the design now against other ways to build it
   return (
     <table className="mt-3 w-full border-y border-rule text-[13px]">
-      <caption className="pb-1 text-left text-[12px] text-pencil">From the engine. What if: {comparison.title}</caption>
-      <thead className="sr-only"><tr><th>Figure</th><th>Before</th><th>After</th></tr></thead>
+      <caption className="pb-1 text-left text-[12px] text-pencil">From the engine.{versions ? "" : ` What if: ${comparison.title}`}</caption>
+      <thead className={versions ? "text-[12px] text-pencil" : "sr-only"}>
+        <tr><th className="text-left font-normal">Figure</th>{comparison.columns.map((c) => <th key={c} className="pl-1 text-right font-normal">{c}</th>)}</tr>
+      </thead>
       <tbody>
         {comparison.rows.map((r) => (
           <tr key={r.name}>
             <th scope="row" className="py-0.5 pr-2 text-left font-normal text-pencil">{r.name}</th>
-            <td className="fig whitespace-nowrap py-0.5 text-right text-pencil">{r.before}</td>
-            <td className="fig whitespace-nowrap py-0.5 pl-1 text-right"><Txt>{`→ ${r.after}`}</Txt></td>
+            {r.values.map((v, i) => (
+              <td key={i} className={`fig whitespace-nowrap py-0.5 pl-1 text-right ${i === 0 ? "text-pencil" : ""}`}>{i === 0 ? v : <Txt>{`→ ${v}`}</Txt>}</td>
+            ))}
           </tr>
         ))}
       </tbody>
@@ -75,7 +78,30 @@ function Reply({ answer }: { answer: Answer }) {
   );
 }
 
+/** D36: the tutor's own questions, each with the engine's figures for any other way to build it. */
+function Asked({ item }: { item: Item }) {
+  return (
+    <li className="border-t border-rule py-3">
+      <p className="font-semibold">The tutor asks</p>
+      {item.asked ? (
+        <ol className="mt-1.5 flex flex-col gap-3">
+          {item.asked.map((q, i) => (
+            <li key={i}>
+              <p>{q.text}</p>
+              {q.comparison && <Figures comparison={q.comparison} />}
+              {q.note && <p className="mt-1.5 text-[12px] leading-4 text-pencil">Not in the numbers: {q.note}</p>}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="mt-1.5 text-[13px] text-pencil">{item.error ? ERRORS[item.error] : "Choosing questions…"}</p>
+      )}
+    </li>
+  );
+}
+
 function Turn({ item }: { item: Item }) {
+  if (!item.question) return <Asked item={item} />;
   return (
     <li className="border-t border-rule py-3">
       <p className="font-semibold"><span className="sr-only">You asked: </span>{item.question}</p>
@@ -94,7 +120,8 @@ export function Tutor() {
   const comparing = useScenario((s) => Boolean(s.active?.kept));
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
-  const { send, stop, clear } = tutorStore.getState();
+  const { send, stop, clear, question } = tutorStore.getState();
+  const questioned = items.some((i) => i.asked);
   useEffect(() => {
     if (items.length) end.current?.scrollIntoView({ block: "end" });
   }, [items]);
@@ -169,7 +196,11 @@ export function Tutor() {
             ask(text);
           }}
         />
-        <div className="mt-2 flex justify-end">
+        <div className="mt-2 flex justify-between gap-2">
+          {/* D36: works without the AI too, so only the solution on the pad turns it off. */}
+          <button type="button" onClick={() => void question()} disabled={busy || comparing} className={`${plain} h-[30px]`}>
+            {questioned ? "Ask me something else" : "Question my design"}
+          </button>
           {busy ? (
             <button type="button" onClick={stop} className={`${plain} h-[30px]`}>Stop</button>
           ) : (

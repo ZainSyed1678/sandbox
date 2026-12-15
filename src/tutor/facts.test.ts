@@ -20,7 +20,7 @@ const test = (s: Situation, args: object) => {
   if (!r.ok) throw new Error(r.error);
   return r;
 };
-const rows = (r: ReturnType<typeof test>) => Object.fromEntries(r.comparison.rows.map((x) => [x.name, [x.before, x.after]]));
+const rows = (r: ReturnType<typeof test>) => Object.fromEntries(r.comparison.rows.map((x) => [x.name, x.values]));
 
 describe("context", () => {
   it("states the Monolith's results at 6,000 users, and with the suggested fix", () => {
@@ -122,6 +122,8 @@ describe("what_if", () => {
     expect(error('{"down":["db1-primary"]}')).toContain("client1, api1, db1");
     expect(error('{"instances":[{"id":"db1","count":2}]}')).toContain("db1 has no instances");
     expect(error('{"instances":[{"id":"api1","count":0}]}')).toContain("count");
+    expect(error('{"instances":[{"id":"api1","count":1}]}')).toContain("already has 1"); // a test that changes nothing
+    expect(error('{"users":6000}')).toContain("already has 6,000");
     expect(error('{"primaryDown":["api1"]}')).toContain("isn't a SQL database");
     expect(error('{"down":["client1"]}')).toContain("client");
     expect(error("{}")).toContain("at least one change");
