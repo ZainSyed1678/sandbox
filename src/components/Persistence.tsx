@@ -12,6 +12,7 @@ import { SCENARIOS } from "../scenarios";
 import type { Scenario } from "../scenarios/scenarios";
 import { designStore } from "../store/useDesign";
 import type { Template } from "../templates";
+import { asDraft, draftStore } from "../agents/useDraft";
 
 const SAVE_DELAY_MS = 400;
 const HOME = { x: 0, y: 0, zoom: 1 };
@@ -95,6 +96,7 @@ export function Autosave() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = designStore.subscribe((s, prev) => {
       if (s.settings === prev.settings && s.nodes === prev.nodes && s.edges === prev.edges && s.positions === prev.positions && s.viewport === prev.viewport && s.notes === prev.notes && s.readOnly === prev.readOnly) return;
+      if (draftStore.getState().kept) return clearTimeout(timer); // D38(e): a previewed draft is never saved over the student's design
       clearTimeout(timer);
       timer = setTimeout(() => {
         if (save(JSON.stringify(toDocument(designStore.getState()))) === "failed") designStore.getState().setProblem(SAVE_REFUSED);
@@ -189,6 +191,20 @@ export function useDocumentActions() {
     backToMine() {
       const kept = scenarioStore.getState().back();
       if (kept) show(kept);
+    },
+    /** D38(e): a draft opens read-only over the pad; the draft store keeps the student's design. */
+    showDraft(doc: SavedDocument) {
+      asDraft(() => show(doc));
+    },
+    /** D38(e): Use this design: the draft stays and becomes editable. */
+    acceptDraft() {
+      draftStore.getState().use();
+      designStore.getState().setReadOnly(false);
+    },
+    /** D38(e): Keep mine: the student's design back exactly as it was. */
+    keepMine() {
+      const kept = draftStore.getState().keep();
+      if (kept) asDraft(() => show(kept));
     },
     newDesign() {
       if (!window.confirm("Start a new design? The current one will be cleared. Export it first if you want to keep a copy.")) return;

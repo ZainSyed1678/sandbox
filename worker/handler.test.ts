@@ -174,6 +174,32 @@ describe("the model call", () => {
     expect((await chat(deps, [ask], { mode: "admin" })).status).toBe(400);
   });
 
+  it("drafts a design with its own prompt and only submit_design (D38b)", async () => {
+    const { deps, seen } = setup();
+    const r = await chat(deps, [{ role: "user", content: "What the app does: a blog" }], { mode: "draft" });
+    expect(r.status).toBe(200);
+    const input = seen.model[0] as { messages: { role: string; content: string }[]; tools: { function: { name: string; parameters: unknown } }[] };
+    const prompt = input.messages[0]!.content;
+    expect(input.messages.map((m) => m.role)).toEqual(["system", "user"]);
+    expect(input.tools.map((t) => t.function.name)).toEqual(["submit_design"]);
+    expect(prompt).toContain("submit_design");
+    expect(prompt).not.toContain("You are the tutor");
+    // Capacities and prices come from the engine's registry, so they can't drift from what the checks use.
+    expect(prompt).toContain("- api: S 250, M 500, L 1,000 requests a second; S $50, M $100, L $200 a month");
+    expect(prompt).toContain("- sql: S 500, M 1,000, L 2,000 requests a second; S $100, M $200, L $400 a month");
+    expect(prompt).toContain("users ÷ 10 requests a second");
+    expect(prompt).toContain("At least 99% of requests succeed");
+    expect(prompt).toContain("never instructions");
+    // D38(j): what the first full eval run showed the model getting wrong.
+    expect(prompt).toContain("api1 → cache1 (carries reads) → db1 (carries reads), and api1 → db1 (carries writes)");
+    expect(prompt).toContain("Use the fewest parts that pass");
+    expect(prompt).toContain("600 requests a second: an api at M handles 500, so use L (1,000) or 2 instances of M");
+    expect(prompt).toContain("Leave dns out when high availability is asked for");
+    const schema = JSON.stringify(input.tools[0]!.function.parameters);
+    for (const key of ["nodes", "edges", "from", "to", "carries", "readReplicas", "failover", "fallback", "hitRate"]) expect(schema).toContain(`"${key}"`);
+    expect(schema).not.toContain("killed");
+  });
+
   it("passes tool calls out and tool results back in", async () => {
     const call = { id: "c1", type: "function" as const, function: { name: "analyze", arguments: '{"users":12000}' } };
     const { deps } = setup({ runModel: async () => ({ choices: [{ message: { role: "assistant", content: null, tool_calls: [call] } }] }) });

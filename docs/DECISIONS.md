@@ -1689,3 +1689,205 @@ GLM, all 50 questions again (790 neurons), after the fixes to replies (D36k):
 - **Wrong in every run:** the two Async backlog questions fall back to the engine's words (6 of 6); "I'd add a fourth API server" (what_if can't add a part); "If api1 fails… I'd add a second one" (answers about load, not failure); "Why do my reads fail?" with the cache down (this time it said reads "go directly to the database", which is wrong).
 
 **Open, for the user:** the scenario giveaway (a stricter scenario prompt, or a code check that refuses forbidden kinds of change in scenario answers); the Async backlog fallback; whether "X% fail" should count for "(100 − X)% succeed"; and whether a target is judged on one run or on the average of several.
+
+---
+
+## D38 — Design generator (M40)
+
+**Status:** Accepted (M40), 2026-12-15, with all four **(choice)** points (user). Built in steps.
+
+### (a) What the student gives
+A small form opened from the top bar's **Draft a design** button:
+| Field | Values | Default |
+|---|---|---|
+| What the app does | text, at most 300 characters ("a photo-sharing app where people mostly browse") | none |
+| Users | whole number, 1 to 1,000,000 | 1,000 |
+| High availability | yes / no | no |
+| Budget | USD a month, optional | none |
+
+- **(choice) The requirements are fields, not read from the text.** The checks need exact numbers; an AI reading "about ten thousand people" can get them wrong, and nothing could check it. The text only shapes which parts the design uses (a cache for browsing, a queue for sending emails).
+- **Traffic is fixed by code**, as in every template and scenario: one client, `client1`, 6 requests a minute per user, 80% reads (`users ÷ 10` req/s). Otherwise the AI could pass the checks by lowering the traffic instead of designing for it.
+- **Not offered inside a scenario:** it would solve the exercise (as D35i). The button is hidden while a scenario is active.
+
+### (b) What the AI returns
+- One tool call, `submit_design`, with a compact list instead of a whole D23 document (fewer tokens out, the expensive side: 36,400 neurons per million on GLM):
+  - `nodes`: `{ id, type, size?, instances?, hitRate?, readReplicas?, failover?, fallback? }`, at most 20, one of them `client1`;
+  - `edges`: `{ from, to, carries?, ratio? }`, at most 40.
+- **Code builds the document:** edge ids `e1, e2, …` in the order given; `ratio` 1 and `carries: "both"` unless given; `client1`'s params and the settings (users, `hopMs` 1, `fastFailMs` 1) set as in (a); any `killed` or `primaryKilled` removed (as D28b); positions laid out in columns by distance from `client1`, rows by ascending id. Then it goes through `parseDocument` (D23) like an import.
+- An answer with no `submit_design` call, or one that isn't valid JSON of this shape, is a failed attempt: "No design was submitted" or the shape problem, sent back like a failed check.
+- **The prompt** (in the Worker, as D34c; a new `mode: "draft"` beside `sandbox` and `scenario`) holds the component list with each size's capacity and price from the registry, the traffic rule from (a), and the checks in (c), so the AI can size parts itself.
+
+### (c) The checks, in order
+Every check uses the D28b goal code (`checkGoal`), so the sentences are the ones students already see in scenarios.
+1. **Loads:** `parseDocument` accepts it, and the analysis at the users asked for is `ok`: not `invalid`, not `incomplete` (an unconnected part or an LB with no targets fails, as D28b). Unlike D28b, the sentence lists every engine error or notice, so one repair can fix them all. When it fails, 2–6 are not checked.
+2. **Works:** at least 99% of requests succeed at the users asked for (D28 `success`, floored as displayed).
+3. **(choice) Keeps up:** no queue backlog grows at the users asked for (D28 `noBacklog`). Without it, a queue whose workers can't keep up still shows 100% success (D15b).
+4. **No single point of failure**, only if high availability was asked for (D28 `noSpof`).
+5. **Within budget**, only if one was given (D28 `cost`).
+6. **Not oversized**, only if 1–5 pass. Each variant below is checked against 1–5 in turn; if any still passes, that part is oversized ("api1 would still pass with 1 instance", "db1 would still pass at size S"):
+   - one instance fewer, for any part with at least 2;
+   - one replica fewer, for a SQL database with at least 1;
+   - **(choice)** one size smaller (L to M, M to S), for any part with a size. The roadmap says only "lose an instance"; without sizes, a design of single large parts is never oversized.
+
+The draft passes when all six pass. The student sees each check with a tick and its sentence.
+
+### (d) Repairs
+- A failed attempt goes back to the AI with **every** failing check's sentence, plus the engine's busiest-part line from the tutor's facts (D35) when check 2 or 3 fails, then "Change the design so every check passes and submit it again".
+- At most 3 repairs: 4 model calls per draft, the same as one tutor question, counted against the person's 60 calls a day (D34d).
+- A plain loop in code (`src/agents/draft.ts`), not LangGraph: there is one path (draft, check, repair) and no tool for the AI to choose. It loads only when the button is pressed, like the tutor.
+
+### (e) What the student sees
+- **All checks pass:** the draft opens as a read-only preview over the pad, with **Use this design** and **Keep mine** (the same mechanism as Compare with the solution, D28d). Use replaces the pad and turns read-only off; Keep restores the student's design exactly.
+- **Still failing after 3 repairs:** the best attempt opens the same way, with its failing checks listed. Best = the attempt that passes the most checks in (c)'s order; ties go to the later one. An attempt that doesn't load can't be shown, so if none loads the form says "Couldn't draft a design that opens" with the last problem, and nothing changes.
+- Nothing is drafted while the student waits on the pad: the form shows progress ("Checking draft 2 of 4").
+
+### (f) Golden checks (hand-calculated, confirmed by running the engine)
+All at 4,000 users = 400 req/s (320 r / 80 w). Capacities: API S 250, M 500; SQL S 500; LB S 5,000 per instance.
+- **Small** (client1 → api1 (1 × M) → db1 (S, no replicas)): api1 400 ÷ 500 = 80%; db1 400 ÷ 500 = 80% ⇒ **100%**; cost $100 + $100 = **$200**. Passes 1–3 and 6: api1 at S drops to 250 ÷ 400 = 62.5% ⇒ "62%"; db1 is already S; nothing has 2 instances.
+  - At 6,000 users: 600 ÷ 500 ⇒ "83% succeed at 6,000 users": fails 2.
+  - api1 at 2 × M: one instance fewer (1 × M, 80%) and one size smaller (2 × S = 500, 80%) both still give 100% ⇒ fails 6, "api1 would still pass with 1 instance. api1 would still pass at size S."
+  - db1 at M: S still gives 100% ⇒ fails 6, "db1 would still pass at size S" (only with the size choice).
+  - High availability asked: fails 4, "api1 and db1's primary are single points of failure."
+  - Budget $150: fails 5, "It costs $200 a month."
+- **Highly available** (client1 → lb1 (2 × S) → api1, api2 (1 × S each) → db1 (S, 1 replica, failover)): lb1 400 ÷ 10,000 = 4%; api1 and api2 200 ÷ 250 = 80% each; db1 primary 80 ÷ 500 = 16%, replica 320 + 80 = 400 ÷ 500 = 80% ⇒ **100%**; no SPOF (each API alone keeps some requests working; the replica is promoted, D31b); cost $40 + $100 + $200 = **$340**. Passes 1–6: lb1 with 1 instance is a SPOF; db1 with no replica has a SPOF primary; every size is S.
+  - lb1 at 1 instance: fails 4, "lb1 is a single point of failure."
+  - db1 without failover: fails 4, "db1's primary is a single point of failure" (writes have nowhere to go).
+  - Budget $300: fails 5, "It costs $340 a month."
+  - APIs at M ($440): passes 1–5, fails 6, "api1 would still pass at size S. api2 would still pass at size S." (every part that could shrink, by id).
+  - Without high availability asked, the same $340 design fails 6: "db1 would still pass with no replicas. lb1 would still pass with 1 instance."
+- **Doesn't load:** client1 → lb1 with no targets ⇒ fails 1, "The design isn't finished: Load balancer "lb1" has no targets…". A `type: "redis"` ⇒ fails 1 with the unknown type.
+- **Backlog:** the Async template at 9,000 users (D28e) ⇒ fails 3, "worker1's backlog grows by 80 msg/s."
+- **Repair loop** (fake model): passes on draft 1 ⇒ 1 call; fails, then passes ⇒ 2 calls, the second message holds the failing sentences; fails 4 times ⇒ 4 calls, the best attempt shown with its failures; no attempt loads ⇒ nothing opens.
+
+### (g) Evals
+- **30 fixed descriptions** in `evals/drafts.ts`: 10 plain, 10 with high availability, 10 with a budget (some both); users from 1,000 to 50,000; some that call for a cache, a queue, object storage or a CDN.
+- **Each carries a reference design that passes every check**, tested in `npm test` (free), so no target is impossible.
+- Graded by the checks in (c) alone, no word lists. Reported: passing on the first draft (target 70%), passing after repairs (target 90%), calls and neurons per draft.
+- Run by hand, `npm run eval -- glm drafts`, through the eval Worker of D37g.
+- **Cost estimate** (GLM, thinking off): a draft call about 1,500 tokens in and 400 out = 8.25 + 14.56 ≈ **23 neurons**; with 3 repairs the conversation grows to about 9,000 in and 1,600 out ≈ **108**. A full run of 30 is about 700–3,200 neurons of the 10,000 a day; measured on the first run.
+
+### (h) Limits (documented)
+- Traffic is always 6 requests a minute per user, 80% reads, one client.
+- "Passes" means the checks; it doesn't mean the design is how a company would build it. The preview says "A draft that passes the engine's checks."
+- Oversized looks at one change at a time; two parts that could each shrink are both named, but shrinking both at once may fail.
+
+### Tests required
+- Every golden check in (f), passing and failing, written first.
+- Building the document: defaults, edge ids, client params overwritten, kill flags removed, at most 20 nodes and 40 edges, a missing `client1` refused.
+- Oversized: each kind of variant fires and doesn't fire; not run when 1–5 fail.
+- Repair loop: the four cases in (f); a call refused by the Worker (`PERSON_LIMIT`, `QUOTA_USED`) stops the loop and says why.
+- Worker: `mode: "draft"` gets the draft prompt and only `submit_design`; the browser still can't send a prompt or tools (D34c).
+- The button is hidden in a scenario.
+
+### (i) First real drafts (M40 step 3, 2026-12-15)
+Three descriptions on GLM-4.7-Flash through the real loop and the eval Worker; **none passed**:
+| Description | Asked | Result after 4 calls | Neurons |
+|---|---|---|---|
+| A personal blog | 4,000 users | never loaded: the last draft connected a database onward ("Databases don't call other services") | 72.9 |
+| A shop catalogue that must stay up | 4,000, high availability | never loaded: the last draft had a cache with no origin | 112.7 |
+| A photo feed | 20,000, budget $1,500 | passed 1–5 ($720), failed 6: "cache1 would still pass at size S. lb1 would still pass at size S." | 78.4 |
+- Cost is as estimated in (g): 73–113 neurons for 4 calls (7,100–8,300 tokens in, 900–1,800 out).
+- The conversations weren't kept, so why the repairs didn't fix the problems isn't known yet. The photo draft left both sizes out, so they became M, the editor's default.
+
+### (j) The drafts eval, first full run (2026-12-16)
+`npm run eval -- glm drafts`: the 30 descriptions of (g) on GLM-4.7-Flash, every conversation in `evals/results/drafts-glm-2026-12-16.md`. All 30 reference designs pass every check (`evals/drafts.test.ts`, free), so every target can be reached.
+| Measure | Result | Target |
+|---|---|---|
+| Passes on the first draft | 0 of 30 (0%) | 70% |
+| Passes after repairs | 6 of 30 (20%) | 90% |
+| Best draft still failing | never loaded 7, works 5, budget 6, not oversized 6, no SPOF 1 | reported |
+| Cost | 118 calls, 2,649 neurons, 88.3 a draft | reported |
+
+What the conversations show:
+- **The model draws a cache beside the database, not in front of it.** 24 of 30 first drafts had api1 → cache1 (reads) and api1 → db1 (both), with nothing behind the cache ⇒ "Cache has no origin". After the feedback it adds cache1 → db1 but keeps api1 → db1 carrying reads too, so the database gets every read plus the misses: that is most of the "83% succeed" failures. In this engine a connection sends everything it carries (D1), so a cache only helps when the direct connection carries writes only. The prompt never says so.
+- **The same template every time:** a load balancer and a cache even for a 1,000-user blog. The prompt doesn't say that one part's instances already share its load, or to use the fewest parts that pass.
+- **No sizing arithmetic:** sizes are guessed (mostly M) and changed one step per repair, so "not oversized" and "works" swap places between calls.
+- **dns in high-availability designs** (always a single point of failure, D7), and databases connected onward ("Databases don't call other services"), are repeated after the feedback names them.
+- Three replies broke the format (a `carries` value, a size, a missing part) and were sent back by the builder as designed.
+
+### (k) Prompt changes and the second run (2026-12-16)
+Four additions to the draft prompt, one per finding in (j): how to wire a cache (reads through it, writes only on the direct connection); instances share load without an lb, and use the fewest parts; a worked sizing example; dns left out of high-availability designs, and stores connect to nothing.
+| Measure | Run 1 | Run 2 | Target |
+|---|---|---|---|
+| Passes on the first draft | 0 of 30 | 0 of 30 | 70% |
+| Passes after repairs | 6 of 30 | **13 of 30** | 90% |
+| Best draft still failing | never loaded 7, works 5, budget 6, not oversized 6, no SPOF 1 | budget 9, not oversized 6, works 2 | reported |
+| Cost | 2,649 neurons, 88.3 a draft | 2,263 neurons, 75.4 a draft | reported |
+- **Fixed:** a cache with nothing behind it fell from 24 first drafts to 2; no draft failed to load at the end.
+- **First drafts are oversized:** 16 of 30 first drafts failed only check 6, nearly always parts left at M (or a cache and lb added) where S would do. Without check 6, about half would pass first time.
+- **Budgets:** all 10 budget drafts failed. Costs came down between calls but stayed over ($210 for a $150 blog, $1,400 for a $300 file service): the model doesn't add up prices.
+- **Still wrong:** a CDN in front of static pages (docs, budget-docs) never reached 99%; a cache and lb still appear in small designs; three replies broke the JSON format on the last call.
+
+### (l) Amended: code sizes the draft (user, 2026-12-16)
+Amends (b)–(e) and (g). In both eval runs the model chose sensible parts but not sizes: 16 of 30 first drafts failed only "not oversized", and every budget draft was over (k). Sizing is arithmetic, which the engine does exactly; so **the model chooses the parts and their connections, and code shrinks them**.
+- **When:** after the design is built (b), if it passes checks 1–4 (loads, works, keeps up, no single point of failure when asked). A draft that fails one of them is checked as it is: shrinking can't make it work.
+- **How:** take every one-step-smaller variant of (c) 6 (one instance fewer, one replica fewer, one size smaller) that still passes 1–4. Apply the one that saves the most per month; on a tie, the first by ascending node id, then instances before replicas before size. Repeat until none passes. Each step lowers the cost, so it ends.
+- **Then all six checks run** on the shrunk design. Check 6 then always passes (no smaller variant passes 1–4, so none passes 1–5); it stays as a safeguard. The budget is judged on the shrunk design.
+- **Said, not hidden:** every step is listed, as "api1: 2 instances → 1" or "db1: M → S" or "db1: 1 replica → 0". The model's feedback includes the list (so a budget it still misses is about its choice of parts), and the preview shows it under the checks as "Sized by the engine".
+- **What the targets now measure:** "passes on the first draft" is the model's parts and connections, sized by code. The targets themselves are unchanged.
+
+**Golden shrinks** (4,000 users, as (f)):
+- Small with api1 at 2 × M and db1 at M ($400): variants api1 1 × M, api1 2 × S and db1 S each save $100; the tie goes to api1, instances first ⇒ api1 1 × M. Next: api1 S drops to 62%, db1 S passes ⇒ db1 S. Then nothing ⇒ **Small, $200**: "api1: 2 instances → 1", "db1: M → S".
+- Small as it is: nothing passes smaller ⇒ unchanged, no steps.
+- Small at 6,000 users fails "works" ⇒ not shrunk.
+- Highly available with both APIs at M, high availability asked ($440): api1 M → S and api2 M → S save $50 each, by id ⇒ **$340**, the (f) design. With a $350 budget it now passes.
+- The same $340 design with high availability **not** asked: db1 1 replica → 0 saves $100 first, then lb1 2 instances → 1 saves $20 ⇒ **$220**. (Every request still succeeds: lb1 400 ÷ 5,000; api1 and api2 200 ÷ 250; db1 400 ÷ 500.)
+
+### (m) Shrinking, measured on the saved drafts (2026-12-16, no model call)
+Every draft GLM submitted in runs 1 and 2 (j, k) re-checked with (l) applied:
+| | Run 1 drafts | Run 2 drafts | Target |
+|---|---|---|---|
+| First draft passes, as checked then | 0 of 30 | 0 of 30 | 70% |
+| First draft passes, shrunk | 1 of 30 | **17 of 30** (56%) | 70% |
+| Some draft of the four passes, shrunk | 13 of 30 | **23 of 30** (76%) | 90% |
+- Run 1's drafts were mostly unconnected caches, which shrinking can't fix; run 2's prompt fixed those, so run 2 shows what the two changes do together.
+- "Some draft passes" is only an estimate of "passes after repairs": in a real run the feedback would differ (it now lists what code shrank, and most of these drafts would have stopped earlier).
+- Run 2's first drafts still failing when shrunk: budget 6, works 4, backlog 3, loads 2, single point of failure 2. The budget ones are mostly highly available designs with more parts than needed (a cache, a gateway and a queue on a $300 file service).
+- Tests: `shrink.test.ts` (6, every golden shrink in (l)), 3 loop tests in `draft.test.ts`. Twice my hand calculation of the order of steps was wrong (the $200 database step comes before the $150 API step) and the tests were corrected from a fresh calculation.
+
+### (n) Third run, with shrinking (2026-12-16)
+`npm run eval -- glm drafts`, report `evals/results/drafts-glm-2026-12-16-run3.md`.
+| Measure | Run 1 | Run 2 | Run 3 (shrinking) | Target |
+|---|---|---|---|---|
+| Passes on the first draft | 0 of 30 | 0 of 30 | **19 of 30 (63%)** | 70% |
+| Passes after repairs | 6 of 30 | 13 of 30 | **24 of 30 (80%)** | 90% |
+| Cost | 2,649 neurons | 2,263 | **1,176 (39.2 a draft, 53 calls)** | reported |
+- **Without a budget, all 20 pass** (17 first time). With a budget, 4 of 10.
+- **The budget failures keep their parts.** The model resubmits the same load balancer and cache, and code shrinks them each time: the forum stayed at $260 against $250 over four calls (an S load balancer $20 and an S cache $40 it doesn't need). Shrinking only makes parts smaller; it never removes one, and the feedback doesn't say which parts cost what.
+- **The model never used a CDN:** the static-docs site with a $500 budget stayed under 99% (an api and cache can't carry 3,000 req/s cheaply).
+- One reply broke the JSON shape on its third call.
+
+### (o) Budget feedback: what each part costs, and which parts aren't needed (user, 2026-12-16)
+Amends (d). In run 3 (n) the model kept resubmitting parts it didn't need when over budget: shrinking (l) makes parts smaller but never removes one. When check 5 fails, the feedback gains two lines, both worked out by the engine:
+- **"Each part a month:"** every part's `monthlyCostUsd` (D20) in the shrunk design, by id: "lb1 $20, api1 $100, cache1 $40, sql1 $100".
+- **"Not needed by the checks (each on its own):"** every part that can be taken out with the design still passing checks 1–4, with what it saves: "lb1 (saves $20), cache1 (saves $40)", or "none".
+  - **Which parts can be taken out:** an lb, dns, gateway, cache or cdn with exactly **one** connection out. Each connection into it is joined to that connection: from the incoming source to the outgoing target, ratio = incoming ratio × outgoing ratio (an lb or dns with one target sends it everything, D1, D17b, so its outgoing ratio counts as 1), carrying what both carry ("both" with "reads" is "reads"; "reads" with "writes" is dropped). An lb or dns with two or more targets is spreading load across separate parts, its job, and is never offered; nor is a queue (taking it out would make users wait for the worker, D15), a client, an api or worker, or a store.
+  - **Saves** = the shrunk design's cost − the cost of the design without the part, shrunk again (l). The part is only offered if the design without it passes 1–4 **without growing anything**.
+- The lines are not added when the budget passes, and code never takes a part out itself: which parts a design has stays the model's choice (l).
+
+**Golden checks** (hand-calculated; 80% reads, `users ÷ 10` req/s):
+- **Forum**, 3,000 users = 300 req/s (240 r / 60 w), budget $250: client1 → lb1 (S) → api1 (M) → cache1 (S, hit 0.8, reads) → sql1 (S); api1 → sql1 (writes). lb1 300 ÷ 5,000; api1 300 ÷ 500; cache1 240; sql1 48 + 60 = 108 ÷ 500 ⇒ 100%. Nothing shrinks (api1 at S: 250 < 300). Cost $20 + $100 + $40 + $100 = **$260**: over.
+  - Without lb1: client1 → api1, the same 300 ⇒ passes; saves **$20**.
+  - Without cache1: api1 → sql1 (reads) beside api1 → sql1 (writes): sql1 240 + 60 = 300 ÷ 500 ⇒ passes; saves **$40**.
+  - Feedback: "Each part a month: api1 $100, cache1 $40, lb1 $20, sql1 $100." and "Not needed by the checks (each on its own): cache1 (saves $40), lb1 (saves $20)." (by id). Without both: $200 ≤ $250.
+- **Feed**, 20,000 users = 2,000 req/s (1,600 r / 400 w): client1 → api1 (2 × L) → cache1 (S, reads) → db1 (M); api1 → db1 (writes). Without cache1, db1 gets 1,600 + 400 = 2,000 ÷ 1,000 ⇒ fails "works" ⇒ cache1 is **not** offered.
+- **Small** (client1 → api1 → db1): nothing can be taken out ⇒ "none".
+- **Highly available** (lb1 with two targets, api1 and api2): lb1 is never offered.
+- A queue is never offered (the Async template's queue1).
+
+### (p) The 10 budget descriptions again, with the budget feedback (2026-12-16)
+Report `evals/results/drafts-glm-2026-12-16-run4-budget.md`. Built tests first: `budget.test.ts` (6, every golden check in (o)) and 2 loop tests.
+- **Before the run, free:** on run 3's over-budget drafts the new lines named the fix in the blog ($210 − $60 = $150), the forum ($200) and the catalogue ($300).
+- **Budget descriptions: 7 of 10 pass after repairs** (run 3: 4 of 10), 3 of 10 first time (run 3: 2); 25 calls, 550 neurons.
+- **Still failing:** the catalogue and the file service resubmitted the same over-built design after being told which parts weren't needed (a cache, nosql and sql together on a $350 catalogue; a gateway, cache, queue and worker on a $300 file service); the static-docs site still never reached 99%.
+- **Estimate for all 30, combining run 3 (no budget) and this run (budget):** 20 of 30 first time (66%, target 70%), 27 of 30 after repairs (90%, target 90%). Two runs mixed and about 5 points of variation between runs (as in D37), so one full run is needed to claim a score.
+
+### (q) Full run with the budget feedback, and the screen (user, 2026-12-17)
+- **Full run** (report `evals/results/drafts-glm-2026-12-16-run5.md`): 14 of 30 first time (46%, target 70%), **27 of 30 after repairs (90%, met)**, 1,215 neurons. Still failing: ha-files (never loads), budget-docs (33% succeed), budget-ha-files ($590). Nothing that shapes a first draft changed since (n), which had 19 of 30: the first-draft figure moves by about 5 of 30 between runs.
+- **User decision:** build the screen next, with the first-draft target still open.
+- **The screen**, as (a) and (e), with these details settled while building:
+  - The form keeps what was typed while the tab is open; users and the budget accept commas and a leading $; every problem in the form is listed at once.
+  - While a draft is previewed the panel can't be closed, so Use this design and Keep mine stay on screen; drafting again over a preview still keeps the student's own design.
+  - **A previewed draft is never autosaved** (D23c): the saved design stays the student's until Use this design. A reload during a preview opens the student's design.
+  - A template, import, share link or New opened over a preview replaces it as usual; Keep mine then has nothing to go back to.
+  - Drafting shares the tutor's session, bot check and daily limit (D34d).

@@ -49,7 +49,7 @@ const Message = z.discriminatedUnion("role", [
 // Strict: an extra field (tools, model, a system message) is refused, not ignored.
 const ChatBody = z.strictObject({
   session: z.string(),
-  mode: z.enum(["sandbox", "scenario"]),
+  mode: z.enum(["sandbox", "scenario", "draft"]),
   messages: z.array(Message).min(1).max(MAX_MESSAGES).refine((m) => m.at(-1)?.role !== "assistant"),
 });
 const SessionBody = z.strictObject({ token: z.string().min(1) });

@@ -136,7 +136,7 @@ const handles = (node: ModelNode, res: NodeResult) => {
   const cap = node.type === "sql" ? null : capacityOf(node); // a SQL node has a capacity per pool, not one
   return cap === null ? "" : `: it gets ${num(total(res.offered))} requests a second and can handle ${num(cap)}`;
 };
-function nodeLine(node: ModelNode, res: NodeResult): Line {
+export function nodeLine(node: ModelNode, res: NodeResult): Line {
   if (node.type === "sql" && res.status !== "down") {
     const load = res.pools?.replicas ? `primary load ${pct(res.pools.primary.offeredLoad)}, read replicas load ${pct(res.pools.replicas.offeredLoad)}` : `load ${pct(res.offeredLoad)} of capacity`;
     return [`- ${node.id} (${CATALOG.sql.label}, ${configLine(node)}): ${load}${(res.offeredLoad ?? 0) > 1 ? ", OVERLOADED" : ""}. Gets ${num(total(res.offered))} requests a second. Each copy can handle ${num(REGISTRY.sql.capacityPerInstance[node.params.size])}.`, [node.id]];

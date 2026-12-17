@@ -23,7 +23,7 @@ export interface Reply {
   tool_calls?: ToolCall[];
 }
 export type ChatMessage = Reply | { role: "user"; content: string } | { role: "tool"; tool_call_id: string; content: string };
-export type Mode = "sandbox" | "scenario";
+export type Mode = "sandbox" | "scenario" | "draft";
 
 type Fetcher = (path: string, init: RequestInit) => Promise<Response>;
 

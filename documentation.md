@@ -1154,3 +1154,89 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 ## M34 closed
 - User decision: close M34 without monitoring and go on to the AI work. Monitoring (D37f: totals and votes) moved to Later in the roadmap; D37 says it is deferred and not built.
 - M34's acceptance is met: `npm run eval -- glm|granite` prints the scores; both models were compared and GLM stays (D37i–k).
+
+## Roadmap reordered
+- User decision (2026-12-15): the agents and fine-tuned models come first. New order: M40 design generator → M35–M36 fine-tuned explainer → M46–M47 fine-tuned design assistant. Everything else (M37, M38–M39, M41, M42–M45, M48–M49) waits in its old order under "Waiting".
+- M47 has two jobs for now (draft a design, suggest improvements); "pros and setbacks" waits for M38's reviewed notes.
+- Milestone numbers are unchanged, since code and DECISIONS.md cite them. Checked that every milestone is still in the roadmap exactly once.
+- Next: M40. Its first step is a decision entry (D38) for the generator, written as Proposed for the user's review.
+
+## M40 step 0: D38 written (Proposed)
+- D38, the design generator, added to DECISIONS.md as Proposed for the user's review: the form, the compact `submit_design` format, six checks built on the D28 goal code, up to 3 repairs, the preview, golden checks, 30 eval descriptions and a cost estimate.
+- Every golden figure in D38(f) was confirmed by running the engine on the designs (throwaway test, deleted): Small 100% / $200, 83% at 6,000, 62% with api1 at S; Highly available 100%, no SPOF, $340; lb1 alone, no failover and no replica each make a SPOF.
+- Four choices for the user: requirements as form fields; a no-backlog check; one size smaller counts as oversized; hidden inside scenarios.
+- Nothing built yet.
+- User accepted D38 with all four choices (2026-12-15).
+
+## M40 step 1: the six checks (D38c)
+- `src/agents/checks.ts`: `checkDraft(model, wanted)` returns the six checks in order, each pass, fail or skipped with a sentence. Checks 2–5 reuse the D28 goal code (`checkGoal`); "loads" lists every engine error or notice; "not oversized" tries one instance fewer, one replica fewer and one size smaller for each part, by id, and names every one that still passes 1–5.
+- Tests first (`checks.test.ts`, 17): every golden check in D38(f), passing and failing; red before the code existed.
+- One expectation was wrong by hand: api1 at 2 × M also passes at 2 × S (400 ÷ 500 = 80%), so both shrinks are named. The test and D38(f) were corrected from the hand calculation, not from the output; D38(f) also gains the no-HA case and "every part by id".
+- D38(c) 1 clarified: the load sentence lists every error, and 2–6 aren't checked when it fails.
+- Not in this step: building the document from `submit_design` (with `parseDocument` and the unknown-type case), the Worker mode, the repair loop, the form.
+
+## M40 step 2: building the design from the AI's list (D38b)
+- `src/agents/build.ts`: `buildDraft(args, wanted)` takes the `submit_design` arguments (JSON text) and returns a D23 document or the problems to send back.
+  - The editor's defaults for each new part (`defaults`, now exported from `store/design.ts`), then only the keys D38(b) lists; anything else, `killed` and `primaryKilled` included, is dropped.
+  - client1's params and the settings always come from code (6 a minute, 80% reads, the users asked for).
+  - Edge ids e1, e2, … in order; ratio 1 and carries both unless given.
+  - Refused: not JSON, wrong shape, over 20 parts or 40 connections, no client1, another client. Values (unknown type, size XL, 0 instances), duplicate ids and dangling connections are refused by `parseDocument` with the engine's own sentences, all listed together.
+  - Layout: columns by fewest connections from client1, rows by id, unreachable parts after the last column (`ROW_GAP` and `COLUMN_GAP` now exported from `store/document.ts`).
+- Tests first (`build.test.ts`, 12), red before the code existed; the built Small design passes `checkDraft`.
+- 909 tests pass; typecheck clean. Nothing in the browser yet.
+
+## M40 step 3: draft mode in the Worker and the repair loop (D38b, d)
+- Worker: `mode: "draft"` gets its own prompt and only the `submit_design` tool (`worker/prompt.ts`). The prompt's part list is built from the engine's registry, so its capacities and prices can't drift from the checks. The browser still can't send a prompt or tools.
+- `src/agents/draft.ts`: `draftDesign(ask, description, wanted)`: the request text built by code from the form; up to 4 calls; every tool call answered (only the first `submit_design` judged); failing sentences, plus the busiest part's line from the tutor's facts when requests fail or a backlog grows; an answer with no design is asked again as the user; a Worker refusal stops the loop and keeps the best so far; a stop (abort) is passed on.
+- Tests first: Worker draft mode (1) and the loop (10), red before the code existed. One caught a bug: a draft that builds but fails "loads" became the best attempt, though D38(e) says it can't be shown. Fixed in the code.
+- Exported for reuse: `nodeLine` (tutor facts); the client's `Mode` gains "draft".
+- 920 tests pass; both typechecks clean; build passes; the Worker still bundles (dry run, nothing deployed).
+- First real drafts on GLM (D38i): 0 of 3 passed, about 264 neurons. Today's neurons: about 4,000 of 10,000.
+
+## M40 step 4: the 30-description drafts eval (D38g, j)
+- `evals/drafts.ts`: 30 descriptions (10 plain, 10 highly available, 10 with a budget), each with a reference design in the `submit_design` format. `evals/drafts.test.ts` checks every reference builds and passes all six checks: all 30 do (in `npm test`, free).
+- `evals/drafts-run.ts`: `runDraft` (keeps every call: what was sent and what came back), `summarizeDrafts` (first-draft and after-repair pass rates, failing checks, cost), `draftReport`. `evals/drafts.eval.ts` runs it; `npm run eval -- glm drafts [ids…]` (eval.mjs and the eval Vitest config route it).
+- The runner's test (`drafts-run.test.ts`, fake model) was written with the code, not before it.
+- 952 tests pass; typecheck clean.
+- First full run on GLM (D38j): 0 of 30 pass on the first draft, 6 of 30 after repairs, 2,649 neurons (88 a draft). Main cause, from the conversations: the model puts the cache beside the database instead of in front of it, and keeps sending reads straight to the database. Also: a load balancer and cache in every design, no sizing arithmetic, dns in high-availability designs.
+
+## M40 step 4b: prompt changes and a second drafts run (D38k)
+- Draft prompt (`worker/prompt.ts`) gains: cache wiring, instances share load without an lb, fewest parts, a worked sizing example, dns out of high availability, stores connect to nothing. Test first in `worker/handler.test.ts` (red, then green).
+- Second run on GLM: 0 of 30 first drafts, 13 of 30 after repairs (was 6), 2,263 neurons. Reports: `evals/results/drafts-glm-2026-12-16-run1.md` and `drafts-glm-2026-12-16.md`.
+- 16 of 30 first drafts failed only "not oversized"; all 10 budget drafts failed on cost. Today's neurons: about 4,900 of 10,000.
+
+## M40 step 4c: code sizes the draft (D38l, m)
+- User decision: the model chooses parts and connections; code shrinks them. D38(l) written first, with golden shrinks.
+- `src/agents/shrink.ts`: while some one-step-smaller variant passes checks 1–4, apply the one saving the most (ties by id, then instances, replicas, size). `checks.ts` now exports `variants` and `passesFirst` (check 6 uses them too; its tests are unchanged and pass).
+- The loop (`draft.ts`) shrinks every built draft before checking; `Drafted.steps` lists what changed, and the model's feedback says what code already shrank.
+- Tests first: `shrink.test.ts` (6) and 3 loop tests, red before the code. Two expectations had the order of shrink steps wrong by hand; corrected from a fresh calculation, not from the output.
+- Measured free on the saved drafts (throwaway test, deleted): run 2's first drafts pass 17 of 30 when shrunk (0 before); some draft of four passes 23 of 30 (13 before).
+- 961 tests pass; typecheck clean.
+
+## M40 step 4d: third drafts run, with shrinking (D38n)
+- GLM, 30 descriptions: 19 of 30 pass on the first draft (63%, target 70%), 24 of 30 after repairs (80%, target 90%); 1,176 neurons, about half of run 2.
+- All 20 without a budget pass; 4 of 10 with a budget. The model keeps unneeded parts (an lb and a cache) when over budget, and never used a CDN.
+- Reports: `evals/results/drafts-glm-2026-12-16-run1.md`, `-run2.md`, `-run3.md`. Today's neurons: about 6,100 of 10,000.
+
+## M40 step 4e: budget feedback (D38o, p)
+- D38(o) first: over budget, the feedback gives each part's monthly cost and the parts the checks don't need (an lb, dns, gateway, cache or cdn with one connection out, joined through, still passing 1–4 without growing anything), with what each saves after shrinking. Code never removes a part itself.
+- `src/agents/budget.ts` (`partCosts`, `removable`, `budgetLines`), used by `draft.ts` when the budget check fails. Tests first: `budget.test.ts` (6) and 2 loop tests, red before the code.
+- Free check on run 3's saved drafts: the lines name the fix in 3 of the 6 over-budget drafts (throwaway test, deleted).
+- GLM, the 10 budget descriptions: 7 of 10 after repairs (was 4), 3 first time, 550 neurons. Combined with run 3's other 20: about 66% first time and 90% after repairs; one full run would confirm.
+- 969 tests pass; typecheck clean. Today's neurons: about 6,650 of 10,000.
+
+## M40 step 4f: full drafts run with budget feedback (D38o)
+- GLM, all 30 descriptions: 14 of 30 pass on the first draft (46%, target 70%), 27 of 30 after repairs (90%, target 90%, met); 57 calls, 1,215 neurons (40.5 a draft). No errors.
+- Still failing after four calls: ha-files (never loaded: it connects a database onward and, last try, sends a malformed edge), budget-docs (works: 33% succeed at 30,000 users), budget-ha-files (budget: $590 a month).
+- First drafts fell from 19 to 14 though nothing that shapes a first draft changed since run 3 (4e only changed repair feedback). Lost first time: news, docs, ha-files, ha-media, budget-scores, budget-ha-feed; gained ha-feed. So the first-draft rate swings by about 5 of 30 between runs on the same prompt; one run can't tell a small prompt change from noise.
+- Repairs fixed: under-capacity (news, feed, docs, budget-photos, budget-scores), worker backlogs (newsletter, budget-orders), cost (budget-blog, budget-forum, budget-ha-catalogue), dns as a single point of failure, a cdn with no origin.
+- Report: `evals/results/drafts-glm-2026-12-16-run5.md`. Today's neurons: about 7,900 of 10,000.
+
+## M40 step 5: the Draft a design screen (D38a, e, q)
+- User decision: build the screen next; the first-draft target (46% and 63% in the two full runs) stays open.
+- `src/agents/store.ts`: `readForm` (the four fields, every problem listed), `draftOffered` (not in a scenario), and the draft store: open, progress by call, the result, Stop, the student's design kept while a draft is previewed, Use, Keep, and drop when another design replaces the preview.
+- `src/agents/useDraft.ts`: this tab's store; `draft.ts` is downloaded when a draft starts. Shares the tutor's session (`api` now exported from `useTutor.ts`).
+- `src/components/DraftPanel.tsx` on the pad, opened by **Draft a design** in the top bar (hidden in a scenario). `Persistence.tsx` gains `showDraft`, `acceptDraft`, `keepMine`; autosave skips while a draft is previewed.
+- Tests first: `store.test.ts` (16), red before the code. 985 tests pass; both typechecks clean; build passes.
+- In the browser (local Worker, built app): empty form refused with its sentence; a real draft gets the bot check and session, then the local model fails and the panel says "The AI isn't answering right now", pad unchanged. With a canned model reply in the page: "Checking draft 1 of 4…", the draft opens read-only with its six checks and "Sized by the engine: api1: 2 instances → 1, sql1: M → S, api1: M → S"; the saved design stayed the student's Monolith during the preview; Keep mine restored it exactly (6,000 users, editable); Use this design kept the shrunk draft, editable and saved.
+- Not checked in the browser: a real GLM draft through the page (needs the remote model), a failing best draft's view, "Couldn't draft a design that opens", the button hidden in a scenario (unit-tested only). The panel sits over the right of the pad and can cover part of a wide draft.

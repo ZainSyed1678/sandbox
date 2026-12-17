@@ -9,7 +9,8 @@ import type { Situation } from "./facts";
 import { pick, questionsFor } from "./questions";
 import { createTutorStore, type TutorState } from "./store";
 
-const api = createApi(passBotCheck);
+/** One session for the tab: the tutor and Draft a design share it and its daily limit (D34d). */
+export const api = createApi(passBotCheck);
 
 /** The pad as it is now; in a scenario, with its step's goals (D35e). */
 function situation(): Situation {

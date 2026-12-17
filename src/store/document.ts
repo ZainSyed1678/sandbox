@@ -5,8 +5,8 @@ import type { DesignState, Note, Point, Viewport } from "./design";
 
 export const DOCUMENT_VERSION = 1;
 const GRID = 20;
-const ROW_GAP = 240; // a card plus its worked line and SPOF mark
-const COLUMN_GAP = 260;
+export const ROW_GAP = 240; // a card plus its worked line and SPOF mark
+export const COLUMN_GAP = 260;
 
 export interface SavedDocument {
   version: typeof DOCUMENT_VERSION;

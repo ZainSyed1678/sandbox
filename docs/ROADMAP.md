@@ -194,6 +194,20 @@ Each milestone's decision is recorded in DECISIONS.md at its start, numbered fro
   - Targets: design numbers match the engine 100%; names the right bottleneck or failure at least 90%; gives away a scenario's solution never.
   - Accept: one command prints the scores; GLM-4.7-Flash and Granite compared and the model chosen from the result.
 
+## Order from here
+User decision, 2026-12-15: the agents and the fine-tuned models come first. Milestone numbers are unchanged.
+1. **M40** design generator (Phase 11).
+2. **M35–M36** fine-tuned explainer: dataset, then training and comparison (Phase 9).
+3. **M46–M47** fine-tuned design assistant, with two jobs until M38's notes exist (Phase 13).
+
+Everything else waits, in its old order, under "Waiting" below: M37, M38–M39, M41, M42–M45, M48–M49.
+
+## Phase 11: Agents
+- **M40:** Design generator. Screen built 2026-12-17 (D38q); 90% after repairs met, the first-draft target (70%) not yet (46% and 63% in two full runs).
+  - Describe an app; the AI drafts a design; code checks it; a failed check goes back with the engine's reason, up to 3 repairs. The result opens as a preview to accept or reject. If it still fails, the best attempt is shown with what is wrong.
+  - Checks: loads through `parseDocument` with no engine errors; at least 99% of requests succeed at the users asked for; no single point of failure if high availability was asked for; within the budget if one was given; not oversized (no component could lose an instance and still pass the other checks).
+  - Accept: a passing and a failing test for every check, hand-calculated; on about 30 fixed descriptions, at least 70% pass on the first draft and 90% after repairs.
+
 ## Phase 9: Fine-tuned explainer
 One narrow job: turn engine results into a clear explanation of why a design broke. Not a general system design expert. Python code lives in `training/`, separate from the app and its build; weights go on Hugging Face, not in git.
 - **M35:** Dataset.
@@ -203,11 +217,26 @@ One narrow job: turn engine results into a clear explanation of why a design bro
 - **M36:** Training and comparison.
   - QLoRA on an open-licence base of about 1.5–3B, on the user's 6 GB GPU or free Colab.
   - Accept: the base model and the fine-tuned one scored on the same test set; results written up whichever wins.
+
+## Phase 13: Fine-tuned design assistant and AI-drafted LLD
+Approved by the user (2026-12-15); M46–M47 moved ahead of Phases 10 and 12 by the user the same day (see "Order from here"). The work centres on a much better fine-tuned model and, later, on the AI drafting the low-level design. Phase 9's model stays the narrow explainer; this phase widens it. Every job stays checked by code and the engine. The details below are proposals from the 2026-12-15 discussion, settled when the phase is reached.
+- **M46:** Where the model runs.
+  - Measure Cloudflare's hosted fine-tunes (LoRA adapters: which base models, size limits, whether still free) against Phase 9's model in the browser.
+  - Accept: a written decision with measurements; nothing trained for it until the user accepts.
+- **M47:** Build, improve, explain.
+  - One model, two jobs for now: draft a design from a description (it must pass M40's checks), and suggest improvements (each tested with `what_if` before it is shown).
+  - The third job, the pros and setbacks of a choice (only from the reviewed notes of M38), waits until those notes exist (user, 2026-12-15).
+  - Accept: checker tests first; a test set reviewed by the user and kept out of training; scored against GLM on the M34 evals extended with the two jobs.
+
+## Waiting
+In this order once the three steps above are done, unless the user changes it.
+
+**From Phase 9**
 - **M37:** Offline tutor in the browser.
   - Only if the fine-tuned model beats its base. Runs through WebLLM (WebGPU): opt-in, laptops only, with the download size (about 1–2 GB expected) shown before it starts. The number check from M32 applies here too.
   - Accept: works offline after the download; a browser without WebGPU says so and keeps the hosted tutor.
 
-## Phase 10: Knowledge
+**Phase 10: Knowledge**
 - **M38:** Concept notes.
   - 30–40 short notes (caching, replication, queues and so on), each a readable page. Links to outside sources, but no copied text.
   - Accept: every note reviewed by the user; every figure about the model matches DECISIONS.md.
@@ -215,16 +244,12 @@ One narrow job: turn engine results into a clear explanation of why a design bro
   - The notes and lessons are indexed (Cloudflare free tier); the tutor cites the note it used, as a link to its page.
   - Accept: the evals gain citation questions, with a relevant note cited at least 90%; a question the notes don't cover is said to be not covered.
 
-## Phase 11: Agents
-- **M40:** Design generator.
-  - Describe an app; the AI drafts a design; code checks it; a failed check goes back with the engine's reason, up to 3 repairs. The result opens as a preview to accept or reject. If it still fails, the best attempt is shown with what is wrong.
-  - Checks: loads through `parseDocument` with no engine errors; at least 99% of requests succeed at the users asked for; no single point of failure if high availability was asked for; within the budget if one was given; not oversized (no component could lose an instance and still pass the other checks).
-  - Accept: a passing and a failing test for every check, hand-calculated; on about 30 fixed descriptions, at least 70% pass on the first draft and 90% after repairs.
+**From Phase 11**
 - **M41:** MCP server.
   - A small package run on the user's own computer, exposing `analyze`, `review` and `share link` to AI clients. No hosting and no quota.
   - Accept: tool tests; used from one real MCP client.
 
-## Phase 12: Low-level design
+**Phase 12: Low-level design**
 Double-click a component to open its inside view. Object-oriented LLD (class diagrams, patterns) is left for later.
 - **M42:** Inside the SQL database: tables, indexes and queries. Main lesson: a missing index turns a lookup into a full table scan.
 - **M43:** Inside the cache: keys, expiry and eviction.
@@ -234,19 +259,12 @@ Double-click a component to open its inside view. Object-oriented LLD (class dia
   - Opt-in and off by default: for example, removing an index lowers the database's capacity and the whole system's numbers follow.
   - Accept: golden tests first; option off ⇒ identical results for every template, scenario and lesson; benchmark ≤ 100 ms; a lesson stop or scenario that teaches it; the tutor can explain it.
 
-## Phase 13: Fine-tuned design assistant and AI-drafted LLD
-Approved by the user (2026-12-15). Phases 8–12 keep their order; after them the work centres on a much better fine-tuned model and on the AI drafting the low-level design. Phase 9's model stays the narrow explainer; this phase widens it. Every job stays checked by code and the engine. The details below are proposals from the 2026-12-15 discussion, settled when the phase is reached.
-- **M46:** Where the model runs.
-  - Measure Cloudflare's hosted fine-tunes (LoRA adapters: which base models, size limits, whether still free) against Phase 9's model in the browser.
-  - Accept: a written decision with measurements; nothing trained for it until the user accepts.
-- **M47:** Build, improve, explain.
-  - One model, three jobs: draft a design from a description (it must pass M40's checks), suggest improvements (each tested with `what_if` before it is shown), and give the pros and setbacks of a choice (only from the reviewed notes of M38).
-  - Accept: checker tests first; a test set reviewed by the user and kept out of training; scored against GLM on the M34 evals extended with the three jobs.
+**From Phase 13**
 - **M48:** AI-drafted low-level design.
   - From the pad and one line on what the app does, the AI fills the M42–M44 inside views: endpoints, tables and indexes, cache keys and expiry, queue messages. Code checks the draft against the design (every endpoint reads or writes a table that exists, a frequent lookup has an index); a failed check goes back with the reason; the student edits the result; the engine supplies every number.
   - Accept: a firing and a non-firing test for every check; pass rate on about 30 fixed designs recorded before and after repairs; the cost per draft measured.
 - **M49:** Second training round and the switch.
-  - Retrain with low-level drafting as a fourth job.
+  - Retrain with low-level drafting as another job.
   - Ships in place of GLM only if it beats it: design numbers 100%, right bottleneck at least 90%, drafts passing at least 90% after repairs, a scenario's solution never given away. Otherwise GLM stays.
   - Accept: one command prints both models' scores; the decision written up.
 

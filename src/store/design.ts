@@ -51,7 +51,7 @@ function withFlag(node: ModelNode, flag: "killed" | "primaryKilled", on: boolean
 }
 
 /** A fresh node of each type: one medium instance, a typical client, a primary-only database. */
-function defaults(type: NodeType, id: string): ModelNode {
+export function defaults(type: NodeType, id: string): ModelNode {
   switch (type) {
     case "client":
       return { id, type, params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };

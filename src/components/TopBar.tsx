@@ -9,6 +9,8 @@ import { TEMPLATES } from "../templates";
 import { SCENARIOS } from "../scenarios";
 import { ThemeToggle } from "./ThemeToggle";
 import { useScenario } from "../store/useScenario";
+import { draftOffered } from "../agents/store";
+import { draftStore, useDraft } from "../agents/useDraft";
 
 /** 1,234 ⇒ 1,200: two significant figures, so the slider lands on round numbers. */
 const nice = (x: number) => {
@@ -30,6 +32,8 @@ export function TopBar() {
   const latency = r ? latencyText(r.overall) : "n/a";
   const { exportDesign, importFile, newDesign, openTemplate, openScenario, shareLink } = useDocumentActions();
   const finished = useScenario((s) => s.finished);
+  const offered = useScenario((s) => draftOffered(s.active));
+  const drafting = useDraft((s) => s.open);
   const [copied, setCopied] = useState(false);
 
   return (
@@ -68,6 +72,17 @@ export function TopBar() {
           />
         </div>
         <div className="ml-auto flex items-center gap-1">
+          {offered && (
+            <button
+              type="button"
+              aria-pressed={drafting}
+              title="Describe an app; an AI drafts a design and the engine checks it"
+              className={`${button} ${drafting ? "border-pen bg-pen-soft text-pen-deep" : ""}`}
+              onClick={() => draftStore.getState().toggle()}
+            >
+              Draft a design
+            </button>
+          )}
           <button
             type="button"
             aria-pressed={readOnly}

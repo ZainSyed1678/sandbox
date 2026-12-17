@@ -23,6 +23,9 @@ import { NOTE_PREFIX, NoteNode, type NoteCard } from "./NoteNode";
 import { DRAG_TYPE, Palette } from "./Palette";
 import { Autosave } from "./Persistence";
 import { TopBar } from "./TopBar";
+import { DraftPanel } from "./DraftPanel";
+import { draftOffered } from "../agents/store";
+import { useScenario } from "../store/useScenario";
 
 const nodeTypes = { component: ComponentNode, note: NoteNode };
 type FlowNode = CardNode | NoteCard;
@@ -39,6 +42,7 @@ const snap = (v: number) => Math.round(v / GRID) * GRID;
 
 /** The pad. `lesson`: the Learn page's pad (D29f), which has nothing to restore or edit, so no banners. `tour`: already on the How it works page, so no link to it. */
 export function Canvas({ lesson = false, tour = false }: { lesson?: boolean; tour?: boolean }) {
+  const offered = useScenario((s) => draftOffered(s.active)); // D38(a): never inside a scenario
   const nodes = useDesign((s) => s.nodes);
   const positions = useDesign((s) => s.positions);
   const edges = useDesign((s) => s.edges);
@@ -165,6 +169,7 @@ export function Canvas({ lesson = false, tour = false }: { lesson?: boolean; tou
       )}
       {!lesson && (
         <div className="absolute inset-x-5 top-4 z-10 flex flex-col gap-2">
+          {offered && <DraftPanel />}
           <ProblemBanner />
           <FailureBanner />
         </div>
