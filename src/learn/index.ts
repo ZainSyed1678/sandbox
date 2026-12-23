@@ -4,17 +4,11 @@ import asyncTemplate from "../templates/async.json";
 import monolith from "../templates/monolith.json";
 import readHeavy from "../templates/read-heavy.json";
 import threeTier from "../templates/three-tier.json";
+import { APPS } from "./apps";
+import { doc, edge, LIMITS, M } from "./build";
 import type { Lesson } from "./lessons";
 
-const LIMITS = "What the model leaves out";
-const M = (instances: number) => ({ instances, size: "M" });
 const client = (readRatio: number) => ({ id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio } });
-const edge = (source: string, target: string, carries = "both", ratio = 1) => ({ id: `${source}->${target}`, source, target, ratio, carries });
-const doc = (totalUsers: number, nodes: unknown[], edges: unknown[], positions: Record<string, { x: number; y: number }>) => ({
-  version: 1,
-  model: { settings: { totalUsers, hopMs: 1, fastFailMs: 1 }, nodes, edges },
-  layout: { positions, viewport: null, notes: [], readOnly: false },
-});
 
 const monolithLesson: Lesson = {
   id: "monolith",
@@ -567,4 +561,4 @@ const sharding: Lesson = {
   ],
 };
 
-export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting, retries, failover, search, outsideServices, pubSub, rateLimiter, sharding];
+export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting, retries, failover, search, outsideServices, pubSub, rateLimiter, sharding, ...APPS];

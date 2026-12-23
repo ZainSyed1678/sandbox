@@ -1,5 +1,6 @@
 // D29g: every shipped lesson's stops, with the numbers hand-calculated before running.
 import { describe, expect, it } from "vitest";
+import { APPS } from "./apps";
 import { LESSONS } from "./index";
 import { padAt, situation } from "./lessons";
 
@@ -21,7 +22,7 @@ const limits = (id: string) => {
 
 describe("D29g shipped lessons", () => {
   it("lessons in order: the templates, three classics, then the v2 features (D30d) and the new parts (D40i)", () => {
-    expect(LESSONS.map((l) => l.id)).toEqual(["monolith", "three-tier", "read-heavy", "async", "url-shortener", "news-feed", "image-hosting", "retries", "failover", "search", "outside-services", "pub-sub", "rate-limiter", "sharding"]);
+    expect(LESSONS.map((l) => l.id)).toEqual(["monolith", "three-tier", "read-heavy", "async", "url-shortener", "news-feed", "image-hosting", "retries", "failover", "search", "outside-services", "pub-sub", "rate-limiter", "sharding", ...APPS.map((l) => l.id)]);
   });
   it("each ends with what the model leaves out, in fixed prose", () => {
     for (const l of LESSONS) expect(limits(l.id), l.id).toEqual({ title: "What the model leaves out", placeholders: false, users: undefined, kill: undefined, primaryDown: undefined });

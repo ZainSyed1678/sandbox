@@ -61,6 +61,7 @@ function LearnPage() {
     }
   }, [lesson, fitView, setViewport]);
 
+  const apps = !!lesson.source; // D41c: the list shows the open lesson's group
   const stop = lesson.stops[index]!;
   const last = index === lesson.stops.length - 1;
   const highlighted = useMemo(() => new Set(stop.highlight), [stop]);
@@ -81,8 +82,16 @@ function LearnPage() {
       </header>
       <main className="grid min-h-0 grid-cols-[240px_1fr_360px]">
         <nav aria-label="Lessons" className="overflow-auto border-r border-rule bg-pad-raised p-4">
+          <div role="group" aria-label="Kind of lesson" className="mb-3 flex gap-0.5 rounded-sheet border border-pencil bg-sheet p-0.5">
+            {[false, true].map((a) => (
+              <button key={String(a)} type="button" aria-pressed={apps === a} onClick={() => a !== apps && (window.location.hash = LESSONS.find((l) => !!l.source === a)!.id)} className={`h-[28px] flex-1 whitespace-nowrap rounded-[2px] text-[13px] font-semibold ${apps === a ? "bg-pen text-on-pen" : "hover:bg-pen-soft"}`}>
+                {a ? "Popular apps" : "Basics"}
+              </button>
+            ))}
+          </div>
+          {apps && <p className="mb-3 text-[12px] leading-4 text-pencil">Small teaching models, based on what each company has published. The sizes, numbers and prices are ours, not theirs.</p>}
           <ul className="flex flex-col gap-1">
-            {LESSONS.map((l) => (
+            {LESSONS.filter((l) => !!l.source === apps).map((l) => (
               <li key={l.id}>
                 <a
                   href={`#${l.id}`}
@@ -123,6 +132,11 @@ function LearnPage() {
             <button type="button" className={secondary} disabled={index === 0} onClick={() => setIndex(index - 1)}>Back</button>
             <button type="button" className={primary} disabled={last} onClick={() => setIndex(index + 1)}>Next</button>
           </div>
+          {lesson.source && (
+            <p className="mt-5 text-[12px] leading-4 text-pencil">
+              Based on: <a href={lesson.source.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-pen underline-offset-2 hover:underline">{lesson.source.label}</a>
+            </p>
+          )}
           <div className="mt-auto border-t border-rule pt-4">
             <button type="button" className={secondary} onClick={openInSandbox}>Open in the sandbox</button>
             <p className="mt-2 text-[12px] leading-4 text-pencil">An editable copy of this design, at its own user count.</p>

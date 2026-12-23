@@ -71,7 +71,7 @@ export function ComponentNode({ data, selected }: NodeProps<CardNode>) {
             {"hitRate" in node.params && ` · ${Math.round(node.params.hitRate * 100)}% hits`}
           </span>
           {/* D40b: its figures aren't the defaults, in shared designs too. */}
-          {changed && <span className="font-semibold text-ink" title={`Assumptions changed: ${changed}`}>edited</span>}
+          {changed && <span className="font-semibold" title={`Assumptions changed: ${changed}`}>edited</span>}
         </p>
         <p className="truncate font-figures text-[12px] leading-4" title={configLine(node)}>{configLine(node)}</p>
         {row && (

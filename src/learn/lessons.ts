@@ -24,6 +24,8 @@ export interface Lesson {
   summary: string;
   document: unknown;
   stops: Stop[];
+  /** D41b: what an app lesson is based on. Its presence puts the lesson under Popular apps. */
+  source?: { label: string; url: string };
 }
 
 export type StopView = { ok: true; model: Model; result: AnalysisResult; text: string } | { ok: false; problem: string };
@@ -79,6 +81,7 @@ export function validateLesson(lesson: Lesson): string[] {
   const model = parsed.doc.model;
   const has = (id: string) => model.nodes.some((n) => n.id === id);
   const problems: string[] = [];
+  if (lesson.source && !lesson.source.url.startsWith("https://")) problems.push("The source isn't an https link.");
   lesson.stops.forEach((stop, i) => {
     const own: string[] = [];
     for (const id of stop.highlight) if (!has(id)) own.push(`highlights ${id}, which isn't in the design.`);
