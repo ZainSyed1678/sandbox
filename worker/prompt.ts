@@ -68,7 +68,7 @@ How to size:
 
 Checks the design must pass:
 1. It opens and every part is connected.
-2. At least 99% of requests succeed at the users asked for.
+2. At least 99% of requests succeed at the users asked for, and the reads reach a data store: an app that only writes its data fails.
 3. No queue grows a backlog.
 4. If high availability is asked for, nothing is a single point of failure: a part with one instance is one, an external service that users wait for is one, and so is a sql primary without a replica and failover. Losing any one part must not lose any requests, not even some of them, and every lb sends to one type of part.
 5. If a budget is given, the monthly cost is within it.

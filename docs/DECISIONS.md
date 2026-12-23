@@ -2130,19 +2130,20 @@ Then shrink, trim (t) and check as now. The student sees each step under "Sized 
 **Built, 2026-12-23.** The finished code gives the same first-draft counts on the saved drafts as the table's last column, and changes none of the 35 reference designs. **Still to do:** the 35 drafts with the model, about 1,500 neurons, after midnight UTC: about 9,600 of the day's 10,000 are used.
 
 ### (v) Code fixes two wrong connections, and an app must read its data (2026-12-23)
-**Status:** Accepted by the user, both parts, to be built after the rerun of (u); not built yet. Amends (c), (l), (s) and (u). Part 1 takes connections from the model again, and part 2 makes a check stricter.
+**Status:** Accepted by the user, both parts; built. Not yet run with the model. Amends (c), (l), (s) and (u). Part 1 takes connections from the model again, and part 2 makes a check stricter.
 
 **Why.** (u) ended with two mistakes that make up most of the first drafts still failing, and said neither has one clear repair. Reading them again, most do: the feedback already names the exact change. (t) also left a gap: a design that never reads its database passes. Among first drafts that pass today, 12 of 128 do this, including two of the five link shorteners, which never look up a link, and a school portal that never reads a timetable.
 
 **Part 1: fix the connection the feedback already names.** Before (u)'s cache rule:
 1. **Out of a data store** (sql, nosql, search, objectStorage): the connection goes. If nothing else reaches the part it led to, the API servers and workers that call the store call that part instead, carrying the same traffic. A database connected to itself, or back to its caller, simply loses that connection.
-2. **A load balancer with unlike targets,** only when high availability is asked ((s) rule 1): if it feeds an API server, its connections to a cache, store, queue, topic or external service go, and the API servers call those parts instead. They are given only the reads or writes they don't already send there, directly or through a cache, and a cache is only given reads. The load balancer then sends the API servers everything it used to send to all its targets.
+2. **A load balancer with unlike targets,** only when high availability is asked ((s) rule 1): if it feeds an API server, its connections to a cache, store, queue, topic or external service go, and the API servers call those parts instead. They are given only the reads or writes they don't already send there, directly or through other parts, and a cache is never given writes. The load balancer then sends the API servers everything it used to send to all its targets.
 - **Not touched:** a CDN among the targets, targets without an API server, and a part that itself leads back to the API server (that would be a loop). The model is told, as today.
-- Listed for the student: "sql1: connection to search1 removed", "api1: connected to queue1".
+- Listed for the student: "sql1: connection to search1 removed", "api1: connected to queue1". If the draft still fails, the model is told to leave the removed connection out.
 
 **Part 2: check 2 also fails when no data store gets any reads.** 80% of every draft's traffic is reads (D38a), so such an app answers them with nothing. "80% of requests are reads, but none of them reach sql1: let api1 read from it too."
 - **At least one store must be read, not every store.** The reference design for the job board sends its reads to the search index and only writes to the database, which is right.
-- A design with no store at all isn't judged by this.
+- A design with no store at all isn't judged by this. A read that passes a queue or topic doesn't count: it no longer answers a user.
+- **(added while building)** The prompt's check 2 says the same, so the live site needs a deploy. When this is the only thing wrong with check 2, the feedback leaves out the busiest part, which has nothing to do with it.
 - Growing, shrinking and trimming use the same check, so (t) stops offering "without sql1" when that leaves nothing that is read.
 - AI drafts only: the engine, the lessons and the challenges don't change.
 
@@ -2173,7 +2174,11 @@ Then shrink, trim (t) and check as now. The student sees each step under "Sized 
 
 **Risk.** Part 1 can hide what the model meant: a connection out of a database may have stood for "search is kept up to date from the database", which this model can't draw. The student sees the change listed and can undo it on the pad.
 
-**Before building:** (u) has not been measured with the real model yet. Its rerun should come first, so the two aren't measured together.
+**Two older golden designs changed,** because nothing read their data:
+- **Sensors (r):** a cache (S, $40) that answers all 9,600 reads is added. The databases still get 1,200 writes each and shrink the same way ⇒ $3,280 + 40 = **$3,320**.
+- **budget-docs (t):** sql1 is now read too. Behind the CDN it gets 240 misses + 600 writes = 840 instead of 600, still an M ⇒ **$450**, unchanged.
+
+**Built, 2026-12-23.** The finished code gives the table's last column on the saved drafts (136 of 175 on Dec 23; 145 in some try) and changes none of the 35 reference designs. The user had (v) built before (u)'s rerun. Commit `cb5112b` holds (u) without (v), so the two can still be measured apart: the 35 drafts from that commit, then from the current code, about 1,500 neurons each.
 
 ## D39 — Groq as the fallback model
 

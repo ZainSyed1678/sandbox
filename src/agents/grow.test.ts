@@ -28,16 +28,18 @@ describe("growing a draft (D38r)", () => {
     expect(grow(small(), at(4000))).toEqual({ model: small(), steps: [] });
   });
 
-  it("Sensors: one pass sizes api1 for the full 12,000 a second; then the shards it doesn't need go ⇒ $3,280", () => {
+  it("Sensors: one pass sizes api1 for the full 12,000 a second; then the shards it doesn't need go ⇒ $3,320", () => {
+    // D38(v) needs the data read: cache1 (S, $40) answers all 9,600 reads, so each database still gets its 1,200 writes.
+    const hot = { id: "cache1", type: "cache", params: { instances: 1, size: "S", hitRate: 1 } };
     const m = design(
-      [part("lb1", "lb", 1, "L"), part("api1", "api", 2, "M"), db("sql1", "L", { shards: 2 }), db("sql2", "L", { shards: 2 })],
-      [edge("client1", "lb1"), edge("lb1", "api1"), edge("api1", "sql1", "writes", 0.5), edge("api1", "sql2", "writes", 0.5)],
+      [part("lb1", "lb", 1, "L"), part("api1", "api", 2, "M"), hot, db("sql1", "L", { shards: 2 }), db("sql2", "L", { shards: 2 })],
+      [edge("client1", "lb1"), edge("lb1", "api1"), edge("api1", "cache1", "reads"), edge("cache1", "sql1", "reads"), edge("api1", "sql1", "writes", 0.5), edge("api1", "sql2", "writes", 0.5)],
     );
     const g = grow(m, at(120000));
     expect(g.steps).toEqual(["api1: 2 instances → 24"]);
-    const s = shrink(g.model, at(120000, { budget: 3280 }));
+    const s = shrink(g.model, at(120000, { budget: 3320 }));
     expect(s.steps).toEqual(["sql1: 2 shards → 1", "sql2: 2 shards → 1"]);
-    expect(states(s.model, at(120000, { budget: 3280 }))).toMatchObject({ works: "pass", budget: "pass", notOversized: "pass" });
+    expect(states(s.model, at(120000, { budget: 3320 }))).toMatchObject({ works: "pass", budget: "pass", notOversized: "pass" });
   });
 
   it("budget-docs: the parts work once grown, and only the budget fails: $1,060", () => {

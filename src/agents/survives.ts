@@ -9,7 +9,7 @@ import type { Wanted } from "./checks";
 import { and } from "./wiring";
 
 /** Parts an API server calls, so a load balancer that feeds one can hand it over. */
-const CALLED: NodeType[] = ["cache", "sql", "nosql", "search", "objectStorage", "queue", "topic", "external"];
+export const CALLED: NodeType[] = ["cache", "sql", "nosql", "search", "objectStorage", "queue", "topic", "external"];
 
 /** A load balancer moves traffic to any target that is up (D9b), whether or not it can do the same job. */
 export function mixedTargets(model: Model): string[] {

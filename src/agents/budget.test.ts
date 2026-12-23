@@ -92,8 +92,9 @@ describe("changes that would fit (D38t)", () => {
   const haSql = (size: string) => ({ id: "sql1", type: "sql", params: { size, readReplicas: 1, replicationCost: 1, failover: true } });
 
   it("budget-docs: a CDN, $450", () => {
-    // 840 a second behind it: 4 × S ($200), sql1 M ($200), cdn S ($50).
-    const docs = design([part("api1", "api", 12, "S"), sql("sql1", "M")], [edge("client1", "api1", 1), edge("api1", "sql1", 2, "writes")]);
+    // 240 misses + 600 writes = 840 a second behind it, on api1 and on sql1: 4 × S ($200), M ($200), cdn S ($50).
+    // sql1 is read too since D38(v); before, only the 600 writes reached it, also an M.
+    const docs = design([part("api1", "api", 12, "S"), sql("sql1", "M")], [edge("client1", "api1", 1), edge("api1", "sql1", 2)]);
     expect(fitting(docs, wanted(30000, { budget: 500 }))).toEqual(["This would fit the budget: a cdn in front of api1, $450 a month."]);
   });
 

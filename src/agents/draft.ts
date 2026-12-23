@@ -1,4 +1,4 @@
-// D38(d, e, l, r, t, u): draft a design, size it in code, check it, send the failures back; at most 4 model calls.
+// D38(d, e, l, r, t, u, v): draft a design, size it in code, check it, send the failures back; at most 4 model calls.
 // A plain loop, not LangGraph: there is one path and no tool for the model to choose.
 import { num, total, usd } from "../components/describe";
 import { analyze } from "../engine/analyze";
@@ -11,9 +11,10 @@ import { budgetLines, trim } from "./budget";
 import { buildDraft } from "./build";
 import { checkDraft, type CheckResult, type Wanted } from "./checks";
 import { grow, refusals } from "./grow";
+import { rewire } from "./rewire";
 import { shrink } from "./shrink";
 import { copies } from "./survives";
-import { connect, wiringLines } from "./wiring";
+import { connect, unread, wiringLines } from "./wiring";
 
 const MAX_CALLS = 4; // one draft and 3 repairs, as one tutor question (D34d)
 
@@ -23,7 +24,7 @@ export interface Drafted {
   /** The design as code sized it (D38l). */
   doc: SavedDocument;
   checks: CheckResult[];
-  /** What code connected and copied (D38u), grew (D38r), shrank (D38l) and took out (D38t), in order: "api1: 2 instances → 1". */
+  /** What code rewired (D38v), connected and copied (D38u), grew (D38r), shrank (D38l) and took out (D38t), in order: "api1: 2 instances → 1". */
   steps: string[];
   /** Said to the student, never sent back to the model (D38r). */
   warnings: string[];
@@ -101,7 +102,8 @@ export async function draftDesign(
 function judge(args: string, wanted: Wanted): (Drafted & { problems: string[] }) | { problems: string[] } {
   const built = buildDraft(args, wanted);
   if (!built.ok) return { problems: built.problems };
-  const connected = connect(built.doc.model); // D38(u)
+  const rewired = rewire(built.doc.model, wanted); // D38(v)
+  const connected = connect(rewired.model); // D38(u)
   const grown = grow(connected.model, wanted); // D38(r)
   const copied = copies(grown.model, wanted); // D38(u)
   const shrunk = shrink(copied.model, wanted); // D38(l)
@@ -109,7 +111,7 @@ function judge(args: string, wanted: Wanted): (Drafted & { problems: string[] })
   const positions = Object.fromEntries(model.nodes.map((n) => [n.id, built.doc.layout.positions[n.id]!]));
   const doc = { ...built.doc, model, layout: { ...built.doc.layout, positions } };
   const checks = checkDraft(model, wanted);
-  return { doc, checks, steps: [connected, grown, copied, shrunk].flatMap((x) => x.steps).concat(steps), warnings: refusals(model, wanted.users), problems: checks.filter((c) => c.state === "fail").map((c) => c.detail) };
+  return { doc, checks, steps: [rewired, connected, grown, copied, shrunk].flatMap((x) => x.steps).concat(steps), warnings: refusals(model, wanted.users), problems: checks.filter((c) => c.state === "fail").map((c) => c.detail) };
 }
 
 /** D40(h): a bigger size can't fix a provider's limit. */
@@ -122,16 +124,18 @@ function overLimit(node: ModelNode, res: NodeResult): string[] {
 function feedback(problems: string[], drafted: Drafted | null, wanted: Wanted): string {
   const lines = ["These checks failed:", ...problems.map((p) => `- ${p}`)];
   if (drafted?.checks[0]!.state === "fail") lines.push(...wiringLines(modelAt(drafted.doc.model, wanted.users)));
-  const strained = drafted?.checks.some((c) => (c.name === "works" || c.name === "keepsUp") && c.state === "fail");
-  if (drafted && strained) {
+  const strained = drafted?.checks.filter((c) => (c.name === "works" || c.name === "keepsUp") && c.state === "fail") ?? [];
+  if (drafted && strained.some((c) => c.detail !== unread(drafted.doc.model))) {
+    // More than data nobody reads (D38v), which isn't a matter of load.
     const model = modelAt(drafted.doc.model, wanted.users);
     const r = analyze(model);
     const top = r.status === "invalid" ? undefined : busiest(model, r)[0];
     if (top && r.status !== "invalid") lines.push("The busiest part:", nodeLine(top, r.nodes[top.id]!)[0], ...model.nodes.flatMap((n) => overLimit(n, r.nodes[n.id]!)));
   }
   // A design that doesn't work yet was only grown; one that does ends at the smallest sizes.
-  const did = strained ? "gave every part the size its traffic needs" : `set the smallest sizes that work${drafted?.steps.some((s) => s.endsWith(": taken out")) ? " and took out what the checks don't need" : ""}`;
+  const did = strained.length ? "gave every part the size its traffic needs" : `set the smallest sizes that work${drafted?.steps.some((s) => s.endsWith(": taken out")) ? " and took out what the checks don't need" : ""}`;
   if (drafted?.steps.some((s) => s.includes(": connected to "))) lines.push("Code already added a missing connection, listed below: keep it.");
+  if (drafted?.steps.some((s) => s.endsWith(" removed"))) lines.push("Code already removed a connection that can't work, listed below: leave it out.");
   if (drafted?.steps.length) lines.push(`Code already ${did}: ${drafted.steps.join(", ")}.`);
   if (drafted?.checks.some((c) => c.name === "budget" && c.state === "fail")) lines.push(...budgetLines(drafted.doc.model, wanted)); // D38(o, t)
   lines.push("Change the design so every check passes and call submit_design again with the whole design.");

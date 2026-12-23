@@ -1,10 +1,10 @@
 // D38(u), D40(o): code connects a cache with nothing behind it; for the rest, what a draft that doesn't load should connect
-// differently. The engine's own sentences are for the editor,
-// which highlights the parts; the model needs their names, and it never sees our edge ids.
+// differently. The engine's own sentences are for the editor, which highlights the parts; the model needs their names.
+// D38(v): who reaches what, for rewire.ts and check 2.
 import { analyze } from "../engine/analyze";
 import { byId } from "../engine/order";
 import { BEHAVIOUR } from "../engine/registry";
-import type { Edge, Issue, Model, ModelNode } from "../engine/types";
+import type { Carries, Edge, Issue, Model, ModelNode } from "../engine/types";
 
 export const and = (ids: string[]) => (ids.length <= 1 ? ids.join("") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`);
 
@@ -13,10 +13,37 @@ export function wiringLines(model: Model): string[] {
   const issues: Issue[] = r.status === "invalid" ? r.errors : r.notices;
   return issues.flatMap((i) => {
     if (i.code === "CACHE_NO_ORIGIN") return i.nodeIds.map((id) => `${id} needs a connection that carries reads to the part whose answers it keeps.`); // connect() found none
-    if (i.code === "EDGE_OUT_OF_STORE") return i.edgeIds.map((id) => outOfStore(model, id));
     if (i.code === "UNREACHABLE_NODE") return [`Nothing reaches ${and(i.nodeIds)}: connect a part that gets traffic to ${i.nodeIds.length === 1 ? "it" : "them"}, or leave ${i.nodeIds.length === 1 ? "it" : "them"} out.`];
     return [];
   });
+}
+
+export type Kind = "reads" | "writes";
+export const kinds = (c: Carries): Kind[] => (c === "both" ? ["reads", "writes"] : [c]);
+export const isStore = (type: ModelNode["type"]) => ["sqlStore", "store"].includes(BEHAVIOUR[type]);
+
+/** D38(v): whether `from` sends reads (or writes) to `to`, directly or through other parts. What passes a queue or topic no longer answers a user. */
+export function reaches(model: Model, from: string, to: string, kind: Kind): boolean {
+  const seen = new Set<string>();
+  for (const todo = [from]; todo.length; ) {
+    const at = todo.pop()!;
+    for (const e of model.edges) {
+      if (e.source !== at || e.ratio === 0 || !kinds(e.carries).includes(kind) || seen.has(e.target)) continue;
+      seen.add(e.target);
+      const type = model.nodes.find((n) => n.id === e.target)!.type;
+      if (type !== "queue" && type !== "topic") todo.push(e.target);
+    }
+  }
+  return seen.has(to);
+}
+
+/** D38(v), check 2: stores, none of which gets a read from the users. */
+export function unread(model: Model): string | null {
+  const stores = model.nodes.filter((n) => isStore(n.type)).map((n) => n.id).sort(byId);
+  if (!stores.length || stores.some((id) => reaches(model, "client1", id, "reads"))) return null;
+  const apis = model.nodes.filter((n) => n.type === "api").map((n) => n.id).sort(byId);
+  const api = apis.find((a) => model.edges.some((e) => e.source === a && stores.includes(e.target))) ?? apis[0] ?? "a part that answers users";
+  return `80% of requests are reads, but none of them reach ${stores.join(" or ")}: let ${api} read from ${stores.length === 1 ? "it too" : "the one that holds what users ask for"}.`;
 }
 
 const callers = (model: Model, id: string) => model.edges.filter((e) => e.target === id && e.source !== id).map((e) => e.source).sort(byId);
@@ -31,7 +58,7 @@ function origin(model: Model, id: string): string | undefined {
   const from = callers(model, id);
   const beside = new Set(model.edges.filter((e) => from.includes(e.source)).map((e) => e.target));
   return model.nodes
-    .filter((n) => beside.has(n.id) && n.id !== id && !from.includes(n.id) && (cdn || ["sqlStore", "store"].includes(BEHAVIOUR[n.type])))
+    .filter((n) => beside.has(n.id) && n.id !== id && !from.includes(n.id) && (cdn || isStore(n.type)))
     .sort((x, y) => (cdn ? 0 : rank(x) - rank(y)) || byId(x.id, y.id))[0]?.id;
 }
 
@@ -53,11 +80,4 @@ export function connect(model: Model): { model: Model; steps: string[] } {
     steps.push(`${id}: connected to ${target}`);
   }
   return { model: now, steps };
-}
-
-function outOfStore(model: Model, edgeId: string): string {
-  const { source, target } = model.edges.find((e) => e.id === edgeId)!;
-  const by = callers(model, source)[0];
-  const instead = by && target !== source && by !== target ? ` If ${target} needs data, connect ${by} to it.` : "";
-  return `Remove the connection from ${source} to ${target}: ${source} stores data and calls nothing.${instead}`;
 }

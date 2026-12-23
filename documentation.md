@@ -1397,9 +1397,11 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - 1,230 tests and both typechecks pass; the build passes. Checked in the browser with a faked AI reply that made both mistakes, dark mode.
 - **Not done yet:** the 35 drafts with the real model (waiting for the free quota, after midnight UTC). Not checked: a screen reader, the live site.
 
-### Next for drafts: accepted, not built (D38v)
-- Proposal in D38(v): code fixes a connection out of a data store and a load balancer with unlike targets, and a design whose data is never read fails "works".
-- Found: 12 of the 128 saved first drafts that pass today never read any data store.
-- Replay of the five runs of 2026-12-23 with a prototype outside the project: first drafts 128 ⇒ 136 of 175 (77%) with both parts. No model call was made.
-- No code changed. 1,230 tests and both typechecks pass on the uncommitted work.
-- Both parts accepted by the user. Order: the D38(u) rerun after midnight UTC, then build (v), then rerun.
+### Wrong connections fixed, and data must be read (D38v)
+- `src/agents/rewire.ts`: a connection out of a data store goes, and with high availability a load balancer feeds only its API servers; the API servers call what was behind it. `unread` in `wiring.ts`, used by check 2: a design whose data stores get no reads fails.
+- `worker/prompt.ts` says so too, so the live site needs a deploy.
+- Found: 12 of the 128 saved first drafts that passed before never read any data store.
+- Saved first drafts of 2026-12-23 through the finished code: 136 of 175 pass (77%, target 70%); of the 128 before, only 116 read their data. None of the 35 reference designs changes. No model call was made.
+- Two older test designs never read their data and were given a reader, with new hand-calculated figures (D38v).
+- 1,248 tests and both typechecks pass; the build passes; benchmark median 70.0 ms. Checked in the browser with a faked AI reply, dark mode: an unread database is sent back, both wrong connections are fixed, $420 as calculated.
+- **Not done yet:** the 35 drafts with the real model, for (u) from `cb5112b` and for (v), after midnight UTC. Not checked: light mode, a screen reader, the live site.

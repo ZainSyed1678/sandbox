@@ -4,6 +4,7 @@ import { byId } from "../engine/order";
 import type { Model, ModelNode } from "../engine/types";
 import { checkGoal, modelAt, type Check } from "../scenarios/scenarios";
 import { lossesToOneFailure, mixedTargets } from "./survives";
+import { unread } from "./wiring";
 
 /** D38(a): what the student asked for. */
 export interface Wanted {
@@ -53,7 +54,7 @@ function goalChecks(model: Model, wanted: Wanted): CheckResult[] {
     return { name, state: g.pass ? "pass" : "fail", detail: g.detail };
   };
   return [
-    goal("works", { kind: "success", users: wanted.users, atLeast: 99 }),
+    readsData(model, goal("works", { kind: "success", users: wanted.users, atLeast: 99 })),
     goal("keepsUp", { kind: "noBacklog", users: wanted.users }),
     wanted.highAvailability
       ? availability(modelAt(model, wanted.users), goal("noSpof", { kind: "noSpof", users: wanted.users }))
@@ -62,6 +63,12 @@ function goalChecks(model: Model, wanted: Wanted): CheckResult[] {
       ? { name: "budget", state: "skipped", detail: "No budget was given." }
       : goal("budget", { kind: "cost", atMost: wanted.budget }),
   ];
+}
+
+/** D38(v): the D28 goal, plus at least one data store that the users' reads reach. */
+function readsData(model: Model, works: CheckResult): CheckResult {
+  const dry = unread(model);
+  return dry ? { ...works, state: "fail", detail: works.state === "fail" ? `${works.detail} ${dry}` : dry } : works;
 }
 
 /** D38(s): the D28 goal, plus load balancers with unlike targets and failures that lose only part of the traffic. */

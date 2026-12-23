@@ -243,9 +243,21 @@ describe("a repair names the connection to change (D40o)", () => {
     const text = await told([api, cache], [enter, toCache]);
     expect(text).toContain("cache1 needs a connection that carries reads to the part whose answers it keeps.");
   });
-  it("a connection out of a database is named by its ends, not by an id the model never saw", async () => {
-    const text = await told([api, db, { id: "search1", type: "search", size: "S" }], [enter, { from: "api1", to: "sql1" }, { from: "sql1", to: "search1" }]);
-    expect(text).toContain("Remove the connection from sql1 to search1: sql1 stores data and calls nothing. If search1 needs data, connect api1 to it.");
+  it("a connection out of a database is moved by code, so the draft passes at once (D38v)", async () => {
+    const { ask } = fake(submit({ nodes: [client, api, db, { id: "search1", type: "search", size: "S" }], edges: [enter, { from: "api1", to: "sql1" }, { from: "sql1", to: "search1" }] }));
+    const r = await draftDesign(ask, "a shop", wanted);
+    expect(r).toMatchObject({ passed: true, calls: 1 });
+    expect(r.best!.steps.slice(0, 2)).toEqual(["sql1: connection to search1 removed", "api1: connected to search1"]);
+  });
+  it("still failing for another reason: the model is told to leave it out", async () => {
+    const text = await told([api, db, { id: "ext1", type: "external" }], [enter, { from: "api1", to: "sql1" }, { from: "sql1", to: "sql1" }, { from: "api1", to: "ext1" }]);
+    expect(text).toContain("Code already removed a connection that can't work, listed below: leave it out.");
+    expect(text).toContain("sql1: connection to itself removed");
+  });
+  it("data nobody reads (D38v): says so, and doesn't blame the busiest part", async () => {
+    const text = await told([api, db], [enter, writes]);
+    expect(text).toContain("80% of requests are reads, but none of them reach sql1: let api1 read from it too.");
+    expect(text).not.toContain("The busiest part:");
   });
   it("parts no traffic reaches are named", async () => {
     const text = await told([api, db, { id: "worker1", type: "worker", size: "S" }], [enter, { from: "api1", to: "sql1" }]);
