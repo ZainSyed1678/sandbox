@@ -2,11 +2,10 @@
 import { TutorError } from "./api";
 
 /**
- * PLACEHOLDER: the live site's Turnstile site key. Until it is filled in, the tutor is off everywhere except localhost.
- * To switch it on: create a widget for the site at dash.cloudflare.com → Turnstile, paste its site key here (it is public),
- * and store its secret key with `npx wrangler secret put TURNSTILE_SECRET`, plus any long random text as SESSION_SECRET.
+ * The live site's Turnstile site key (public). Its secret key is the Worker secret TURNSTILE_SECRET.
+ * The widget only works on the hostnames listed for it at dash.cloudflare.com → Turnstile.
  */
-const LIVE_SITE_KEY = "";
+const LIVE_SITE_KEY: string = "0x4AAAAAAG9n8fft3wtsb4mU";
 /** Cloudflare's published test key: always passes, and only works with the matching test secret in .dev.vars. */
 const TEST_SITE_KEY = "1x00000000000000000000AA";
 

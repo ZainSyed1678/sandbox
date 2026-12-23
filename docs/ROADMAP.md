@@ -196,6 +196,12 @@ Each milestone's decision is recorded in DECISIONS.md at its start, numbered fro
 
 ## Order from here
 User decision, 2026-12-15: the agents and the fine-tuned models come first. Milestone numbers are unchanged.
+
+**Version 1 first** (user, 2026-12-23): before M35, finish what makes the app live with a working AI tutor. M35 onwards is version 2, in the order below.
+- M50: the Groq evals left, Groq's Services Agreement read, the user's decision on switching it on.
+- Go live: the Turnstile site key in `src/tutor/botCheck.ts`, the Worker secrets, a deploy, then a check of the live site (tutor, Draft a design, CPU time on the free plan).
+- The rights to the tour character and the stone sound settled, or both replaced.
+
 1. **M40** design generator (Phase 11).
    - **M50** Groq fallback (D39, accepted 2026-12-17): Groq answers when Cloudflare's daily quota is used. Built 2026-12-23; the evals (two days) and the user's switch-on are left. Before M35.
 2. **M35–M36** fine-tuned explainer: dataset, then training and comparison (Phase 9).

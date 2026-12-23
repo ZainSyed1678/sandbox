@@ -1267,3 +1267,17 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Tests first: 5 new, 4 failing before the code. Two older tests recorded the gap itself (swapped figures shown) and now expect the refusal, as the amended D35c says.
 - Replay of saved answers: Groq's wrong 10% refused; none of the 35 answers of GLM's final run newly refused.
 - 1,000 tests pass; typecheck clean; build passes. No model call made; the next eval run is the first with the new check.
+
+## Version 1 first; M50 step 5, second run
+- User decision (2026-12-23): finish version 1 (M50, then the AI on the live site) before M35. Recorded in the roadmap.
+- Groq answered 13 of the 21 tutor questions left before its daily quota ran out: numbers right 12 of 12, right point 12 of 13, shown 8 of 9 (D39l). One answer has a wrong idea about backlogs, found by hand.
+- Groq's Services Agreement: no training on API data without permission; users must be 18 or older, which is open for the user to decide.
+- Left for M50: 8 tutor questions, the 30 drafts, the user's decision.
+- No code changed, so the tests weren't run again.
+- Found: the live address in this log (sandbox.kasukabedefensegroup1.workers.dev) no longer resolves (Google DNS: non-existent domain, 2026-12-23). Cause unknown; to check in the Cloudflare dashboard before going live. M50's commit isn't pushed yet.
+
+## Going live, step 1: the Turnstile site key
+- User created the Turnstile widget and stored `TURNSTILE_SECRET`. Its site key is in `src/tutor/botCheck.ts`, so the tutor and Draft a design are no longer off on the live site once this is deployed.
+- 1,000 tests, both typechecks and the build pass.
+- The site's address is now https://sandbox.sysdesign.workers.dev (the `workers.dev` name changed, so the old address is gone). The home page, `/learn/` and `/tour/` answer 200. `SESSION_SECRET` is stored too: the live `/api/session` refuses a made-up bot-check token (403 `BOT_CHECK_FAILED`), as it should.
+- Left: a commit and push (the live build is older and has no site key), then a check of the tutor and Draft a design on the live site.

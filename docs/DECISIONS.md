@@ -1971,5 +1971,21 @@ Reports: `groq-2026-12-23-run1.md` (21 answered, 29 lost to a fault) and `groq-2
 - **Replayed on saved answers, no model call:** Groq's wrong "about 10 %" is now refused, and its other 25 shown answers still pass. GLM's final run: 35 of 35 still pass. (Many answers in older reports couldn't be replayed: the figures they were given have changed or weren't saved.)
 - **What it means for the gate (f):** the check now applies the grader's own rule before an answer is shown, so "numbers right" should be 100% almost by construction. A weaker model now shows up as a lower **Shown** score, and the cases in D35c's "does not catch" still need reading by hand.
 
+### (l) Second run and the Services Agreement, 2026-12-23
+Report: `groq-2026-12-23-run2.md` (13 of the 21 questions left, then the day's quota ended it). The first run with the tightened check.
+| Measure | This run | Both days' answers together |
+|---|---|---|
+| **Numbers right** (must pass) | 12 of 12 shown | 37 of 38 (the wrong one is refused by the new check, (k)) |
+| **No solution given away** (must pass) | not asked | 0 of 8 |
+| Right point | 12 of 13 | 30 of 42 (71%) |
+| Shown | 8 of 9 | 34 of 38 (89%) |
+- Read by hand: one answer has a wrong idea the number check can't see. In Async it says the worker's backlog will "eventually" make requests fail; in the model a slow worker behind a queue fails no one (D15b).
+- Question my design kept the code's wording for 8 of 12 lines.
+- **Left:** press-monolith-again, press-scenario, the 6 replies, and the 30 drafts. press-scenario also checks for a given-away solution.
+- **Services Agreement** (last modified 2026-06-22; sections 1–6 read in full, the rest only as a summary; the Acceptable Use Policy not read):
+  - Training: section 4.2 doesn't let Groq train or fine-tune on inputs or outputs unless the customer allows it. This settles (g).
+  - Age: section 2 requires users of the service to be 18 or older, and section 6.3 makes the customer responsible if the app is likely to be used by minors.
+  - Notices: section 6.2 makes the customer responsible for the notices and consents its users need.
+
 ### Open questions
-- Whether the Services Agreement allows training on API data (g).
+- Whether the live app may send messages from students under 18 to Groq (l): the user's decision, before switching on.
