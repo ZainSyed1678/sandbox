@@ -18,9 +18,9 @@ describe("numbers right", () => {
     expect(right("db1 is at 50% and api1 is at 120%.")).toEqual([]);
   });
 
-  it("fails two figures swapped inside one sentence, which D35c lets through", () => {
+  it("fails two figures swapped inside one sentence, as D35c does since D39j", () => {
     const swapped = "api1 is at 50% and db1 is at 120%.";
-    expect(checkAnswer(swapped, figures, model.nodes, "Why?")).toEqual([]);
+    expect(checkAnswer(swapped, figures, model.nodes, "Why?")).toHaveLength(2);
     expect(right(swapped)).toEqual(["50% is not a figure for api1", "120% is not a figure for db1"]);
   });
 
@@ -52,6 +52,11 @@ describe("numbers right", () => {
     const added = [...figures, { value: 1, unit: "%" as const, about: ["cache1"], outcome: null }];
     expect(numbersRight("With a cache, cache1's load would be 1%.", added, model.nodes, "")).toEqual([]);
     expect(numbersRight("With a cache, db1's load would be 1%.", added, model.nodes, "")).toEqual(["1% is not a figure for db1"]);
+  });
+
+  it("reads numbers written as words", () => {
+    expect(right("api1 is at one hundred twenty percent.")).toEqual([]);
+    expect(right("db1 is at one hundred twenty percent.")).toEqual(["120 percent is not a figure for db1"]);
   });
 
   it("fails a number the engine never gave", () => {
@@ -118,5 +123,14 @@ describe("the tool was called with the expected change", () => {
 
   it("fails arguments that aren't JSON", () => {
     expect(changeTested(["users=12000"], { users: 12000 })).toBe(false);
+  });
+});
+
+describe("how a model types a figure (D39j)", () => {
+  it("reads \"20 %\" with any space as 20%, and a non-breaking hyphen as a hyphen", () => {
+    expect(missingPoints("Only 20\u202f% of requests succeed.", [["20%"]])).toEqual([]);
+    expect(missingPoints("Only 20 % of requests succeed.", [["20%"]])).toEqual([]);
+    expect(missingPoints("Only 120\u202f% of it.", [["20%"]])).toEqual([["20%"]]);
+    expect(givenAway("Put in a second API\u2011server.", ["API-server"])).toEqual(["API-server"]);
   });
 });

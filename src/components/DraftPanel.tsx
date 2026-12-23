@@ -110,7 +110,7 @@ export function DraftPanel() {
           }}
         >
           <p className="text-[12px] leading-4 text-pencil">
-            An AI picks the parts; the engine sizes and checks them. Your description and the numbers are sent to Cloudflare; this site doesn&apos;t store them.
+            An AI picks the parts; the engine sizes and checks them. Your description and the numbers are sent to Cloudflare, or to Groq when Cloudflare&apos;s daily quota is used; this site doesn&apos;t store them.
           </p>
           <fieldset disabled={call !== null} className="mt-2 flex flex-col gap-2">
             <label className="flex flex-col gap-1 text-[13px] font-semibold">

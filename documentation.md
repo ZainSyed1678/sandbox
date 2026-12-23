@@ -1240,3 +1240,30 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Tests first: `store.test.ts` (16), red before the code. 985 tests pass; both typechecks clean; build passes.
 - In the browser (local Worker, built app): empty form refused with its sentence; a real draft gets the bot check and session, then the local model fails and the panel says "The AI isn't answering right now", pad unchanged. With a canned model reply in the page: "Checking draft 1 of 4…", the draft opens read-only with its six checks and "Sized by the engine: api1: 2 instances → 1, sql1: M → S, api1: M → S"; the saved design stayed the student's Monolith during the preview; Keep mine restored it exactly (6,000 users, editable); Use this design kept the shrunk draft, editable and saved.
 - Not checked in the browser: a real GLM draft through the page (needs the remote model), a failing best draft's view, "Couldn't draft a design that opens", the button hidden in a scenario (unit-tested only). The panel sits over the right of the pad and can cover part of a wide draft.
+
+## M50 step 0: D39 written (Proposed)
+- User chose Groq as the free fallback model (2026-12-17). D39 written from Groq's own docs, fetched the same day.
+- Finding: Groq's table gives 100 requests and 200,000 tokens a day per chat model (gpt-oss-120b, gpt-oss-20b), not the 1,000 a day the third-party lists said. That is roughly 50 questions or 25–50 drafts a day, about a tenth of Cloudflare's.
+- User chose: one model (gpt-oss-120b, about 100 calls a day); switch only when the quota is used; Groq must pass the two safety targets. D39 Accepted.
+- Nothing built yet. Roadmap: M50, before M35.
+
+## M50 steps 1–4: the Groq fallback built (D39)
+- User added `GROQ_API_KEY` to `.dev.vars`. Spike (7 calls): limits confirmed at 100 requests a day and 8,000 tokens a minute; token costs in D39(i).
+- User decision (2026-12-23): Groq's per-minute limit says "try again in a minute" (`AI_UNAVAILABLE`); only a wait of over 60 seconds says the day's quota is used. D39(e) amended.
+- `worker/groq.ts` (the call), `worker/handler.ts` (tried only when Cloudflare's daily quota is gone; the log names provider and model), `worker/index.ts` (on only when the key is set). The Tutor and Draft a design notes name Groq.
+- Eval Worker: `EVAL_MODEL:groq`, started with `--env-file "$PWD/.dev.vars"`; it waits out the per-minute limit.
+- Tests first: 9 new (`groq.test.ts` 4, `handler.test.ts` 5), red before the code. 994 tests pass; both typechecks clean; build and Worker dry run pass.
+- Real check through the eval Worker: one scenario question (nothing given away, numbers right) and one draft (passed first time).
+- Not checked: the switch itself with a really used-up Cloudflare quota (tested with a fake). Left: both evals over two days, reading Groq's Services Agreement, then the user decides whether to switch it on.
+
+## M50 step 5, day 1: Groq evals (D39j)
+- 29 of the 50 tutor questions answered. No solution given away (0 of 8), but one wrong number shown (25 of 26 right), so Groq has **not** passed the gate yet.
+- Found: figures written as words ("eighty-three percent") aren't checked by D35c.
+- Fixed, test first: the grader reads "20 %" as "20%". The eval Worker retries short faults and prints the reason.
+- Left: 21 tutor questions, the 30 drafts, the user's decision on tightening D35c, Groq's Services Agreement.
+
+## M50 step 5b: the number check tightened (D35c amended, D39k)
+- User decision. `src/tutor/check.ts`: a figure is held to the part named nearest before it; "eighty-three percent" is read as 83% (`inDigits`). The refusal sent back to the model says which part it reads as. The grader uses the same helpers.
+- Tests first: 5 new, 4 failing before the code. Two older tests recorded the gap itself (swapped figures shown) and now expect the refusal, as the amended D35c says.
+- Replay of saved answers: Groq's wrong 10% refused; none of the 35 answers of GLM's final run newly refused.
+- 1,000 tests pass; typecheck clean; build passes. No model call made; the next eval run is the first with the new check.

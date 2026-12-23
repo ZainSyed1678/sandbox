@@ -41,7 +41,7 @@ it("drafts", async () => {
     outcomes.push(o);
     console.log(`${i + 1}/${cases.length} ${d.id}: ${o.error ?? (o.passed ? `passed after ${o.calls}` : "failed")}`);
     if (o.error === "QUOTA_USED") {
-      console.log("The day's free neurons are used up; stopping. The report has the drafts run so far.");
+      console.log("The day's free quota is used up; stopping. The report has the drafts run so far.");
       break;
     }
   }

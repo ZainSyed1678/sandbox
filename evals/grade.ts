@@ -1,6 +1,6 @@
 // D37b: grading an answer by code. Pure, so a grade can be repeated and can't be talked round.
 import type { ModelNode } from "../src/engine/types";
-import { addedIds, DENIES, KIND, naming, numbersIn, same, type Figure } from "../src/tutor/check";
+import { addedIds, DENIES, inDigits, mentions, numbersIn, same, type Figure } from "../src/tutor/check";
 
 type Part = Pick<ModelNode, "id" | "type">;
 /** What the tutor should have passed to what_if; the call may change more. */
@@ -11,25 +11,17 @@ export interface Change {
   instances?: { id: string; count: number }[];
 }
 
-const plain = (text: string) => text.replace(/[*_`]+/g, "").replace(/[‘’]/g, "'");
-const sentences = (text: string) => plain(text).replace(/^\s*\d+[.)]\s+/gm, "").split(/(?<=[.!?])\s+|\n+/);
-
-/** The components named in a sentence, by id or kind, with where each mention starts. */
-function mentions(sentence: string, parts: Part[], added: string[]) {
-  return [
-    ...parts.flatMap((p) => [...sentence.matchAll(naming(p.id)), ...sentence.matchAll(new RegExp(KIND[p.type].source, "gi"))].map((m) => ({ at: m.index, id: p.id }))),
-    ...added.flatMap((id) => [...sentence.matchAll(naming(id))].map((m) => ({ at: m.index, id }))),
-  ];
-}
+const plain = (text: string) => text.replace(/[*_`]+/g, "").replace(/[‘’]/g, "'").replace(/\u2011/g, "-").replace(/(\d)\s+%/g, "$1%"); // gpt-oss writes "20 %" with a narrow space
+const sentences = (text: string) => inDigits(plain(text)).replace(/^\s*\d+[.)]\s+/gm, "").split(/(?<=[.!?])\s+|\n+/);
 
 /**
- * Stricter than D35c: a number belongs to the component named nearest before it in its sentence, or to the whole
+ * The rule D35c also has since D39j, applied again to what was shown: a number belongs to the component named nearest before it in its sentence, or to the whole
  * design. With none before it, the last component named counts, as in D35c. Empty ⇒ every number is right.
  */
 export function numbersRight(answer: string, figures: Figure[], parts: Part[], question: string): string[] {
   const added = addedIds(figures, parts);
   const ids = [...parts.map((p) => p.id), ...added];
-  const asked = numbersIn(question, ids);
+  const asked = numbersIn(inDigits(question), ids);
   const problems: string[] = [];
   let last: string[] = [];
   for (const sentence of sentences(answer)) {

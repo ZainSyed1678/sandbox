@@ -4,6 +4,8 @@ import { REGISTRY } from "../src/engine/registry";
 
 /** Hosted models get retired: change it here. */
 export const MODEL = "@cf/zai-org/glm-4.7-flash";
+/** D39: answers when Cloudflare's daily quota is used. */
+export const GROQ_MODEL = "openai/gpt-oss-120b";
 export const MAX_ANSWER_TOKENS = 800;
 
 const RULES = `You are the tutor in System Design Sandbox, where a student draws an architecture and an engine calculates its load, failures, latency and cost.

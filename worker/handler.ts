@@ -1,6 +1,6 @@
 // D34: the AI Worker's two routes. Everything from outside (clock, counter, bot check, model) comes in through Deps.
 import { z } from "zod";
-import { MAX_ANSWER_TOKENS, systemPrompt, tools } from "./prompt";
+import { GROQ_MODEL, MAX_ANSWER_TOKENS, MODEL, systemPrompt, tools } from "./prompt";
 import { personKey, sessionValid, signSession } from "./session";
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -17,7 +17,9 @@ const STATUS = {
 } as const;
 export type ErrorCode = keyof typeof STATUS;
 
-export type LogEntry = { event: "chat"; tokensIn: number; tokensOut: number } | { event: "AI_UNAVAILABLE" | "QUOTA_USED" };
+export type LogEntry =
+  | { event: "chat"; provider: "cloudflare" | "groq"; model: string; tokensIn: number; tokensOut: number }
+  | { event: "AI_UNAVAILABLE" | "QUOTA_USED" };
 
 export interface Deps {
   secret: string;
@@ -27,10 +29,12 @@ export interface Deps {
   /** Counts one call; the calls left today, or null when none are. */
   takeCall(person: string): Promise<number | null>;
   runModel(input: object): Promise<unknown>;
+  /** D39: Groq, tried only when the daily quota is gone. Left out when it isn't set up. */
+  runFallback?(input: object): Promise<unknown>;
   log(entry: LogEntry): void;
 }
 
-class Refusal extends Error {
+export class Refusal extends Error {
   constructor(readonly code: ErrorCode) {
     super(code);
   }
@@ -109,18 +113,26 @@ async function chat(request: Request, deps: Deps) {
   const callsLeft = await deps.takeCall(person);
   if (callsLeft === null) throw new Refusal("PERSON_LIMIT");
 
-  const reply = Reply.parse(
-    await deps.runModel({
-      messages: [{ role: "system", content: systemPrompt(mode) }, ...messages],
-      tools: tools(mode),
-      temperature: 0.2,
-      max_completion_tokens: MAX_ANSWER_TOKENS,
-      chat_template_kwargs: { enable_thinking: false },
-    }),
-  );
+  const input = {
+    messages: [{ role: "system", content: systemPrompt(mode) }, ...messages],
+    tools: tools(mode),
+    temperature: 0.2,
+    max_completion_tokens: MAX_ANSWER_TOKENS,
+    chat_template_kwargs: { enable_thinking: false },
+  };
+  let from: { provider: "cloudflare" | "groq"; model: string } = { provider: "cloudflare", model: MODEL };
+  let raw: unknown;
+  try {
+    raw = await deps.runModel(input);
+  } catch (e) {
+    if (!quotaUsed(e) || !deps.runFallback) throw e;
+    from = { provider: "groq", model: GROQ_MODEL };
+    raw = await deps.runFallback(input);
+  }
+  const reply = Reply.parse(raw);
   const { content, tool_calls } = reply.choices[0]!.message;
   if (!content && !tool_calls?.length) throw new Refusal("AI_UNAVAILABLE");
-  deps.log({ event: "chat", tokensIn: reply.usage?.prompt_tokens ?? 0, tokensOut: reply.usage?.completion_tokens ?? 0 });
+  deps.log({ event: "chat", ...from, tokensIn: reply.usage?.prompt_tokens ?? 0, tokensOut: reply.usage?.completion_tokens ?? 0 });
   return { message: { role: "assistant", content: content ?? "", ...(tool_calls?.length ? { tool_calls } : {}) }, callsLeft };
 }
 

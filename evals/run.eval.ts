@@ -40,7 +40,7 @@ it("evals", async () => {
     outcomes.push(o);
     console.log(`${i + 1}/${questions.length} ${q.id}: ${o.error ?? (o.shown === false ? "engine's words" : "done")}`);
     if (o.error === "QUOTA_USED") {
-      console.log("The day's free neurons are used up; stopping. The report has the questions run so far.");
+      console.log("The day's free quota is used up; stopping. The report has the questions run so far.");
       break;
     }
   }

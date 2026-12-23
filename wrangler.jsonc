@@ -10,7 +10,7 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/*"]
   },
-  "ai": { "binding": "AI" },
+  "ai": { "binding": "AI", "remote": true },
   "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] },
   // The free plan only has SQLite-backed Durable Objects.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }]

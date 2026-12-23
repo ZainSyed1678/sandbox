@@ -34,11 +34,11 @@ describe("running a question", () => {
     expect(m.sent[0]!.mode).toBe("sandbox");
   });
 
-  it("catches swapped figures and a missed point", async () => {
-    const o = await runQuestion(q("why-monolith"), script(says("api1 is at 50% and db1 is at 120%.")).call);
-    expect(o.shown).toBe(true); // D35c lets the swap through
-    expect(o.numbers).toEqual(["50% is not a figure for api1", "120% is not a figure for db1"]);
-    expect(o.missing).toEqual([]);
+  it("never shows swapped figures (D35c since D39j), and catches a missed point", async () => {
+    const swapped = says("api1 is at 50% and db1 is at 120%.");
+    const o = await runQuestion(q("why-monolith"), script(swapped, swapped, swapped, swapped).call);
+    expect(o).toMatchObject({ shown: false, calls: 4, error: null, numbers: [] });
+    expect(o.answer).not.toContain("50%");
     const off = await runQuestion(q("why-monolith"), script(says("The design is fine.")).call);
     expect(off.missing).toEqual(q("why-monolith").words);
   });

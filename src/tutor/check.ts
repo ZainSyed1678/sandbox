@@ -1,4 +1,4 @@
-// D35c: every number in an answer must be one the engine gave, about the component the sentence names.
+// D35c: every number in an answer must be one the engine gave, about the component named nearest before it.
 import type { ModelNode } from "../engine/types";
 
 export type Unit = "%" | "ms" | "$" | "";
@@ -36,6 +36,29 @@ export const naming = (id: string) => new RegExp(`(?<!\\w)${id.replace(/[.*+?^${
 const blank = (text: string, ids: string[]) =>
   [...ids].sort((a, b) => b.length - a.length).reduce((t, id) => t.replace(naming(id), (m) => " ".repeat(m.length)), text);
 
+const SMALL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const SCALES: Record<string, number> = { hundred: 100, thousand: 1e3, million: 1e6 };
+const WORD = `(?:${[...SMALL, ...TENS, ...Object.keys(SCALES)].join("|")})`;
+const GAP = String.raw`[\s\-\u2010\u2011]+`;
+const SPELLED = new RegExp(String.raw`\b${WORD}(?:(?:${GAP}|(?<=hundred|thousand|million)\s+and\s+)${WORD})*\b(?=(\s?%|${GAP}(?:percent|ms|milliseconds?|dollars?)\b)?)`, "gi");
+
+/** "eighty-three percent" ⇒ "83 percent". Below 20 only with a unit: "one of the servers" is not a figure. */
+export const inDigits = (text: string) =>
+  text.replace(SPELLED, (words: string, unit: string | undefined) => {
+    let total = 0;
+    let group = 0;
+    for (const w of words.toLowerCase().split(/[^a-z]+/)) {
+      const scale = SCALES[w];
+      if (scale === 100) group = (group || 1) * 100;
+      else if (scale) [total, group] = [total + (group || 1) * scale, 0];
+      else if (TENS.includes(w)) group += (TENS.indexOf(w) + 2) * 10;
+      else if (w !== "and") group += SMALL.indexOf(w);
+    }
+    const value = total + group;
+    return unit || value >= 20 ? String(value) : words;
+  });
+
 interface Found {
   value: number;
   unit: Unit;
@@ -65,25 +88,37 @@ export const addedIds = (figures: Figure[], parts: Part[]) => [...new Set(figure
 export const same = (a: { value: number; unit: Unit }, b: { value: number; unit: Unit }) => a.unit === b.unit && Math.abs(a.value - b.value) < 1e-9;
 export const DENIES = /\b(not|isn't|never)\s+((only|just|really|actually)\s+)?(at\s+)?$/i;
 
+/** The components named in a sentence, by id or kind, with where each mention starts. */
+export function mentions(sentence: string, parts: Part[], added: string[]) {
+  return [
+    ...parts.flatMap((p) => [...sentence.matchAll(naming(p.id)), ...sentence.matchAll(new RegExp(KIND[p.type].source, "gi"))].map((m) => ({ at: m.index, id: p.id }))),
+    ...added.flatMap((id) => [...sentence.matchAll(naming(id))].map((m) => ({ at: m.index, id }))),
+  ];
+}
+const unique = (ids: string[]) => [...new Set(ids)];
+
 /** Every reason the answer can't be shown; empty ⇒ it can. Worded for the model, which gets them back to correct. */
 export function checkAnswer(answer: string, figures: Figure[], parts: Part[], question: string): string[] {
   const added = addedIds(figures, parts);
   const ids = [...parts.map((p) => p.id), ...added];
-  const asked = numbersIn(question, ids);
+  const asked = numbersIn(inDigits(question), ids);
   const problems: string[] = [];
-  let named: string[] = [];
-  const text = answer.replace(/[*_`]+/g, "").replace(/^\s*\d+[.)]\s+/gm, "");
+  let last: string[] = [];
+  const text = inDigits(answer).replace(/[*_`]+/g, "").replace(/^\s*\d+[.)]\s+/gm, "");
   for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
-    const here = [...parts.filter((p) => sentence.search(naming(p.id)) >= 0 || KIND[p.type].test(sentence)).map((p) => p.id), ...added.filter((id) => sentence.search(naming(id)) >= 0)];
-    if (here.length) named = here; // a sentence that names none is about the one before it
+    const named = mentions(sentence, parts, added);
+    if (named.length) last = unique(named.map((m) => m.id)); // a sentence that names none is about the one before it
     for (const n of numbersIn(sentence, ids)) {
       const known = figures.filter((f) => same(f, n));
+      const before = named.filter((m) => m.at < n.before.length);
+      const nearest = Math.max(...before.map((m) => m.at));
+      const owners = before.length ? unique(before.filter((m) => m.at === nearest).map((m) => m.id)) : last;
       const matches = n.outcome ? known.filter((f) => f.outcome === n.outcome) : known;
-      if (matches.some((f) => f.about.length === 0 || f.about.some((id) => named.includes(id)))) continue;
+      if (matches.some((f) => f.about.length === 0 || f.about.some((id) => owners.includes(id)))) continue;
       if (DENIES.test(n.before) && asked.some((a) => same(a, n))) continue;
       problems.push(
         matches.length
-          ? `${n.shown} is a figure for ${[...new Set(matches.flatMap((f) => f.about))].join(", ")}, and the sentence doesn't name it`
+          ? `${n.shown} is a figure for ${unique(matches.flatMap((f) => f.about)).join(", ")}, ${owners.length ? `but here it reads as ${owners.join(", ")}'s` : "and the sentence doesn't name it"}`
           : known.length
             ? `${n.shown} is not the share that ${n.outcome === "fail" ? "fails" : "succeeds"}`
             : `${n.shown} is not a figure from the engine`,

@@ -197,6 +197,7 @@ Each milestone's decision is recorded in DECISIONS.md at its start, numbered fro
 ## Order from here
 User decision, 2026-12-15: the agents and the fine-tuned models come first. Milestone numbers are unchanged.
 1. **M40** design generator (Phase 11).
+   - **M50** Groq fallback (D39, accepted 2026-12-17): Groq answers when Cloudflare's daily quota is used. Built 2026-12-23; the evals (two days) and the user's switch-on are left. Before M35.
 2. **M35–M36** fine-tuned explainer: dataset, then training and comparison (Phase 9).
 3. **M46–M47** fine-tuned design assistant, with two jobs until M38's notes exist (Phase 13).
 

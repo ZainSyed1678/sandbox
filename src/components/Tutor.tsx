@@ -138,7 +138,7 @@ export function Tutor() {
     <section aria-label="Tutor" className="flex flex-1 flex-col">
       <div className="flex items-start justify-between gap-3">
         <p className="text-[12px] leading-4 text-pencil">
-          Answers come from an AI and can be wrong. The figures come from the engine. Questions and your design are sent to Cloudflare to be answered; this site doesn&apos;t store them.
+          Answers come from an AI and can be wrong. The figures come from the engine. Questions and your design are sent to Cloudflare, or to Groq when Cloudflare&apos;s daily quota is used; this site doesn&apos;t store them.
         </p>
         {items.length > 0 && <button type="button" onClick={clear} className={`${plain} h-[30px] flex-none`}>Clear chat</button>}
       </div>

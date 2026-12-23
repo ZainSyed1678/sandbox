@@ -213,9 +213,44 @@ describe("the number check (D35c)", () => {
   });
 
   // Known gaps, recorded in D35c. If one of these starts failing, the check got better: update D35c.
-  it("does not catch figures swapped in one sentence, or numbers in words", () => {
-    expect(problems("api1 is at 50% and db1 is at 120%.")).toEqual([]);
+  it("does not catch fractions or small counts in words, or an earlier part of a list", () => {
     expect(problems("Half of your requests fail.")).toEqual([]);
+    expect(problems("You have three API servers.")).toEqual([]);
+    expect(problems("The database and the API server are at 120%.")).toEqual([]);
+  });
+
+  it("holds a figure to the part named nearest before it (D39j)", () => {
+    expect(problems("api1 is at 50% and db1 is at 120%.")).toEqual(["50% is a figure for db1, but here it reads as api1's", "120% is a figure for api1, but here it reads as db1's"]);
+    // Groq on Cut the bill: true for the API servers (10%), not for the load balancer (3%) or the replicas (9%).
+    const nodes = [{ id: "lb1", type: "lb" as const }, { id: "api1", type: "api" as const }, { id: "api2", type: "api" as const }, { id: "db1", type: "sql" as const }];
+    const pct = (value: number, id: string) => ({ value, unit: "%" as const, about: [id], outcome: null });
+    const bill = [pct(3, "lb1"), pct(10, "api1"), pct(10, "api2"), pct(9, "db1")];
+    expect(checkAnswer("The cost comes from each API server, the load balancer, and the database replicas running at only about 10\u202f% of their capacity.", bill, nodes, "")).toHaveLength(1);
+    expect(checkAnswer("The API servers run at 10%, the load balancer at 3% and the database replicas at 9%.", bill, nodes, "")).toEqual([]);
+    expect(checkAnswer("api1 is at 10%. The other API servers are at 10% too.", bill, nodes, "")).toEqual([]);
+  });
+
+  it("uses any part the sentence names when none comes before the figure", () => {
+    expect(problems("At 120%, api1 drops requests.")).toEqual([]);
+    expect(problems("At 120%, db1 drops requests.")).not.toEqual([]);
+  });
+
+  it("reads numbers written as words", () => {
+    expect(problems("api1 is at one-hundred-twenty percent.")).toEqual([]);
+    expect(problems("api1 is at one hundred and twenty percent.")).toEqual([]);
+    expect(problems("**Eighty\u2011three percent** of requests succeed and seventeen percent fail.")).toEqual([]);
+    expect(problems("Your six thousand users pay three hundred dollars.")).toEqual([]);
+    expect(problems("api1 is at ninety-five percent.")).not.toEqual([]);
+    expect(problems("api1 is at fifty percent.")).not.toEqual([]);
+    expect(problems("Eighty-three percent of requests fail.")).not.toEqual([]);
+    expect(problems("Only five percent of requests fail.")).not.toEqual([]);
+    expect(problems("It has seven thousand users.")).not.toEqual([]);
+    expect(problems("api1 is at 120%, not at fifty percent.", "Isn't the API at 50%?")).toEqual([]);
+  });
+
+  it("leaves ordinary words alone", () => {
+    expect(problems("One of the parts is overloaded, for two reasons. Thousands of users wait, and nobody is happy.")).toEqual([]);
+    expect(problems("The first ten or so requests.")).toEqual([]);
   });
 });
 

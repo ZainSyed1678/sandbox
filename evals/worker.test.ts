@@ -30,10 +30,10 @@ describe("eval worker", () => {
   });
 
   it("refuses to start without a model it knows", async () => {
-    for (const bad of [undefined, "gpt"]) {
+    for (const bad of [undefined, "gpt", "groq"]) {
       const r = await worker.fetch(post("/api/session", { token: "x" }), env(bad).env);
       expect(r.status).toBe(500);
-      expect(await r.text()).toMatch(/EVAL_MODEL must be glm or granite/);
+      expect(await r.text()).toMatch(/EVAL_MODEL must be glm, granite or groq/);
     }
   });
 });

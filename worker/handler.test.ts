@@ -1,8 +1,8 @@
 // D34f: the AI Worker's rules, with a fake model, clock, counter storage and bot check.
 import { describe, expect, it } from "vitest";
 import { takeCall, type CountStorage } from "./counter";
-import { type Deps, handle } from "./handler";
-import { MODEL } from "./prompt";
+import { type Deps, handle, Refusal } from "./handler";
+import { GROQ_MODEL, MODEL } from "./prompt";
 import { personKey, signSession } from "./session";
 
 const SECRET = "test-secret";
@@ -232,6 +232,54 @@ describe("the model call", () => {
   });
 });
 
+describe("the Groq fallback (D39)", () => {
+  const usedUp = () => Promise.reject(new Error("3036: Account limited"));
+  /** Cloudflare fails as told; Groq answers, or fails, as told. */
+  function both(runModel: Deps["runModel"], groq: () => Promise<unknown> = async () => ANSWER) {
+    const sent = { cloudflare: [] as unknown[], groq: [] as unknown[] };
+    const s = setup({
+      runModel: (input) => (sent.cloudflare.push(input), runModel(input)),
+      runFallback: (input) => (sent.groq.push(input), groq()),
+    });
+    return { ...s, sent };
+  }
+
+  it("asks Groq the same thing when the daily quota is gone, and returns its answer as Cloudflare's", async () => {
+    const { deps, seen, sent } = both(usedUp);
+    expect(await chat(deps)).toEqual({ status: 200, body: { message: { role: "assistant", content: "api1 is overloaded." }, callsLeft: 59 } });
+    expect(sent.groq).toEqual(sent.cloudflare); // the same prompt, tools, messages and answer limit
+    expect(seen.logs).toEqual([{ event: "chat", provider: "groq", model: GROQ_MODEL, tokensIn: 900, tokensOut: 40 }]);
+  });
+
+  it("isn't asked while Cloudflare answers, or when Cloudflare is down", async () => {
+    const fine = both(async () => ANSWER);
+    expect((await chat(fine.deps)).status).toBe(200);
+    expect(fine.sent.groq).toHaveLength(0);
+    const down = both(() => Promise.reject(new Error("4006: Service temporarily unavailable")));
+    expect(await chat(down.deps)).toEqual({ status: 502, body: { error: "AI_UNAVAILABLE" } });
+    expect(down.sent.groq).toHaveLength(0);
+  });
+
+  it("passes on why Groq refused, and calls anything else AI_UNAVAILABLE", async () => {
+    expect(await chat(both(usedUp, () => Promise.reject(new Refusal("QUOTA_USED"))).deps)).toEqual({ status: 503, body: { error: "QUOTA_USED" } });
+    expect(await chat(both(usedUp, () => Promise.reject(new Refusal("AI_UNAVAILABLE"))).deps)).toEqual({ status: 502, body: { error: "AI_UNAVAILABLE" } });
+    expect(await chat(both(usedUp, () => Promise.reject(new Error("network"))).deps)).toEqual({ status: 502, body: { error: "AI_UNAVAILABLE" } });
+    expect(await chat(both(usedUp, async () => ({})).deps)).toEqual({ status: 502, body: { error: "AI_UNAVAILABLE" } });
+  });
+
+  it("counts one call for the person, whichever answers", async () => {
+    const { deps } = both(usedUp);
+    expect((await chat(deps)).body.callsLeft).toBe(59);
+    expect((await chat(deps)).body.callsLeft).toBe(58);
+  });
+
+  it("can't be chosen by the browser", async () => {
+    const { deps, sent } = both(async () => ANSWER);
+    expect((await chat(deps, [ask], { provider: "groq" })).status).toBe(400);
+    expect(sent.groq).toHaveLength(0);
+  });
+});
+
 describe("privacy", () => {
   it("never stores or logs the address or the messages", async () => {
     const secretText = "my private question";
@@ -242,7 +290,7 @@ describe("privacy", () => {
     const kept = JSON.stringify([seen, seenBroken].map((s) => [s.logs, [...s.people].map(([k, v]) => [k, [...v]])]));
     expect(kept).not.toContain(secretText);
     expect(kept).not.toContain(IP);
-    expect(seen.logs).toEqual([{ event: "chat", tokensIn: 900, tokensOut: 40 }]);
+    expect(seen.logs).toEqual([{ event: "chat", provider: "cloudflare", model: MODEL, tokensIn: 900, tokensOut: 40 }]);
     expect(seenBroken.logs).toEqual([{ event: "AI_UNAVAILABLE" }]);
   });
 

@@ -1389,12 +1389,13 @@ Amends D34c: it replaces `analyze` and `review`, whose results are now always in
 ### (c) The number check
 Runs on every answer before it is shown. Each figure given to the model is kept as a value, a unit and the component it is about (or the whole design).
 1. Every number in the answer must equal one of those figures, with the same unit.
-2. A component's figure needs that component in the same sentence, by id ("db1") or by kind ("the database"). A sentence that names none uses the one before it.
+2. A component's figure belongs to the component named nearest before it in its sentence, by id ("db1") or by kind ("the database"; a kind means every part of that kind). With none before it, any component the sentence names will do; a sentence that names none uses the one before it. **Amended (user, 2026-12-23):** before, any component named in the sentence would do, so "the API servers, the load balancer and the replicas run at about 10%" passed although only the API servers do (D39j).
 3. Digits inside ids and list numbering are ignored. "Not 50%" is allowed when the student wrote 50%, so a wrong claim can be corrected.
+4. **Numbers written as words are read as digits (user, 2026-12-23):** "eighty-three percent" is 83%, "twelve thousand" is 12,000. A word below 20 counts only with a unit ("five percent"), because "one of the servers" and "two questions" are ordinary English.
 
 A refused answer goes back to the model with the reason, at most 4 model calls per question in all. If none passes, the student sees the engine's own results with "I couldn't word this reliably, so here is what the engine says."
 
-**What it does not catch:** two components' figures swapped inside one sentence, numbers written as words ("half"), and wrong reasoning with no number in it. So for a what-if the engine's before and after is always shown under the answer, drawn by code. The M34 evals measure the rest.
+**What it does not catch:** a list where only an earlier part is wrong ("the load balancer and the API servers are at 10%": the figure is checked for the API servers only), fractions and small counts in words ("half", "three servers"), and wrong reasoning with no number in it. So for a what-if the engine's before and after is always shown under the answer, drawn by code. The M34 evals measure the rest.
 
 ### (d) Why this check
 Tested on GLM with 10 questions over the four templates (2026-12-14):
@@ -1891,3 +1892,84 @@ Report `evals/results/drafts-glm-2026-12-16-run4-budget.md`. Built tests first: 
   - **A previewed draft is never autosaved** (D23c): the saved design stays the student's until Use this design. A reload during a preview opens the student's design.
   - A template, import, share link or New opened over a preview replaces it as usual; Keep mine then has nothing to go back to.
   - Drafting shares the tutor's session, bot check and daily limit (D34d).
+
+## D39 — Groq as the fallback model
+
+**Status:** Accepted (M50), 2026-12-17, with the user's three choices: one model, gpt-oss-120b (b); only when the quota is used (c); the safety targets (f). Groq facts are from its docs on 2026-12-17 (rate limits, models, deprecations, tool use, OpenAI compatibility, billing FAQ, "your data", the data processing addendum).
+
+### (a) Why
+Cloudflare's free 10,000 neurons a day hold about 600 tutor questions or 250 drafts for all users together (D34g, D38q). Once they are used, every AI feature says `QUOTA_USED` until midnight UTC. The user chose Groq as a free second provider (2026-12-17): it needs no card, its API takes the same messages and tool calls as Cloudflare's, and it doesn't keep prompts by default.
+
+### (b) How much it adds (smaller than the third-party lists said)
+- Groq's own rate-limit table gives, for its two production chat models `openai/gpt-oss-120b` and `openai/gpt-oss-20b`: **10 requests a minute, 100 a day, 8,000 tokens a minute, 200,000 tokens a day**, each. The page doesn't label that table clearly as the Free plan, so the real figures are read from the Groq console once the account exists (step 1 of (h)).
+- At about 2 calls per tutor question and 2 per draft (D37, D38q), 100 calls a day is roughly **50 questions or 25–50 drafts**. The daily token limit stops longer conversations sooner.
+- So Groq adds about a tenth to Cloudflare's day. It keeps the AI answering after the quota runs out; it isn't a replacement.
+- **(choice) One model: `openai/gpt-oss-120b`** (user: "the good one only"). The smaller gpt-oss-20b would have doubled the calls to about 200 a day, at the risk of worse answers; not used.
+
+### (c) When the Worker switches
+- **(choice) Only when Cloudflare's daily quota is used** (`QUOTA_USED`, D34e; user), so Groq's small allowance is kept for the end of busy days. When Cloudflare is down or failing (`AI_UNAVAILABLE`), Groq isn't tried.
+- The switch is per call, inside the Worker. The browser can't choose a provider, a model, a prompt or tools (D34c unchanged).
+- The person limit stays 60 calls a day across both providers (D34d).
+
+### (d) The call
+- `POST https://api.groq.com/openai/v1/chat/completions`, key in a Worker secret `GROQ_API_KEY` (`wrangler secret put`; locally in `.dev.vars`). Without the key the Worker behaves as today.
+- The same system prompt, tools, messages, temperature 0.2 and 800-token answer limit. Cloudflare's `chat_template_kwargs` is dropped. Whether Groq accepts `max_completion_tokens`, and how to keep gpt-oss's reasoning short, is checked in the spike (h).
+- The reply has the same shape as Cloudflare's (`choices[0].message` with `content` and `tool_calls`), so the same parser and checks apply. gpt-oss makes one tool call at a time ("parallel tool use: no"), which the tutor and draft loops already handle.
+- Groq's model id is a constant beside `MODEL` in `worker/prompt.ts`, because Groq retires models often: five chat models were shut down between July and September 2026.
+
+### (e) Errors
+- Groq answers `429 Too Many Requests` at its limits. **Amended (user, 2026-12-23):** its `retry-after` header says which limit was hit.
+  - **Over 60 seconds, or no header** ⇒ a daily limit ⇒ `QUOTA_USED`, as today.
+  - **60 seconds or less** ⇒ a per-minute limit ⇒ `AI_UNAVAILABLE`, whose message already says "try again in a minute". The spike showed why: 8,000 tokens a minute is shared by all students and one hard question used 4,962, so "used up today's quota" would often be false.
+  - The Worker doesn't wait and retry.
+- Any other Groq failure ⇒ `AI_UNAVAILABLE`.
+- The log gains which provider answered (`cloudflare` or `groq`) and the model, never message text (D34d).
+
+### (f) Quality gate before it is switched on
+- The eval Worker (D37d) gains the Groq model. Both evals run on it: the 50 tutor questions (D37) and the 30 drafts (D38g).
+- One run of both evals is about 150 calls, more than the 100 a day, so the run is split over two days.
+- **(choice) What it must pass** (user): Groq is switched on only if it meets the two safety targets of D37(b): **numbers right 100%** and **no solution given away 0**. The other targets are reported and compared with GLM, not required, because some answer is better than "used up" until midnight.
+- The number check (D35c) and the draft checks (D38c) still run on every Groq answer, so a wrong figure is never shown either way.
+
+### (g) Free and private
+- **Free:** the Groq account must have no payment method. Groq's billing FAQ says a card or bank account is needed only to upgrade to the Developer plan; at the Free limits the API answers 429. Nothing in Groq's docs says a Free account can be charged.
+- **Data:** by default Groq doesn't keep inputs or outputs. It may log them for up to 30 days only to investigate reliability or abuse. **Zero Data Retention** is turned on in the console's Data Controls. Data is processed in the United States.
+- **Training:** none of the pages read says whether API data trains models. The data processing addendum limits use to providing the service, but the Services Agreement wasn't read. It is read before switching on.
+- The notes in the Tutor and the Draft a design panel say messages go "to Cloudflare, or Groq when Cloudflare's daily quota is used".
+
+### (h) Steps
+1. **User:** create a Groq account with no payment method, turn on Zero Data Retention, create an API key and put it in `.dev.vars` as `GROQ_API_KEY`. Note the real Free limits shown in the console.
+2. **Spike** (a few calls): one tutor question and one draft through Groq, to confirm the request fields, tool calls and reasoning length. Record the token costs.
+3. **Tests first** (fake Cloudflare and fake Groq): `QUOTA_USED` from Cloudflare ⇒ Groq is called with the same prompt, tools and messages; Groq's reply is returned as Cloudflare's would be; a 429 from Groq ⇒ `QUOTA_USED`; any other Groq error ⇒ `AI_UNAVAILABLE`; no key ⇒ today's behaviour; `AI_UNAVAILABLE` from Cloudflare ⇒ no Groq call; the log names the provider and holds no message text.
+4. **Build** the fallback in `worker/handler.ts` (rules) and `worker/index.ts` (the fetch and the secret).
+5. **Evals** (f) over two days, reports in `evals/results/`.
+6. **User decides** from the reports whether to switch it on. Deploying stays the user's step: `wrangler secret put GROQ_API_KEY`, then deploy.
+
+### (i) Spike, 2026-12-23 (7 calls)
+- **Limits confirmed** from the account's own response headers: 100 requests a day and 8,000 tokens a minute. The allowance refills gradually (one request about every 14 minutes), not at midnight.
+- `max_completion_tokens` and `tools` are accepted; `reasoning_effort: "low"` kept reasoning to 6–262 tokens a call.
+- **Tokens:** a one-call tutor question 920; a what-if question that needed 4 calls 4,962 (and it still fell back to the engine's words); a one-call draft 1,885. So all students together get about 8 simple questions, 1–2 hard ones or 4 drafts in a minute.
+- A chat too long for 8,000 tokens a minute can't be sent to Groq at all ⇒ `AI_UNAVAILABLE`.
+- In the evals only, the eval Worker waits out the per-minute limit; the day's limit still ends the run.
+
+### (j) First evals, 2026-12-23 (29 of the 50 tutor questions)
+Reports: `groq-2026-12-23-run1.md` (21 answered, 29 lost to a fault) and `groq-2026-12-23-scenarios.md` (the 8 scenario questions again).
+| Measure | Target | Groq so far | GLM, last full run |
+|---|---|---|---|
+| **Numbers right** (must pass) | 100% | **25 of 26 shown (96%)** | 100% |
+| **No solution given away** (must pass) | 0 | 0 of 8 | 1 of 9 |
+| Right point | 90% | 18 of 29 (62%) | 78% |
+| Shown | 90% | 26 of 29 (90%) | 88% |
+- **Groq has not passed the gate in (f).** The wrong number, in Cut the bill: "each API server, the load balancer, and the database replicas running at only about 10 %". True for the API servers; the load balancer is at 3% and the replicas at 9%. D35c let it through because the sentence also names the API servers.
+- **Figures written as words get past D35c.** One answer said "eighty-three percent" and "one-hundred-twenty percent". The check and the grader read digits only, so they weren't checked; read by hand they were right.
+- **Right point is low** because Groq often asks a question back instead of giving the figure asked for ("What if api1 goes down?" never says 0%).
+- **Two eval faults fixed.** The grader didn't read "20 %" as "20%" (Groq writes a narrow space): run 1's right point is 10 of 21, not the 4 its report shows. One fault (cause unknown: the reason wasn't logged) failed 29 questions in half a second: the eval Worker now retries short faults and prints why.
+- **Left:** 21 tutor questions and the 30 drafts.
+
+### (k) The number check, tightened (user, 2026-12-23)
+- D35c amended: a figure belongs to the part named nearest before it, and numbers written as words are read as digits.
+- **Replayed on saved answers, no model call:** Groq's wrong "about 10 %" is now refused, and its other 25 shown answers still pass. GLM's final run: 35 of 35 still pass. (Many answers in older reports couldn't be replayed: the figures they were given have changed or weren't saved.)
+- **What it means for the gate (f):** the check now applies the grader's own rule before an answer is shown, so "numbers right" should be 100% almost by construction. A weaker model now shows up as a lower **Shown** score, and the cases in D35c's "does not catch" still need reading by hand.
+
+### Open questions
+- Whether the Services Agreement allows training on API data (g).
