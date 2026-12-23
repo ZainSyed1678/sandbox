@@ -34,6 +34,7 @@ describe("D20b per-node cost", () => {
     ["queue", 30, 60, 120],
     ["cache", 40, 80, 160],
     ["nosql", 80, 160, 320],
+    ["search", 80, 160, 320],
   ] as const)("%s: one instance costs the size's price (S %d, M %d, L %d)", (type, s, m, l) => {
     const at = (size: "S" | "M" | "L") => nodeCost({ id: "n", type, params: { instances: 1, size } } as ModelNode);
     expect([at("S"), at("M"), at("L")]).toEqual([s, m, l]);

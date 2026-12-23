@@ -20,8 +20,8 @@ const limits = (id: string) => {
 };
 
 describe("D29g shipped lessons", () => {
-  it("lessons in order: the templates, three classics, then the v2 features (D30d)", () => {
-    expect(LESSONS.map((l) => l.id)).toEqual(["monolith", "three-tier", "read-heavy", "async", "url-shortener", "news-feed", "image-hosting", "retries", "failover"]);
+  it("lessons in order: the templates, three classics, then the v2 features (D30d) and the new parts (D40i)", () => {
+    expect(LESSONS.map((l) => l.id)).toEqual(["monolith", "three-tier", "read-heavy", "async", "url-shortener", "news-feed", "image-hosting", "retries", "failover", "search", "outside-services", "pub-sub", "rate-limiter", "sharding"]);
   });
   it("each ends with what the model leaves out, in fixed prose", () => {
     for (const l of LESSONS) expect(limits(l.id), l.id).toEqual({ title: "What the model leaves out", placeholders: false, users: undefined, kill: undefined, primaryDown: undefined });
@@ -72,6 +72,47 @@ describe("D29g shipped lessons", () => {
       ["6,000 users, cache1 down", "With cache1 down, its reads go straight to db1 instead of failing: db1 now takes 600 req/s (60%) and 100% still succeed. cache1 is no longer a single point of failure."],
       ["12,000 users, cache1 down", "At 12,000 users with cache1 down, db1 must take every read: 1,200 req/s, and its replica runs at 120%. Only 86% succeed. A fallback only works if the origin has room for the whole load."],
       ["6,000 users, db1's primary down", "With db1's primary down, its one replica is promoted and serves reads and writes alone: 216 req/s (21%). Writes carry on and 100% succeed. Without failover, every write would fail."],
+    ]);
+  });
+  // client1 has 70% of users (80% reads), client2 30% (all searches); one write in five updates the index.
+  // 10,000 users: 700 + 300 a second; index 300 + 700 × 0.2 × 0.2 = 328 ÷ 400 = 82%; db1 700 ÷ 2,000 = 35%.
+  // $300 + $200 + $400 + $60 + $100 + $160 = $1,220.
+  // 20,000: index 600 + 56 = 656 ⇒ 164%, so 400 ÷ 656 of the 600 searches succeed: (1,400 + 365.9) ÷ 2,000 = 88.3%; db1 70%.
+  it("Search (D40c)", () => {
+    expect(read("search").slice(0, 3)).toEqual([
+      ["10,000 users", "Pages and orders go through api1 to db1: 700 a second (35%). Searches go through api2 to search1, which also gets the changes queue1 and worker1 pass on: 328 a second (82%). 100% succeed for $1,220 a month."],
+      ["20,000 users", "At 20,000 users search1 gets 656 a second (164%), so some searches fail and 88% of all requests succeed. Pages and orders are untouched: db1 is only at 70%. If db1 answered the searches too, this rush would compete with every order."],
+      ["10,000 users, search1 down", "With search1 down, every search fails, but nothing else does: 70% succeed. The shop still sells, because api1 never waits for search1: changes to the index go through queue1."],
+    ]);
+  });
+  // Two shops, 300 requests a second each at 6,000 users: api 30%, db 30%.
+  // Shop 1: reads 1 + 7.14 + 1 + 14.29 = 23.43; writes + 201 ⇒ 63.6 ms on average. Shop 2: writes + 1 + 5.03 ⇒ 24.6 ms.
+  it("Outside services (D40d)", () => {
+    expect(read("outside-services").slice(0, 3)).toEqual([
+      ["6,000 users", "Two shops take the same orders. In shop 1, api1 waits for the payment provider ext1; in shop 2, api2 puts the payment on queue1 and answers. Shop 1 takes 64 ms on average, shop 2 takes 25 ms."],
+      ["12,000 users", "At 12,000 users ext1 gets 120 calls a second (120%) and refuses the rest, so 96% of shop 1's requests succeed. In shop 2 worker1 sets the pace: ext2 gets 100 a second (100%) and 100% succeed. The payments worker1 can't do yet (120%) wait in the queue."],
+      ["6,000 users, ext1 and ext2 down", "With both providers down, every order in shop 1 fails: 80% of its requests succeed, all of them reads. Shop 2 still accepts every order (100%), but none of them is paid."],
+    ]);
+  });
+  it("Pub/sub (D40e)", () => {
+    expect(read("pub-sub").slice(0, 3)).toEqual([
+      ["4,000 users", "Each order is published once on topic1 (80 a second), and every subscriber gets its own copy: email1 80, stock1 80. analytics1 only wants one in five: 16. 100% succeed for $760 a month."],
+      ["4,000 users, stock1 down", "With stock1 down, its 80 orders a second pile up. email1 carries on at 80%, analytics1 at 16%, and customers see 100%. A queue would have handed stock1's work to the others, which can't do it."],
+      ["6,000 users", "At 6,000 users 120 orders a second are published. email1 and stock1 each fall behind (120%), while analytics1 is at 24%. Orders still succeed (100%): nobody waits for a subscriber."],
+    ]);
+  });
+  // The Monolith twice. 400 a second each: 1 + 25 + 1 + 10 ÷ 0.6 = 43.67 ms; with the limiter 2 ms more.
+  it("Rate limiter (D40f)", () => {
+    expect(read("rate-limiter").slice(0, 3)).toEqual([
+      ["8,000 users", "Two copies of the same app, 400 requests a second each. The second has limiter1 in front, which lets 450 a second through. Nobody notices it yet: 100% succeed in 46 ms, against 100% in 44 ms without it."],
+      ["12,000 users", "At 12,000 users each app gets 600 a second. api1 is at 120%, so its line never ends: 83% succeed and the wait is unbounded. api2 is held at 90%: 75% succeed in 55 ms on average, and 25% are told at once to try again later. Fewer people served, but nobody left waiting."],
+      ["12,000 users, limiter1 down", "Every request to the second app goes through limiter1, so with it down 0% succeed there. The first app carries on at 83%."],
+    ]);
+  });
+  it("Sharding (D40g)", () => {
+    expect(read("sharding").slice(0, 2)).toEqual([
+      ["24,000 users", "Two identical apps store sensor readings, so every request is a write. db1 is one large database, the biggest there is: 1,200 writes a second (60%). db2 is two of them, each with half the data (30%)."],
+      ["48,000 users", "At 48,000 users db1 gets 2,400 writes a second (120%) and 83% succeed. A replica wouldn't help, because it copies every write. db2 splits the same writes over its shards (60%) and 100% succeed."],
     ]);
   });
   it("Retries (D30c/d)", () => {

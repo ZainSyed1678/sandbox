@@ -21,6 +21,7 @@ const Draft = z.object({
       instances: z.unknown().optional(),
       hitRate: z.unknown().optional(),
       readReplicas: z.unknown().optional(),
+      shards: z.unknown().optional(),
       failover: z.unknown().optional(),
       fallback: z.unknown().optional(),
     }),
@@ -28,7 +29,7 @@ const Draft = z.object({
   edges: z.array(z.object({ from: z.string(), to: z.string(), carries: z.unknown().optional(), ratio: z.unknown().optional() })),
 });
 type DraftNode = z.infer<typeof Draft>["nodes"][number];
-const GIVEN = ["size", "instances", "hitRate", "readReplicas", "failover", "fallback"] as const;
+const GIVEN = ["size", "instances", "hitRate", "readReplicas", "shards", "failover", "fallback"] as const;
 
 export function buildDraft(args: string, wanted: Wanted): { ok: true; doc: SavedDocument } | { ok: false; problems: string[] } {
   let raw: unknown;

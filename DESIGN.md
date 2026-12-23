@@ -49,6 +49,10 @@ colors:
   name-worker: "#feb079"
   name-sql: "#a4d4fe"
   name-nosql: "#fea4eb"
+  name-search: "#7df3e1"
+  name-external: "#a8d8ff"
+  name-topic: "#ffd9a0"
+  name-limiter: "#ffc48f"
   name-cache: "#fef2c5"
   name-objectStorage: "#bdb7fe"
   name-queue: "#d8fa52"
@@ -227,7 +231,7 @@ A paper-and-ink palette: three tones of cool paper, one navy ink, one pencil blu
 ### Category and name colours
 The card says which category a component belongs to, and its name says which component it is. Both are the same in light and dark mode.
 - **Category** (`category-*`): Traffic blue, Compute violet, Data green, Messaging magenta. The whole card, the icon swatch and the results bars take it. Text on it is white.
-- **Name** (`name-*`): one light colour for each of the 12 component types, used only for the id on the card (`api1` and `api2` share theirs). Each is at least 4.5:1 on its category. In side panels the names stay in ink.
+- **Name** (`name-*`): one light colour for each of the 16 component types, used only for the id on the card (`api1` and `api2` share theirs). Each is at least 4.5:1 on its category. In side panels the names stay in ink.
 
 Colour never stands alone: the drawing, the id and the type label are always there. A down component goes grey, name included.
 
@@ -235,7 +239,7 @@ Colour never stands alone: the drawing, the id and the type label are always the
 - **Engineering Pen Blue** (pen): the only accent. Selection outlines, focus rings, primary and secondary buttons, the pressed segment, the Users slider, proposed fixes written on the canvas, and the "changed" values after fixes are applied. Its hover deepens to **Deep Pen** (pen-deep); its tint **Pen Wash** (pen-soft) is the hover/pressed ground for secondary controls and the text-selection colour.
 
 ### Secondary
-- **Load Amber** (warm): a component at or above the 70% target and under 100%. Card border, load bar fill and load row. 12px text on the pad passes WCAG AA (5.2:1 light, 13:1 dark).
+- **Load Amber** (warm): a component at or above the 70% target and under 100%. Its hatch marks what a rate limiter turned away, so throttled never looks like the red hatch of dropped requests. Card border, load bar fill and load row. 12px text on the pad passes WCAG AA (5.2:1 light, 13:1 dark).
 - **Failure Red** (hot): at or over 100% load, dropped requests, failing edges, failed success figures, confirmed single points of failure and destructive actions. **Failure Wash** (hot-soft) is the failure banner ground, the danger-button hover and the light half of the drop hatch.
 
 ### Neutral

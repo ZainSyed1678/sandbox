@@ -218,15 +218,15 @@ Everything else waits, in its old order, under "Waiting" below: M37, M38–M39, 
   - Accept: a passing and a failing test for every check, hand-calculated; on about 30 fixed descriptions, at least 70% pass on the first draft and 90% after repairs.
 
 ## Phase 14: New building blocks
-Rules, golden numbers and the user's choices: D40 (accepted 2026-12-23). Before M35; the rest of version 1 stays open alongside.
+Rules, golden numbers and the user's choices: D40 (accepted 2026-12-23). Before M35; the rest of version 1 stays open alongside. The new parts come first (user, 2026-12-23). Nothing is pushed until the user has previewed all five new parts (M52–M56) locally; this replaces "live before the next" for them (user, 2026-12-23).
 
 Every milestone: golden tests first; existing templates, scenarios, lessons and links unchanged; typecheck clean; build passes; benchmark ≤ 100 ms; checked in the browser; tutor and Draft a design support, tried once each on the real model; one commit, live before the next. M52–M56 each add one lesson.
-- **M51:** Built 2026-12-23, waiting for review and commit. Calculated figures (D40b): capacity, latency and price from cores and work per request, and an Assumptions section in the panel, locked in scenarios.
-- **M52:** Search index (D40c).
-- **M53:** External service (D40d).
-- **M54:** Pub/sub topic (D40e).
-- **M55:** Rate limiter, with throttled apart from failed (D40f).
-- **M56:** SQL sharding (D40g).
+- **M51:** Done 2026-12-23 (`a7099b2`). Calculated figures (D40b): capacity, latency and price from cores and work per request, and an Assumptions section in the panel, locked in scenarios.
+- **M52:** Built 2026-12-23, previewed and approved by the user, waiting for commit. Search index (D40c).
+- **M53:** Built 2026-12-23, previewed and approved by the user, waiting for commit. External service (D40d).
+- **M54:** Built 2026-12-23, previewed and approved by the user, waiting for commit. Pub/sub topic (D40e). The real model has not drafted one yet: it picks a queue.
+- **M55:** Built 2026-12-23, previewed and approved by the user, waiting for commit. Rate limiter, with throttled apart from failed (D40f).
+- **M56:** Built 2026-12-23, previewed and approved by the user, waiting for commit. SQL sharding (D40g). The real draft that needs shards adds them but runs out of tries.
 - **M57:** The Flash sale challenge, and the full tutor and draft evals on the new parts.
 
 ## Phase 9: Fine-tuned explainer

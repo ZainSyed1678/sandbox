@@ -32,9 +32,13 @@ export const ID_PREFIX: Record<NodeType, string> = {
   cache: "cache",
   sql: "db",
   nosql: "nosql",
+  search: "search",
   cdn: "cdn",
   gateway: "gateway",
   objectStorage: "storage",
+  external: "ext",
+  topic: "topic",
+  limiter: "limiter",
 };
 
 /** The lowest free `prefix + n` id. */
@@ -72,6 +76,10 @@ export function defaults(type: NodeType, id: string): ModelNode {
       return { id, type, params: { instances: 1, size: "M", hitRate: 0.8 } };
     case "cdn":
       return { id, type, params: { instances: 1, size: "M", hitRate: 0.9 } };
+    case "limiter":
+      return { id, type, params: { limit: 1000, latencyMs: 1, monthlyUsd: 20 } };
+    case "external":
+      return { id, type, params: { limit: 100, latencyMs: 200, monthlyUsd: 0 } };
     default:
       return { id, type, params: { instances: 1, size: "M" } };
   }

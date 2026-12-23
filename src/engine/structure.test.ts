@@ -60,6 +60,11 @@ describe("D11 validateStructure (stage 3)", () => {
     expect(codes([...skeletonNodes(), node.client("c2")], [...skeletonEdges(), edge("api", "c2")])).toEqual(["EDGE_INTO_CLIENT"]);
   });
 
+  it("D40c: edge out of a search index ⇒ EDGE_OUT_OF_STORE", () => {
+    const nodes = [node.client("client"), node.api("api"), { ...node.nosql("search1"), type: "search" }, node.api("api2")];
+    expect(codes(nodes, [edge("client", "api"), edge("api", "search1"), edge("search1", "api2")])).toEqual(["EDGE_OUT_OF_STORE"]);
+  });
+
   it("D17: edge out of a NoSQL store ⇒ EDGE_OUT_OF_STORE", () => {
     const nodes = [node.client("client"), node.api("api"), node.nosql("kv"), node.api("api2")];
     expect(codes(nodes, [edge("client", "api"), edge("api", "kv"), edge("kv", "api2")])).toEqual(["EDGE_OUT_OF_STORE"]);

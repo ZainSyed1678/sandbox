@@ -38,6 +38,7 @@ export function validateStructure(schema: SchemaResult): Issue[] {
     if (!source || !target) continue; // endpoint already reported by an earlier stage
     if (is(target, "source")) error("EDGE_INTO_CLIENT", `Clients only send traffic; edge "${edge.id}" points into one`, [target.id], [edge.id]);
     if (is(source, "sqlStore") || is(source, "store")) error("EDGE_OUT_OF_STORE", `Databases don't call other services; edge "${edge.id}" leaves one`, [source.id], [edge.id]);
+    if (is(source, "external")) error("EDGE_OUT_OF_STORE", `An external service calls nothing in your design; edge "${edge.id}" leaves one`, [source.id], [edge.id]);
     graphEdges.push(edge);
   }
 
@@ -48,12 +49,13 @@ export function validateStructure(schema: SchemaResult): Issue[] {
     error("CYCLE", "Feedback loops aren't supported yet. Remove an edge in the highlighted loop to resume analysis.", cycle.nodeIds, cycle.edgeIds);
   }
 
-  // Splitter routing (D13 LBs, D15 queues): checked on the drawing alone, never on traffic,
+  // Splitter routing (D13 LBs, D15 queues, D40e topics): checked on the drawing alone, never on traffic,
   // so errors don't flicker with the slider.
   for (const [id, type, classes] of unroutableSplitters(usable, graphEdges)) {
     const what = classes.join(" and ");
     if (type === "loadBalancer") error("LB_ROUTING_INVALID", `${what} can reach load balancer "${id}", but none of its edges carry them`, [id]);
     else if (type === "resolver") error("DNS_ROUTING_INVALID", `${what} can reach DNS "${id}", but none of its targets take them`, [id]);
+    else if (type === "topic") error("TOPIC_ROUTING_INVALID", `${what} can reach topic "${id}", but none of its subscribers take them`, [id]);
     else error("QUEUE_ROUTING_INVALID", `${what} can reach queue "${id}", but none of its consumers take them`, [id]);
   }
 
@@ -70,12 +72,12 @@ const CLASSES = ["reads", "writes"] as const;
 
 /**
  * D13/D15/D17: for each class, find every node the class can reach (clients whose readRatio allows it, then
- * along edges that carry it with ratio > 0; users, shares and capacity ignored). A splitter (LB, DNS, queue)
+ * along edges that carry it with ratio > 0; users, shares and capacity ignored). A splitter (LB, DNS, queue) or topic
  * that the class reaches, that has outgoing edges, but none carrying the class, can't route it.
  * Returns [id, type, classes it can't route], in ascending id order.
  */
-type Splitter = "loadBalancer" | "resolver" | "queue";
-const isSplitter = (node: ModelNode) => ["loadBalancer", "resolver", "queue"].includes(BEHAVIOUR[node.type]);
+type Splitter = "loadBalancer" | "resolver" | "queue" | "topic";
+const isSplitter = (node: ModelNode) => ["loadBalancer", "resolver", "queue", "topic"].includes(BEHAVIOUR[node.type]);
 
 function unroutableSplitters(nodes: Map<string, ModelNode>, edges: Edge[]): [string, Splitter, string[]][] {
   const problems = new Map<string, string[]>();

@@ -8,7 +8,7 @@ import { passesFirst, type Wanted } from "./checks";
 import { shrink } from "./shrink";
 
 /** Parts that only pass requests on, and so can be taken out. A queue isn't one: users would wait for the worker (D15). */
-const PASS_THROUGH = ["lb", "dns", "gateway", "cache", "cdn"];
+const PASS_THROUGH = ["lb", "dns", "gateway", "limiter", "cache", "cdn"];
 /** One target gets everything from an lb or dns (D1, D17b), whatever the edge's weight. */
 const SPLITS = ["lb", "dns"];
 

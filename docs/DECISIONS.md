@@ -2048,6 +2048,12 @@ price per instance    = units × pricePerUnit
 - Behaviour `store`, like NoSQL: takes reads and writes, spread evenly over its instances; connections out of it ⇒ `EDGE_OUT_OF_STORE`.
 - Defaults (b): 200 / 400 / 800 a second, 10 ms, $80 / $160 / $320.
 - **Limits:** how far the index lags behind the database; the cost of different queries; index size.
+- **(new, added while building M52, waiting for the user)** Review (D26): a client that reaches a search index with no server in between gets the `CLIENT_TO_DATABASE` warning, because the index is as exposed as a database. `READ_HEAVY_NO_CACHE` ignores search indexes: people type different things, so a cache answers few searches.
+- **Lesson** (hand-calculated): client1 (70% of users, 80% reads) → api1 (3 × M) → db1 (L), and one write in five → queue1 → worker1 → search1 (1 × M); client2 (30%, all searches) → api2 (2 × M) → search1. $1,220.
+  - 10,000 users: search1 300 + 28 = 328 ⇒ **82%**; db1 700 ⇒ **35%**; 100% succeed.
+  - 20,000 users: search1 656 ⇒ **164%**; db1 **70%**; (1,400 + 600 × 400 ÷ 656) ÷ 2,000 = **88.3%** succeed.
+  - search1 down at 10,000: 700 ÷ 1,000 = **70%** succeed.
+  - Two clients and two servers, because through one server every read would fail with the index: a dead part's success is 0, and D2's 0 to the power of any ratio above 0 is 0.
 
 ### (d) External service `external` (M53)
 - A new behaviour, `external`: a leaf the student doesn't run. Params: `limit` (a second, default 100), `latencyMs` (200), `monthlyUsd` (0).
@@ -2056,6 +2062,9 @@ price per instance    = units × pricePerUnit
 - No sizing recommendation. It is a bottleneck candidate, and always a single-point-of-failure candidate.
 - **(new)** Warning `EXTERNAL_OVER_LIMIT` whenever calls are refused, with how many a second. Needed because behind a queue the user's request already succeeded, so refused calls would otherwise show nowhere.
 - **Review (choice):** over the limit ⇒ suggest a cache if it is mostly reads, a queue if mostly writes. The queue's worker then sets the pace: a worker that does 100 jobs a second never sends more than 100.
+- **(new, added while building M53; accepted by the user, 2026-12-23)** If only workers fed by a queue or topic call it, they already set the pace, so the review suggests fewer or smaller workers instead of another queue.
+- **Lesson** (600 requests a second to each shop at 12,000 users, one in five a write): shop 1's api1 calls ext1 itself; shop 2 has queue1 → worker1 → ext2.
+  - 12,000 users: ext1 120 ÷ 100 = **120%**, shop 1 (480 + 100) ÷ 600 = **96.67%**; worker1 **120%** passes on 100, so ext2 is at **100%** and shop 2 at 100%.
 - **Limits:** no retries by the calling server; a slow provider doesn't tie up the server that calls it.
 
 ### (e) Pub/sub topic `topic` (M54)
@@ -2065,17 +2074,19 @@ price per instance    = units × pricePerUnit
 - **(choice)** A dead subscriber keeps its share, which becomes its backlog; the others are unaffected. A queue would give its messages to the living workers (D18c).
 - `QUEUE_BACKLOG` covers a topic's subscribers too. Notice `TOPIC_NO_SUBSCRIBERS` (incomplete). A class that reaches a topic whose subscribers all exclude it ⇒ error `TOPIC_ROUTING_INVALID`.
 - Subscribers may be workers or queues. Other targets follow the queue's existing rules.
+- **Lesson:** the numbers in (j), at 4,000 users, for $760. At 6,000: 120 orders a second, email1 and stock1 **120%**, analytics1 24 ⇒ **24%**, orders still 100%.
 
 ### (f) Rate limiter `limiter` (M55)
 - A new behaviour, `limiter`: passes on `min(offered, limit)`, both classes cut equally (D2), along every connection as a gateway does. Params: `limit` (a second, default 1,000), `latencyMs` (1), `monthlyUsd` (20).
 - **Throttled is separate from failed (choice), and neither is a success.** For each client and class:
 ```
 s         = success as today (D2), with the limiter's drops counted
-s′        = the same pass at the same loads, with live limiters dropping nothing
-throttled = s′ − s
-failed    = 1 − s′
+a         = the same pass at the same loads, with live limiters the only parts that drop anything
+throttled = 1 − a
+failed    = a − s
 ```
-  The three always add up to 1. With retries (D30), s and s′ each go through `1 − (1 − s)^(R+1)` first.
+  The three always add up to 1. With retries (D30), s and a each go through `1 − (1 − s)^(R+1)` first.
+  **Corrected while building M55 (the user's choice, 2026-12-23):** the first version took the limiter's drops away instead (throttled = s′ − s). That gave 7.58% and 9.09% at a limit of 550, against the 8.33% and 8.33% hand-calculated in (j). The table is right: a limiter that turns away 50 of 600 throttles 8.33%, whatever happens behind it.
 - A **stopped** limiter doesn't throttle: everything through it fails.
 - Goals (D28), draft checks (D38c) and the headline keep using success, so nobody passes by turning everyone away.
 - **(new)** Its latency is fixed and it is never saturated. Otherwise a limiter doing its job would always make latency "unbounded". A throttled request costs `fastFailMs`.
@@ -2084,18 +2095,23 @@ failed    = 1 − s′
 - **(choice)** Clients with retries retry throttled requests too (D30 unchanged).
 - **What it teaches (choice):** in this engine an overloaded server still completes what it can, so a limiter never raises success. It trades a few more refusals for a quick answer to everyone else.
 - No sizing recommendation; always a single-point-of-failure candidate.
+- **(new, added while building M55; accepted by the user, 2026-12-23)** A limiter doesn't count as a server for `CLIENT_TO_DATABASE`: a database behind only a limiter is still exposed. When a limiter turns requests away, the headline says "don't succeed" instead of "fail".
+- **Lesson:** the Monolith twice, the second with limiter1 at 450. 12,000 users: api1 **120%**, 83.33% succeed, unbounded; api2 **90%**, 75% succeed in 54.64 ms, 25% throttled. Together: 79.17%, 12.5% and 8.33%.
 - **Limits:** one total limit, not one per user; no bursts.
 
 ### (g) SQL sharding (M56)
 - `params.shards`: a whole number 1–100; absent ⇒ 1. Each shard has its own primary and R replicas, and data and traffic split evenly.
 - With n shards every D16 pool is n times as large: primary `n × cap`, replicas `n × R × cap`. Replication traffic is unchanged, since each write goes to its own shard's R replicas. Cost: `n × (1 + R) × price`.
-- **Recommendation (choice):** shards only when writes don't fit the largest size. D21 runs first at the current n. If `D_w > τ × n × cap(L)`: size L and the fewest shards for which D21's rule finds replicas that meet τ. Shards are never lowered.
+- **Recommendation (choice):** shards only when writes don't fit the largest size. D21 runs first at the current n. If `D_w > τ × n × cap(L)`: size L and the fewest shards for which D21's rule finds replicas that meet τ. Shards are never lowered. If even 100 shards aren't enough: size null, cost null ("add shards" can't fix it).
+- Supersedes the D10(d) and D21(c) case "writes over L ⇒ size null": the fix is now L with more shards.
+- **Lesson:** two identical apps, all writes, api 4 × L; db1 one L, db2 two shards. 24,000 users (1,200 a second each): **60%** and **30%**, $2,800. 48,000: **120%** and **60%**.
 - **(choice)** "Stop primary" stops every shard's primary.
 - **Limits:** uneven ("hot") shards, one shard failing alone, queries that need several shards, moving data to add a shard.
 
 ### (h) AI (every milestone)
 - **Tutor:** facts and `what_if` cover the new parts and `shards`. Facts list changed assumptions, and throttled apart from failed.
 - **Draft a design:** can use the new parts and `shards`. **(choice)** It can't set assumptions, or an external service's or limiter's figures: `buildDraft` drops those keys. The part list still comes from the engine.
+- **(new, added while testing the real model)** With several clients, the tutor's facts give each client's own outcome. A failed draft is told when only more shards help, or when an outside service's limit is the cause.
 - **Finished (choice)** means: engine rules with golden tests, icon, panel, review findings, tutor and draft support, and one lesson.
 
 ### (i) Teaching content (choice)
@@ -2155,11 +2171,11 @@ M57: the **Flash sale** challenge: a shop with a traffic spike, a payment provid
 - **Search, 5 ms of work:** no published figure per core was found. Simple queries measured 3–4 ms ([Arm's test](https://learn.arm.com/learning-paths/servers-and-cloud-computing/elasticsearch-on-azure/benchmarking/)); heavy ones take far longer.
 - **Limiter, 1 ms:** Redis describes its decisions as taking under a millisecond ([Redis docs](https://redis.io/docs/latest/develop/use-cases/rate-limiter/)): a vendor's claim, not a benchmark.
 - **Not sourced:** the external service's 200 ms (Stripe publishes no figure) and every price. They stay round estimates, and the panel says so.
-- Read from search results, not from the full pages: each page is opened and checked when its milestone starts.
+- Read from search results, not from the full pages: each page is opened and checked when its milestone starts. **Stripe, SNS and Redis: opened 2026-12-23**, and they say what is quoted here; SNS allows 300 a second in its smallest regions. **Search: opened 2026-12-23.** It reports 3–4 ms for simple searches and about 105–411 ms for heavy ones (medians, one sample run).
 
 ### (l) Steps and testing
 - Milestones M51–M57 in the roadmap, in order: tests first, green, typecheck, build, browser check, review, one commit, then live before the next one (choice).
 - **AI (choice):** free tests with a fake model, plus one real tutor question and one real draft per milestone. The full tutor and draft evals run once, at M57 (about 2,000 of the 10,000 free daily neurons).
 
 ### Open questions
-- None. The rules marked **(new)** above were accepted by the user, 2026-12-23, including the input limits in (b).
+- None. The rules marked **(new)** above were accepted by the user, 2026-12-23, including the input limits in (b). The rules added while building M53 and M55 were accepted after the preview (2026-12-23). Waiting for the user: the review rule in (c), added while building M52.

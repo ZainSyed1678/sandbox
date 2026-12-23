@@ -1,10 +1,10 @@
 "use client";
 
 import { useMemo, type ReactNode } from "react";
-import type { AnalysisResult, Edge, Model } from "../engine/types";
+import type { AnalysisResult, Edge, Model, Outcome } from "../engine/types";
 import { review } from "../review/review";
 import { designStore } from "../store/useDesign";
-import { afterFixes, delta, downTime, droppedText, fixGroups, headline, levelOf, lost, ms, num, pct, share, spofLines, total, usd, verdict, workedLines, type FixGroup } from "./describe";
+import { afterFixes, delta, downTime, droppedText, fixGroups, headline, levelFor, levelOf, ms, num, outcomeShares, pct, spofLines, total, usd, verdict, workedLines, type FixGroup } from "./describe";
 import { LoadBar, toneOf, Txt } from "./Figures";
 
 const open = (id: string) => designStore.getState().select({ kind: "node", id });
@@ -38,17 +38,23 @@ function Meter({ part, whole, lostPart = 0, type }: { part: number; whole: numbe
   );
 }
 
-/** Requests that succeed against requests that fail, as one bar. */
-function Split({ sent, success }: { sent: number; success: number }) {
+/** Requests that succeed, are turned away by a limiter (D40f) and fail, as one bar. */
+function Split({ sent, outcome }: { sent: number; outcome: Outcome }) {
+  const success = outcome.successCombined ?? 0;
+  const throttled = outcome.throttledCombined ?? 0;
+  const failed = Math.max(0, 1 - success - throttled);
+  const shares = outcomeShares(outcome);
   return (
     <>
       <span aria-hidden className="meter split">
         <i style={{ flexGrow: success }} />
-        {success < 1 && <i className="lost" style={{ flexGrow: 1 - success }} />}
+        {throttled > 1e-9 && <i className="held" style={{ flexGrow: throttled }} />}
+        {failed > 1e-9 && <i className="lost" style={{ flexGrow: failed }} />}
       </span>
       <p className="mt-1 flex justify-between text-[13px]">
-        <span><b className="fig">{share(success)}</b> succeed</span>
-        {success < 1 && <span><b className="fig text-hot">{lost(1 - success)}</b> fail</span>}
+        <span><b className="fig">{shares.succeed}</b> succeed</span>
+        {throttled > 1e-9 && <span><b className="fig text-warm">{shares.throttled}</b> throttled</span>}
+        {failed > 1e-9 && <span><b className="fig text-hot">{shares.fail}</b> fail</span>}
       </p>
       <p className="fig text-[12px] text-pencil">{num(sent)} req/s sent</p>
     </>
@@ -89,12 +95,12 @@ const words = (code: string) => {
 export function Overview({ model, r }: { model: Model; r: AnalysisResult }) {
   const after = useMemo(() => afterFixes(model, r), [model, r]);
   const fixes = fixGroups(model, r);
-  const findings = review(model);
+  const findings = review(model, r);
   const demand = Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0);
   const success = r.overall.successCombined;
   const loads = model.nodes
     .filter((n) => n.type !== "client" && n.type !== "dns" && r.nodes[n.id])
-    .map((n) => ({ id: n.id, res: r.nodes[n.id]! }))
+    .map((n) => ({ id: n.id, res: r.nodes[n.id]!, level: levelFor(n, r.nodes[n.id]!) }))
     .sort((a, b) => (b.res.offeredLoad ?? Infinity) - (a.res.offeredLoad ?? Infinity) || (a.id < b.id ? -1 : 1));
   const costs = model.nodes
     .map((n) => ({ id: n.id, type: n.type, usd: r.nodes[n.id]?.monthlyCostUsd ?? 0 }))
@@ -105,7 +111,7 @@ export function Overview({ model, r }: { model: Model; r: AnalysisResult }) {
       <p className="mb-4 text-[20px] font-semibold leading-7 text-balance">{headline(r)}</p>
       {/* The graphs' story in a sentence, for screen readers. */}
       <p aria-live="polite" className="sr-only">{verdict(model, r).sentence}</p>
-      {success !== null && demand > 0 && <Split sent={demand} success={success} />}
+      {success !== null && demand > 0 && <Split sent={demand} outcome={r.overall} />}
       {r.notices.length > 0 && (
         <>
           <h3>To finish the design</h3>
@@ -116,9 +122,9 @@ export function Overview({ model, r }: { model: Model; r: AnalysisResult }) {
         <>
           <h3>Load</h3>
           <div className="rows">
-            {loads.map(({ id, res }) => (
-              <Row key={id} id={id} name={id} value={res.status === "down" ? "down" : pct(res.offeredLoad)} tone={toneOf(levelOf(res))}>
-                <LoadBar load={res.offeredLoad} level={levelOf(res)} />
+            {loads.map(({ id, res, level }) => (
+              <Row key={id} id={id} name={id} value={res.status === "down" ? "down" : pct(res.offeredLoad)} tone={toneOf(level)}>
+                <LoadBar load={res.offeredLoad} level={level} />
               </Row>
             ))}
           </div>
@@ -177,7 +183,7 @@ export function NodeReport({ model, r, id }: { model: Model; r: AnalysisResult; 
       <div className="results">
         <Working lines={workedLines(model, r, id)} />
         <h3>Requests</h3>
-        {c.successCombined !== null && <Split sent={reads + writes} success={c.successCombined} />}
+        {c.successCombined !== null && <Split sent={reads + writes} outcome={c} />}
         <div className="rows mt-2">
           <Row name="Reads" value={`${num(reads)}/s`}><Meter part={reads} whole={Math.max(reads, writes)} /></Row>
           <Row name="Writes" value={`${num(writes)}/s`}><Meter part={writes} whole={Math.max(reads, writes)} /></Row>
@@ -214,7 +220,7 @@ export function NodeReport({ model, r, id }: { model: Model; r: AnalysisResult; 
           </Row>
         ))}
       </div>
-      {dropping && <p className="text-[13px]"><b className="fig text-hot">{droppedText(res)}</b> dropped</p>}
+      {dropping && <p className="text-[13px]"><b className="fig text-hot">{droppedText(res)}</b> {node.type === "external" ? "refused" : node.type === "limiter" ? "turned away" : "dropped"}</p>}
       {held && (
         <>
           <h3>Load</h3>
@@ -235,7 +241,7 @@ export function NodeReport({ model, r, id }: { model: Model; r: AnalysisResult; 
         </div>
       )}
       <h3>Fix it</h3>
-      {fix ? <Fix fix={fix} r={r} after={after} sum /> : <p className="text-pencil">Nothing to fix.</p>}
+      {fix ? <Fix fix={fix} r={r} after={after} sum /> : <p className="text-pencil">{node.type === "external" && dropping ? "You can't resize it. Call it less often: a cache for reads, a queue for writes." : "Nothing to fix."}</p>}
       {spof && (
         <>
           <h3>Resilience</h3>

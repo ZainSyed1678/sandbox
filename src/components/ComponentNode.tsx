@@ -2,10 +2,11 @@
 
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { createContext, useContext } from "react";
+import { is } from "../engine/registry";
 import type { ModelNode } from "../engine/types";
 import { useAnalysis } from "../store/useDesign";
 import { CATALOG, configLine } from "./catalog";
-import { changedText, levelOf, num, pct, total, workedLines, type Level } from "./describe";
+import { changedText, levelFor, num, pct, total, workedLines, type Level } from "./describe";
 import { LoadBar, toneOf, Txt } from "./Figures";
 import { ComponentIcon } from "./icons";
 
@@ -16,20 +17,20 @@ export const Highlighted = createContext<ReadonlySet<string>>(new Set());
 
 /**
  * A component on the pad: a card in its category's colour, its name in the component's own (framed in amber or red near and over capacity) with its id, type, configuration and load bar.
- * Under it, the load sum; over it, a bracket if it is a single point of failure. Stacked layers when instances > 1.
+ * Under it, the load sum; over it, a bracket if it is a single point of failure. Stacked layers when instances or shards > 1.
  */
 export function ComponentNode({ data, selected }: NodeProps<CardNode>) {
   const node = data.model;
   const { model, result } = useAnalysis();
   const highlighted = useContext(Highlighted).has(node.id);
   const info = CATALOG[node.type];
-  const stacked = "instances" in node.params && node.params.instances > 1;
+  const stacked = ("instances" in node.params && node.params.instances > 1) || (node.type === "sql" && (node.params.shards ?? 1) > 1);
   const isClient = node.type === "client";
-  const isLeaf = node.type === "sql" || node.type === "nosql" || node.type === "objectStorage";
+  const isLeaf = is(node, "sqlStore") || is(node, "store") || is(node, "external");
 
   const r = result.status === "invalid" ? null : result;
   const res = r?.nodes[node.id];
-  const level: Level = res && !isClient ? levelOf(res) : "ok";
+  const level: Level = res && !isClient ? levelFor(node, res) : "ok";
   const spof = r?.spofs.find((s) => s.nodeId === node.id);
 
   let row: { label: string; value: string } | null = null;

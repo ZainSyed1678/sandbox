@@ -359,4 +359,212 @@ const failover: Lesson = {
   ],
 };
 
-export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting, retries, failover];
+/** D40c, D40i: two clients and two servers, because one server's reads would all fail with the index (D2: 0 to any power is 0). */
+const search: Lesson = {
+  id: "search",
+  title: "Search",
+  summary: "Text search gets its own index, so a rush of searches can't slow down the orders.",
+  document: doc(
+    10000,
+    [
+      { id: "client1", type: "client", params: { userShare: 0.7, requestsPerUserPerMin: 6, readRatio: 0.8 } },
+      { id: "client2", type: "client", params: { userShare: 0.3, requestsPerUserPerMin: 6, readRatio: 1 } },
+      { id: "api1", type: "api", params: M(3) },
+      { id: "api2", type: "api", params: M(2) },
+      { id: "db1", type: "sql", params: { size: "L", readReplicas: 0, replicationCost: 1 } },
+      { id: "queue1", type: "queue", params: M(1) },
+      { id: "worker1", type: "worker", params: M(1) },
+      { id: "search1", type: "search", params: M(1) },
+    ],
+    [edge("client1", "api1"), edge("api1", "db1"), edge("api1", "queue1", "writes", 0.2), edge("queue1", "worker1"), edge("worker1", "search1"), edge("client2", "api2"), edge("api2", "search1")],
+    { client1: { x: 0, y: 0 }, api1: { x: 240, y: 0 }, db1: { x: 480, y: 0 }, queue1: { x: 480, y: 220 }, worker1: { x: 720, y: 220 }, client2: { x: 0, y: 440 }, api2: { x: 240, y: 440 }, search1: { x: 960, y: 440 } },
+  ),
+  stops: [
+    {
+      title: "Searches get their own part",
+      text: "Pages and orders go through api1 to db1: {offered:db1} a second ({load:db1}). Searches go through api2 to search1, which also gets the changes queue1 and worker1 pass on: {offered:search1} a second ({load:search1}). {success} succeed for {cost} a month.",
+      highlight: ["search1", "db1"],
+    },
+    {
+      title: "A rush of searches",
+      text: "At {users} users search1 gets {offered:search1} a second ({load:search1}), so some searches fail and {success} of all requests succeed. Pages and orders are untouched: db1 is only at {load:db1}. If db1 answered the searches too, this rush would compete with every order.",
+      highlight: ["search1"],
+      users: 20000,
+    },
+    {
+      title: "The index goes down",
+      text: "With search1 down, every search fails, but nothing else does: {success} succeed. The shop still sells, because api1 never waits for search1: changes to the index go through queue1.",
+      highlight: ["search1", "queue1"],
+      kill: ["search1"],
+    },
+    {
+      title: LIMITS,
+      text: "The index is never behind here; a real one shows a change a moment after db1 has it. Every search costs the same too, while in practice a loose match takes far longer than an exact word, and a bigger index is slower to search.",
+      highlight: ["search1"],
+    },
+  ],
+};
+
+const shopClient = (id: string, readRatio: number) => ({ id, type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio } });
+const smallDb = (id: string) => ({ id, type: "sql", params: { size: "M", readReplicas: 0, replicationCost: 1 } });
+const provider = (id: string) => ({ id, type: "external", params: { limit: 100, latencyMs: 200, monthlyUsd: 0 } });
+
+/** D40d, D40i: the same shop twice, so waiting and not waiting can be compared at one glance. */
+const outsideServices: Lesson = {
+  id: "outside-services",
+  title: "Outside services",
+  summary: "A slow payment provider with a limit you can't raise, and what a queue in front of it changes.",
+  document: doc(
+    6000,
+    [
+      shopClient("client1", 0.8), shopClient("client2", 0.8),
+      { id: "api1", type: "api", params: M(2) }, { id: "api2", type: "api", params: M(2) },
+      smallDb("db1"), smallDb("db2"), provider("ext1"), provider("ext2"),
+      { id: "queue1", type: "queue", params: M(1) }, { id: "worker1", type: "worker", params: M(1) },
+    ],
+    [edge("client1", "api1"), edge("api1", "db1"), edge("api1", "ext1", "writes"), edge("client2", "api2"), edge("api2", "db2"), edge("api2", "queue1", "writes"), edge("queue1", "worker1"), edge("worker1", "ext2")],
+    { client1: { x: 0, y: 0 }, api1: { x: 240, y: 0 }, db1: { x: 480, y: 0 }, ext1: { x: 480, y: 200 }, client2: { x: 0, y: 420 }, api2: { x: 240, y: 420 }, db2: { x: 480, y: 420 }, queue1: { x: 480, y: 620 }, worker1: { x: 720, y: 620 }, ext2: { x: 960, y: 620 } },
+  ),
+  stops: [
+    {
+      title: "Waiting for someone else",
+      text: "Two shops take the same orders. In shop 1, api1 waits for the payment provider ext1; in shop 2, api2 puts the payment on queue1 and answers. Shop 1 takes {latency:client1} on average, shop 2 takes {latency:client2}.",
+      highlight: ["ext1", "queue1"],
+    },
+    {
+      title: "Over the provider's limit",
+      text: "At {users} users ext1 gets {offered:ext1} calls a second ({load:ext1}) and refuses the rest, so {served:client1} of shop 1's requests succeed. In shop 2 worker1 sets the pace: ext2 gets {offered:ext2} a second ({load:ext2}) and {served:client2} succeed. The payments worker1 can't do yet ({load:worker1}) wait in the queue.",
+      highlight: ["ext1", "worker1", "ext2"],
+      users: 12000,
+    },
+    {
+      title: "The provider goes down",
+      text: "With both providers down, every order in shop 1 fails: {served:client1} of its requests succeed, all of them reads. Shop 2 still accepts every order ({served:client2}), but none of them is paid.",
+      highlight: ["ext1", "ext2"],
+      kill: ["ext1", "ext2"],
+    },
+    {
+      title: LIMITS,
+      text: "Real servers try a refused call again; here it is simply lost. A slow provider also ties up the server that waits for it, which can take a whole shop down, and an accepted order whose payment fails later needs an apology or a refund.",
+      highlight: ["ext1", "ext2"],
+    },
+  ],
+};
+
+/** D40e, D40i. */
+const pubSub: Lesson = {
+  id: "pub-sub",
+  title: "Pub/sub",
+  summary: "One order, three subscribers that each need to know, and one of them dead.",
+  document: doc(
+    4000,
+    [
+      client(0.8), { id: "api1", type: "api", params: M(2) }, smallDb("db1"), { id: "topic1", type: "topic", params: M(1) },
+      { id: "email1", type: "worker", params: M(1) }, { id: "stock1", type: "worker", params: M(1) }, { id: "analytics1", type: "worker", params: M(1) },
+    ],
+    [edge("client1", "api1"), edge("api1", "db1"), edge("api1", "topic1", "writes"), edge("topic1", "email1"), edge("topic1", "stock1"), edge("topic1", "analytics1", "both", 0.2)],
+    { client1: { x: 0, y: 200 }, api1: { x: 240, y: 200 }, db1: { x: 540, y: 0 }, topic1: { x: 540, y: 200 }, email1: { x: 820, y: 0 }, stock1: { x: 820, y: 200 }, analytics1: { x: 820, y: 400 } },
+  ),
+  stops: [
+    {
+      title: "Everyone gets a copy",
+      text: "Each order is published once on topic1 ({offered:topic1} a second), and every subscriber gets its own copy: email1 {offered:email1}, stock1 {offered:stock1}. analytics1 only wants one in five: {offered:analytics1}. {success} succeed for {cost} a month.",
+      highlight: ["topic1", "email1", "stock1", "analytics1"],
+    },
+    {
+      title: "One subscriber dies",
+      text: "With stock1 down, its {offered:stock1} orders a second pile up. email1 carries on at {load:email1}, analytics1 at {load:analytics1}, and customers see {success}. A queue would have handed stock1's work to the others, which can't do it.",
+      highlight: ["stock1"],
+      kill: ["stock1"],
+    },
+    {
+      title: "Each keeps its own pace",
+      text: "At {users} users {offered:topic1} orders a second are published. email1 and stock1 each fall behind ({load:email1}), while analytics1 is at {load:analytics1}. Orders still succeed ({success}): nobody waits for a subscriber.",
+      highlight: ["email1", "stock1"],
+      users: 6000,
+    },
+    {
+      title: LIMITS,
+      text: "Backlogs grow forever here; a real topic drops messages nobody collects in time, which is why each subscriber often gets a queue of its own. A message can also arrive twice, so a real worker has to cope with doing the same job again.",
+      highlight: ["topic1"],
+    },
+  ],
+};
+
+/** D40f, D40i: the Monolith twice, with and without a limiter, so the trade shows side by side. */
+const rateLimiter: Lesson = {
+  id: "rate-limiter",
+  title: "Rate limiter",
+  summary: "Turning a few people away at the door so that everyone else gets a quick answer.",
+  document: doc(
+    8000,
+    [
+      shopClient("client1", 0.8), shopClient("client2", 0.8), { id: "limiter1", type: "limiter", params: { limit: 450, latencyMs: 1, monthlyUsd: 20 } },
+      { id: "api1", type: "api", params: M(1) }, { id: "api2", type: "api", params: M(1) }, smallDb("db1"), smallDb("db2"),
+    ],
+    [edge("client1", "api1"), edge("api1", "db1"), edge("client2", "limiter1"), edge("limiter1", "api2"), edge("api2", "db2")],
+    { client1: { x: 0, y: 0 }, api1: { x: 520, y: 0 }, db1: { x: 780, y: 0 }, client2: { x: 0, y: 240 }, limiter1: { x: 260, y: 240 }, api2: { x: 520, y: 240 }, db2: { x: 780, y: 240 } },
+  ),
+  stops: [
+    {
+      title: "A limit nobody notices",
+      text: "Two copies of the same app, {offered:api1} requests a second each. The second has limiter1 in front, which lets 450 a second through. Nobody notices it yet: {served:client2} succeed in {latency:client2}, against {served:client1} in {latency:client1} without it.",
+      highlight: ["limiter1"],
+    },
+    {
+      title: "The trade",
+      text: "At {users} users each app gets {offered:api1} a second. api1 is at {load:api1}, so its line never ends: {served:client1} succeed and the wait is {latency:client1}. api2 is held at {load:api2}: {served:client2} succeed in {latency:client2} on average, and {throttled:client2} are told at once to try again later. Fewer people served, but nobody left waiting.",
+      highlight: ["limiter1", "api1", "api2"],
+      users: 12000,
+    },
+    {
+      title: "A door is also a risk",
+      text: "Every request to the second app goes through limiter1, so with it down {served:client2} succeed there. The first app carries on at {served:client1}.",
+      highlight: ["limiter1"],
+      users: 12000,
+      kill: ["limiter1"],
+    },
+    {
+      title: LIMITS,
+      text: "Overloaded servers here still finish as much work as they can. Real ones often slow down until they finish almost nothing, which is when a limiter saves the day. Real limits are also set for each user, so one greedy caller can't use up everyone's share, and they allow short bursts.",
+      highlight: ["limiter1"],
+    },
+  ],
+};
+
+/** D40g, D40i: the same writes into one large database and into two. */
+const sharding: Lesson = {
+  id: "sharding",
+  title: "Sharding",
+  summary: "When writes outgrow the largest database, the data has to be split.",
+  document: doc(
+    24000,
+    [
+      shopClient("client1", 0), shopClient("client2", 0),
+      { id: "api1", type: "api", params: { instances: 4, size: "L" } }, { id: "api2", type: "api", params: { instances: 4, size: "L" } },
+      { id: "db1", type: "sql", params: { size: "L", readReplicas: 0, replicationCost: 1 } }, { id: "db2", type: "sql", params: { size: "L", readReplicas: 0, replicationCost: 1, shards: 2 } },
+    ],
+    [edge("client1", "api1"), edge("api1", "db1"), edge("client2", "api2"), edge("api2", "db2")],
+    { client1: { x: 0, y: 0 }, api1: { x: 260, y: 0 }, db1: { x: 520, y: 0 }, client2: { x: 0, y: 240 }, api2: { x: 260, y: 240 }, db2: { x: 520, y: 240 } },
+  ),
+  stops: [
+    {
+      title: "Nothing but writes",
+      text: "Two identical apps store sensor readings, so every request is a write. db1 is one large database, the biggest there is: {offered:db1} writes a second ({load:db1}). db2 is two of them, each with half the data ({load:db2}).",
+      highlight: ["db1", "db2"],
+    },
+    {
+      title: "Past the biggest database",
+      text: "At {users} users db1 gets {offered:db1} writes a second ({load:db1}) and {served:client1} succeed. A replica wouldn't help, because it copies every write. db2 splits the same writes over its shards ({load:db2}) and {served:client2} succeed.",
+      highlight: ["db1", "db2"],
+      users: 48000,
+    },
+    {
+      title: LIMITS,
+      text: "The data splits perfectly evenly here. In practice one busy customer can overload a single shard, a question about all the data has to ask every shard, and adding a shard later means moving data while the app runs. That is why sharding comes last, after a bigger size, replicas and caches.",
+      highlight: ["db2"],
+    },
+  ],
+};
+
+export const LESSONS: Lesson[] = [monolithLesson, threeTierLesson, readHeavyLesson, asyncLesson, urlShortener, newsFeed, imageHosting, retries, failover, search, outsideServices, pubSub, rateLimiter, sharding];

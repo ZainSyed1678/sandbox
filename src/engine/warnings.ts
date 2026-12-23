@@ -1,7 +1,7 @@
 import { routesClass } from "./effective";
 import { byId } from "./order";
 import { is } from "./registry";
-import type { Edge, Issue, Model, NodeFlow } from "./types";
+import type { Edge, Issue, Model, ModelNode, NodeFlow, Roles } from "./types";
 
 /**
  * Computable-but-suspicious designs (D11 warnings). Runs on valid models; never blocks analysis.
@@ -35,14 +35,14 @@ export function lintWarnings({ nodes, edges }: Model): Issue[] {
 }
 
 /**
- * QUEUE_BACKLOG (D15): a queue consumer dropping messages isn't failing users (consume is async),
+ * QUEUE_BACKLOG (D15; a topic's subscribers too, D40e): a consumer dropping messages isn't failing users (consume is async),
  * but its backlog grows by the dropped rate, X = offered − capacity = offered × d, without bound.
  * Needs traffic, so it runs after the forward pass. One warning per consumer, ascending id.
  */
-export function backlogWarnings(queueIds: Set<string>, edges: Edge[], nodes: Record<string, NodeFlow>): Issue[] {
-  const consumeEdges = new Map<string, string[]>(); // consumer ⇒ its incoming queue edges
+export function backlogWarnings({ asyncIds, fixedIds }: Pick<Roles, "asyncIds" | "fixedIds">, edges: Edge[], nodes: Record<string, NodeFlow>): Issue[] {
+  const consumeEdges = new Map<string, string[]>(); // consumer ⇒ its incoming queue and topic edges
   for (const edge of edges) {
-    if (queueIds.has(edge.source)) consumeEdges.set(edge.target, [...(consumeEdges.get(edge.target) ?? []), edge.id]);
+    if (asyncIds.has(edge.source)) consumeEdges.set(edge.target, [...(consumeEdges.get(edge.target) ?? []), edge.id]);
   }
   const warnings: Issue[] = [];
   for (const id of [...consumeEdges.keys()].sort(byId)) {
@@ -52,12 +52,28 @@ export function backlogWarnings(queueIds: Set<string>, edges: Edge[], nodes: Rec
     warnings.push({
       code: "QUEUE_BACKLOG",
       severity: "warning",
-      message: `"${id}" can't keep up: backlog growing at ${growth.toFixed(1)} msg/s. Add instances or a bigger size.`,
+      message: `"${id}" can't keep up: backlog growing at ${growth.toFixed(1)} msg/s.${fixedIds.has(id) ? "" : " Add instances or a bigger size."}`,
       nodeIds: [id],
       edgeIds: consumeEdges.get(id)!.sort(byId),
     });
   }
   return warnings;
+}
+
+/**
+ * EXTERNAL_OVER_LIMIT (D40d): calls refused by an outside service. Behind a queue the user's request already
+ * succeeded, so nothing else would show them. A stopped service is a failure, not a limit. Ascending id.
+ */
+export function externalWarnings(nodes: ModelNode[], flows: Record<string, NodeFlow>): Issue[] {
+  return nodes
+    .filter((n) => is(n, "external"))
+    .sort((a, b) => byId(a.id, b.id))
+    .flatMap((n): Issue[] => {
+      const { offered, dropFraction, status } = flows[n.id]!;
+      const refused = (offered.reads + offered.writes) * dropFraction;
+      if (status === "down" || refused === 0) return [];
+      return [{ code: "EXTERNAL_OVER_LIMIT", severity: "warning", message: `"${n.id}" refuses ${refused.toFixed(1)} calls/s: it allows ${n.params.limit} a second.`, nodeIds: [n.id], edgeIds: [] }];
+    });
 }
 
 /**

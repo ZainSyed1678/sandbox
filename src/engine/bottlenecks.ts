@@ -14,7 +14,7 @@ const POOL_RANK = { primary: 0, replicas: 1 } as const;
 
 /**
  * D10b + D19b: the highest current and the highest potential offered load (> 0).
- * Candidates: capacity-bearing nodes, with SQL pools ranked separately. Clients and DNS (unlimited)
+ * Candidates: capacity-bearing nodes, with SQL pools ranked separately. Clients and DNS (unlimited), limiters (D40f: a chosen limit)
  * and anything down (capacity 0: a failure, not a bottleneck) are excluded.
  * Ties: earlier topological position (upstream masks downstream), then lower id, then primary before replicas.
  */
@@ -22,7 +22,7 @@ export function findBottlenecks(order: string[], types: Map<string, ModelNode["t
   const candidates: Candidate[] = [];
   order.forEach((nodeId, position) => {
     const behaviour = BEHAVIOUR[types.get(nodeId)!];
-    if (behaviour === "source" || behaviour === "resolver") return;
+    if (behaviour === "source" || behaviour === "resolver" || behaviour === "limiter") return;
     const node = nodes[nodeId]!;
     const parts = node.pools
       ? ([["primary", node.pools.primary], ["replicas", node.pools.replicas]] as const)

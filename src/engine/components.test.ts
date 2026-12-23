@@ -131,3 +131,38 @@ describe("D22: object storage is a leaf", () => {
     expect(r.errors.map((x) => [x.code, x.edgeIds])).toEqual([["EDGE_OUT_OF_STORE", ["store->api"]]]);
   });
 });
+
+describe("D40c: search index", () => {
+  // 3,000 users × 6 rpm = 300 a second, 14 in 15 of them reads ⇒ 280 searches and 20 index updates.
+  const run = (instances: number, extra: Partial<Extract<ModelNode, { type: "search" }>> = {}) =>
+    ok(analyze({ settings: { totalUsers: 3000, hopMs: 1, fastFailMs: 1 }, nodes: [client(14 / 15), { id: "search1", type: "search", params: { instances, size: "M" }, ...extra }], edges: [e("client", "search1")] }));
+
+  it("1 × M: 300 ÷ 400 = 75%, W = 10 ÷ 0.25 = 40 ms, $160", () => {
+    const r = run(1);
+    const n = r.nodes.search1!;
+    expect(n.offered.reads).toBeCloseTo(280);
+    expect(n.offered.writes).toBeCloseTo(20);
+    expect(n.offeredLoad).toBeCloseTo(0.75);
+    expect(n.latency.meanMs).toBeCloseTo(40);
+    expect(n.pools).toBeUndefined();
+    expect(r.cost.monthlyUsd).toBe(160);
+  });
+
+  it("2 × M share the load evenly: 37.5%, 16 ms, $320", () => {
+    const r = run(2);
+    expect(r.nodes.search1!.offeredLoad).toBeCloseTo(0.375);
+    expect(r.nodes.search1!.latency.meanMs).toBeCloseTo(16);
+    expect(r.cost.monthlyUsd).toBe(320);
+  });
+
+  it("at 75% it gets the usual advice: 300 ÷ (400 × 0.7) ⇒ 2 instances, +$160", () => {
+    expect(run(1).nodes.search1!.recommendation).toEqual({ kind: "instances", current: 1, needed: 2, scaleDown: false, monthlyCostDeltaUsd: 160 });
+  });
+
+  it("is the bottleneck and a single point of failure, and fails everything when down", () => {
+    const r = run(1);
+    expect(r.bottlenecks.current!.nodeId).toBe("search1");
+    expect(r.spofs.map((s) => s.nodeId)).toEqual(["search1"]);
+    expect(run(1, { killed: true }).overall.successCombined).toBe(0);
+  });
+});

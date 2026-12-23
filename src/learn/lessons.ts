@@ -1,6 +1,6 @@
 // D29: lessons for the Learn page. Every number a lesson shows is filled in from the engine (D29b).
 import type { AnalysisResult, Model } from "../engine/types";
-import { num, pct, share, total, usd } from "../components/describe";
+import { latencyText, num, outcomeShares, pct, share, total, usd } from "../components/describe";
 import { analyseAt, modelAt } from "../scenarios/scenarios";
 import { parseDocument, type SavedDocument } from "../store/document";
 
@@ -28,12 +28,14 @@ export interface Lesson {
 
 export type StopView = { ok: true; model: Model; result: AnalysisResult; text: string } | { ok: false; problem: string };
 
-/** D29b: the closed set. `true`: the placeholder names a component. */
-const LIVE = { users: false, success: false, cost: false, load: true, offered: true } as const;
+/** D29b: the closed set. `true`: the placeholder names a component. D40i: `served`, `throttled` and `latency` are one client's own. */
+const LIVE = { users: false, success: false, cost: false, load: true, offered: true, served: true, throttled: true, latency: true } as const;
+const CLIENT_ONLY = ["served", "throttled", "latency"];
 const PLACEHOLDER = /\{(\w+)(?::([\w-]+))?\}/g;
 
 function fill(model: Model, r: AnalysisResult, name: string, id: string | undefined): string | null {
   const res = id === undefined ? undefined : r.nodes[id];
+  const client = id === undefined ? undefined : r.clients[id];
   switch (name) {
     case "users":
       return num(model.settings.totalUsers);
@@ -45,6 +47,12 @@ function fill(model: Model, r: AnalysisResult, name: string, id: string | undefi
       return res ? (res.status === "down" ? "down" : pct(res.offeredLoad)) : null;
     case "offered":
       return res ? num(total(res.offered)) : null;
+    case "served":
+      return client ? (client.successCombined === null ? "n/a" : share(client.successCombined)) : null;
+    case "throttled":
+      return client ? outcomeShares(client).throttled : null;
+    case "latency":
+      return client ? latencyText(client) : null;
     default:
       return null;
   }
@@ -81,6 +89,7 @@ export function validateLesson(lesson: Lesson): string[] {
       else if (LIVE[name as keyof typeof LIVE] && id === undefined) own.push(`${token} needs a component id.`);
       else if (!LIVE[name as keyof typeof LIVE] && id !== undefined) own.push(`${token} doesn't take a component id.`);
       else if (id !== undefined && !has(id)) own.push(`${token} names ${id}, which isn't in the design.`);
+      else if (CLIENT_ONLY.includes(name!) && model.nodes.find((n) => n.id === id)!.type !== "client") own.push(`${token} needs a client, and ${id} isn't one.`);
     }
     if (own.length === 0) {
       const view = stopAt(model, stop);

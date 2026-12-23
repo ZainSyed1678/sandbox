@@ -113,9 +113,26 @@ function NodeFields({ node }: { node: ModelNode }) {
       {(node.type === "cache" || node.type === "cdn") && (
         <CheckField label="Fall back" hint="If it's down, requests go straight to its origin" checked={node.params.fallback === true} onChange={(v) => set({ fallback: v })} />
       )}
+      {node.type === "external" && (
+        <>
+          <NumberField label="Limit" hint="Calls a second it allows" value={node.params.limit} min={1e-6} max={1e9} step="any" onChange={(v) => set({ limit: v })} />
+          <NumberField label="Time per call" hint="Milliseconds, however busy it is" value={node.params.latencyMs} min={0} max={1e9} step="any" onChange={(v) => set({ latencyMs: v })} />
+          <NumberField label="Monthly price" hint="Dollars; a flat fee, not per call" value={node.params.monthlyUsd} min={0} max={1e9} step="any" onChange={(v) => set({ monthlyUsd: v })} />
+          <p className="text-[12px] leading-4 text-pencil">Round estimates: use your provider&apos;s own figures.</p>
+        </>
+      )}
+      {node.type === "limiter" && (
+        <>
+          <NumberField label="Limit" hint="Requests a second it lets through, from everyone together" value={node.params.limit} min={1e-6} max={1e9} step="any" onChange={(v) => set({ limit: v })} />
+          <NumberField label="Time per request" hint="Milliseconds" value={node.params.latencyMs} min={0} max={1e9} step="any" onChange={(v) => set({ latencyMs: v })} />
+          <NumberField label="Monthly price" hint="Dollars" value={node.params.monthlyUsd} min={0} max={1e9} step="any" onChange={(v) => set({ monthlyUsd: v })} />
+          <p className="text-[12px] leading-4 text-pencil">Round estimates, not a provider&apos;s figures.</p>
+        </>
+      )}
       {node.type === "sql" && (
         <>
-          <NumberField label="Read replicas" value={node.params.readReplicas} min={0} onChange={(v) => set({ readReplicas: Math.round(v) })} />
+          <NumberField label="Shards" hint="Each has its own share of the data, 1 to 100" value={node.params.shards ?? 1} min={1} max={100} onChange={(v) => set({ shards: Math.round(v) })} />
+          <NumberField label="Read replicas" {...((node.params.shards ?? 1) > 1 ? { hint: "For each shard" } : {})} value={node.params.readReplicas} min={0} onChange={(v) => set({ readReplicas: Math.round(v) })} />
           <NumberField label="Replication cost" hint="Replica work per write; 1 = same as the write" value={node.params.replicationCost} min={0} step={0.1} onChange={(v) => set({ replicationCost: v })} />
           <CheckField label="Failover" hint="If the primary fails, a replica takes over" checked={node.params.failover === true} onChange={(v) => set({ failover: v })} />
         </>
@@ -219,6 +236,7 @@ export function Inspector({ withTutor = false }: { withTutor?: boolean }) {
   const selected = useDesign((s) => s.selected);
   const node = useDesign((s) => (s.selected?.kind === "node" ? s.nodes.find((n) => n.id === s.selected!.id) : undefined));
   const edge = useDesign((s) => (s.selected?.kind === "edge" ? s.edges.find((e) => e.id === s.selected!.id) : undefined));
+  const fromTopic = useDesign((s) => s.nodes.some((n) => n.id === edge?.source && n.type === "topic"));
   const settings = useDesign((s) => s.settings);
   const readOnly = useDesign((s) => s.readOnly);
   const [tutor, setTutor] = useState(false);
@@ -276,7 +294,12 @@ export function Inspector({ withTutor = false }: { withTutor?: boolean }) {
           <h2 className="text-[20px] font-semibold leading-7">{edge.source} → {edge.target}</h2>
           <p className="mb-4 text-[13px] text-pencil">Connection</p>
           <fieldset disabled={readOnly} className="border-t border-rule pt-2">
-            <NumberField label="Weight" hint="Share when the source splits traffic" value={edge.ratio} min={0} step={0.5} onChange={(v) => updateEdge(edge.id, { ratio: v })} />
+            {fromTopic ? (
+              // D40e: not a weight: every subscriber gets its own copy.
+              <NumberField label="Wants" hint="Percent of the topic's messages, 0 to 100" value={Number((edge.ratio * 100).toFixed(4))} min={0} max={100} step="any" onChange={(v) => updateEdge(edge.id, { ratio: v / 100 })} />
+            ) : (
+              <NumberField label="Weight" hint="Share when the source splits traffic" value={edge.ratio} min={0} step={0.5} onChange={(v) => updateEdge(edge.id, { ratio: v })} />
+            )}
             <Field label="Carries">
               {(ids) => (
                 <select {...ids} className={choice} value={edge.carries} onChange={(e) => updateEdge(edge.id, { carries: e.currentTarget.value as Carries })}>

@@ -10,7 +10,7 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 ```
 
 - **Engine** (`src/engine/`): pure TypeScript. No React, DOM or I/O. Deterministic. Never throws on user input (D11).
-- **Registry** (`src/engine/registry.ts`): static data, one entry per component, each mapped to one of 8 behaviours (D8). `BEHAVIOUR` + `is(node, behaviour)` (D22a): engine rules test the behaviour, never the type name, so a new component with an existing behaviour (CDN, API Gateway, Object Storage) is a schema entry, a `BEHAVIOUR` line and registry numbers.
+- **Registry** (`src/engine/registry.ts`): static data, one entry per component, each mapped to one of 11 behaviours (D8, D40). `BEHAVIOUR` + `is(node, behaviour)` (D22a): engine rules test the behaviour, never the type name, so a new component with an existing behaviour (CDN, API Gateway, Object Storage) is a schema entry, a `BEHAVIOUR` line and registry numbers.
 - **Figures** (`src/engine/figures.ts`, D40b): the one place a part's capacity, latency and price come from, calculated from `ASSUMPTIONS` (in the registry) and the node's own `params.assumptions`. Everything that needs one of them calls `figuresOf(node)`.
 - **UI** (Next.js + React Flow, M12+): `src/store/design.ts` holds the design (nodes, edges, positions, settings) and builds the engine model with `toModel()`; `src/store/document.ts` builds and parses the saved document (D23; autosave, import, export). `useAnalysis()` runs `analyze()` once per design change and shares the result; `src/components/describe.ts` turns the Result into display text (all rounding happens there, never in the engine); `src/components/` renders the palette, pad, top bar and the combined edit/results panel. It holds no analytical logic and the engine never imports it.
 
@@ -25,7 +25,12 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 | `cache` | reads × (1 − hit) forwarded; writes forwarded; both consume capacity | D1, D5 |
 | `queue` | sync publish in; async consume out, split between live competing consumers | D2, D4, D15, D18 |
 | `sqlStore` | leaf with primary + replica pools; reads and writes fail and wait per pool | D5, D16 |
-| `store` (`nosql`) | leaf, evenly sharded: capacity = instances × per instance | D5, D17 |
+| `store` (`nosql`, `search`, `objectStorage`) | leaf, evenly sharded: capacity = instances × per instance | D5, D17 |
+| `external` | leaf with a fixed limit and a fixed latency; no size, no recommendation | D40d |
+| `topic` | sync publish in; async copies out, `accepted × ratio` to each subscriber, never split | D40e |
+| `limiter` | passes on up to its limit, like a gateway; fixed latency; its drops are "throttled", not "failed" | D40f |
+
+SQL `shards` multiply both pools and the cost (D40g); they are not a behaviour.
 
 ## Pipeline inside `analyze`
 
@@ -35,6 +40,7 @@ SavedDocument ──► model ──► analyze(model) ──► Result ──�
 4. **Forward pass, constrained** (D1, D2, D5, D9): topological order; each node accepts `min(offered, capacity)` and pushes `accepted × effRatio` per class.
 5. **Forward pass, unconstrained** (D10): same, capacity = ∞ ⇒ potential demand.
 6. **Backward pass** (D2, D4): reverse order; success `s^k` and latency `L^k` per node per class.
+   With a limiter, a second success pass in which only live limiters drop gives the throttled share (D40f).
 7. **Aggregate** (D2, D4): per client and demand-weighted overall.
 8. **Derive** (D10): bottlenecks, scaling recommendations, SPOFs (re-run steps 4–7 per candidate with SPOF detection off).
 9. **Assemble** the Result: finite, JSON-serialisable, `null` + status for unavailable values (D11).

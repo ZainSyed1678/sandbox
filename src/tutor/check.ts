@@ -27,9 +27,13 @@ export const KIND: Record<ModelNode["type"], RegExp> = {
   worker: /\bworkers?\b/i,
   sql: /\bdatabases?\b|\bDBs?\b|\bSQL\b|\breplicas?\b|\bprimary\b/i,
   nosql: /\bdatabases?\b|\bDBs?\b|\bNoSQL\b/i,
+  search: /\bsearch\b|\bElasticsearch\b/i,
   cache: /\bcaches?\b/i,
   objectStorage: /\b(object )?storage\b/i,
   queue: /\bqueues?\b/i,
+  topic: /\btopics?\b|\bpub\/?sub\b/i,
+  limiter: /\b(?:rate[- ])?limiters?\b/i,
+  external: /\bexternal services?\b|\bproviders?\b|\bthird[- ]part(?:y|ies)\b/i,
 };
 
 export const naming = (id: string) => new RegExp(`(?<!\\w)${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`, "g");

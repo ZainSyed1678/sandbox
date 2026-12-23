@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { analyze } from "../engine/analyze";
 import type { Model } from "../engine/types";
+import { LESSONS } from "../learn";
 import { SCENARIOS } from "../scenarios";
 import { parseDocument } from "../store/document";
 import { TEMPLATES } from "../templates";
@@ -313,5 +314,94 @@ describe("changed assumptions (D40h)", () => {
 
   it("stay in force in a what-if: 2 × 250 for 600 requests is 120%", () => {
     expect(rows(test(changed(), { instances: [{ id: "api1", count: 2 }] }))["api1 load"]).toEqual(["240%", "120%"]);
+  });
+});
+
+describe("search index (D40c)", () => {
+  const s = at({
+    settings: { totalUsers: 3000, hopMs: 1, fastFailMs: 1 },
+    nodes: [
+      { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 1 } },
+      { id: "search1", type: "search", params: { instances: 1, size: "M" } },
+    ],
+    edges: [{ id: "client1->search1", source: "client1", target: "search1", ratio: 1, carries: "both" }],
+  });
+  it("is in the facts, and an answer may call it the search index", () => {
+    const { text, figures } = contextFor(s);
+    expect(text).toMatch(/search1 \(Search index, 1 × medium\): load 75% of capacity/);
+    expect(checkAnswer("The search index is at 75%.", figures, s.model.nodes, "")).toEqual([]);
+    expect(checkAnswer("The search index is at 95%.", figures, s.model.nodes, "")).not.toEqual([]);
+  });
+  it("what-if can add instances: 75% becomes 37%", () => {
+    expect(rows(test(s, { instances: [{ id: "search1", count: 2 }] }))["search1 load"]).toEqual(["75%", "37%"]);
+  });
+});
+
+describe("external service and shards (D40h)", () => {
+  const link = (source: string, target: string, carries: "both" | "writes" = "both") => ({ id: `${source}->${target}`, source, target, ratio: 1, carries });
+  const writer = { id: "client1", type: "client" as const, params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0 } };
+  const settings = { totalUsers: 24000, hopMs: 1, fastFailMs: 1 };
+  const db = (shards?: number) => ({ id: "db1", type: "sql" as const, params: { size: "L" as const, readReplicas: 0, replicationCost: 1, ...(shards && { shards }) } });
+
+  it("an answer may call ext1 the provider, and the refused calls are in the facts", () => {
+    const s = at({ settings: { ...settings, totalUsers: 1200 }, nodes: [writer, { id: "ext1", type: "external", params: { limit: 100, latencyMs: 200, monthlyUsd: 0 } }], edges: [link("client1", "ext1")] });
+    const { text, figures } = contextFor(s);
+    expect(text).toMatch(/ext1 \(External service, 100\/s · 200 ms\): load 120% of capacity, OVERLOADED/);
+    expect(text).toContain("refuses 20.0 calls/s");
+    expect(checkAnswer("The provider is at 120% and refuses 20 calls a second.", figures, s.model.nodes, "")).toEqual([]);
+  });
+
+  it("what_if tests shards: 120% becomes 60%", () => {
+    const s = at({ settings, nodes: [writer, db()], edges: [link("client1", "db1")] });
+    const r = test(s, { shards: [{ id: "db1", count: 2 }] });
+    expect(rows(r)["db1 load"]).toEqual(["120%", "60%"]);
+    expect(r.text).toContain("Change: db1 with 2 shards instead of 1.");
+    expect(contextFor(at({ settings, nodes: [writer, db(2)], edges: [link("client1", "db1")] })).text).toContain("2 shards, each with its own share of the data");
+  });
+
+  it("what_if refuses shards on other parts, the same number, and in an exercise", () => {
+    const s = at({ settings, nodes: [writer, db()], edges: [link("client1", "db1")] });
+    for (const [situation, args] of [[s, { shards: [{ id: "client1", count: 2 }] }], [s, { shards: [{ id: "db1", count: 1 }] }], [{ ...s, goals: ["g"] }, { shards: [{ id: "db1", count: 2 }] }]] as const)
+      expect(whatIf(situation as typeof s, JSON.stringify(args)).ok).toBe(false);
+  });
+});
+
+describe("rate limiter (D40f, h)", () => {
+  const mono = template("monolith");
+  const limited: Model = {
+    settings: { ...mono.settings, totalUsers: 6000 },
+    nodes: [...mono.nodes, { id: "limiter1", type: "limiter", params: { limit: 450, latencyMs: 1, monthlyUsd: 20 } }],
+    edges: [...mono.edges.map((e) => (e.source === "client1" ? { ...e, target: "limiter1" } : e)), { id: "l", source: "limiter1", target: "api1", ratio: 1, carries: "both" }],
+  };
+
+  it("throttled is listed apart from failed, and the limiter isn't overloaded", () => {
+    const s = at(limited);
+    const { text, figures } = contextFor(s);
+    expect(text).toContain("75% of requests succeed, 25% are throttled (turned away by a rate limiter), 0% fail.");
+    expect(text).toContain("- limiter1 (Rate limiter, 450/s limit): it gets 600 requests a second, lets 450 through and turns away 150, which is its job.");
+    expect(text).not.toMatch(/limiter1.*OVERLOADED/);
+    expect(checkAnswer("The limiter turns away 150 requests a second, so 25% are throttled and 75% succeed.", figures, s.model.nodes, "")).toEqual([]);
+    expect(checkAnswer("25% of requests fail.", figures, s.model.nodes, "")).not.toEqual([]);
+  });
+
+  it("what_if shows how many more are throttled", () => {
+    // 9,000 users ⇒ 900 a second: 450 ÷ 900.
+    const r = test(at(limited), { users: 9000 });
+    expect(rows(r)["Requests throttled"]).toEqual(["25%", "50%"]);
+    expect(r.text).not.toMatch(/limiter1 is OVERLOADED/);
+  });
+});
+
+describe("two clients (D40i lessons)", () => {
+  const lesson = modelOf(LESSONS.find((l) => l.id === "outside-services")!.document);
+  it("each client's own outcome is told; one client's isn't repeated", () => {
+    // Shop 1: 480 reads + 100 of 120 writes = 96.67%. Shop 2 waits for no payment.
+    const s = at({ ...lesson, settings: { ...lesson.settings, totalUsers: 12000 } });
+    const { text, figures } = contextFor(s);
+    expect(text).toContain("- client1 (Client): 6/min · 80% reads. Its requests go to api1: 96% succeed, 4% fail.");
+    expect(text).toContain("- client2 (Client): 6/min · 80% reads. Its requests go to api2: 100% succeed, 0% fail.");
+    expect(checkAnswer("For client1, 96% of requests succeed.", figures, s.model.nodes, "")).toEqual([]);
+    expect(checkAnswer("For client2, 96% of requests succeed.", figures, s.model.nodes, "")).not.toEqual([]);
+    expect(contextFor(at(template("monolith"))).text).not.toContain("Its requests go to");
   });
 });

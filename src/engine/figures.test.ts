@@ -16,7 +16,7 @@ const ok = (input: unknown): AnalysisResult => {
   return r;
 };
 
-describe("the defaults reproduce the table they replace (D8, D20a)", () => {
+describe("the defaults reproduce the table they replace (D8, D20a), plus the new parts (D40b)", () => {
   // Per instance: capacity S/M/L, latency, price S/M/L.
   it.each<[SizedType, number[], number, number[]]>([
     ["api", [250, 500, 1000], 5, [50, 100, 200]],
@@ -26,6 +26,8 @@ describe("the defaults reproduce the table they replace (D8, D20a)", () => {
     ["cache", [25000, 50000, 100000], 0.5, [40, 80, 160]],
     ["sql", [500, 1000, 2000], 10, [100, 200, 400]],
     ["nosql", [2000, 4000, 8000], 5, [80, 160, 320]],
+    ["search", [200, 400, 800], 10, [80, 160, 320]],
+    ["topic", [5000, 10000, 20000], 5, [30, 60, 120]],
     ["cdn", [50000, 100000, 200000], 1, [50, 100, 200]],
     ["gateway", [2500, 5000, 10000], 2, [30, 60, 120]],
     ["objectStorage", [20000, 40000, 80000], 20, [20, 40, 80]],

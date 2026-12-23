@@ -39,6 +39,10 @@ export function completenessNotices({ nodes, edges }: Model): Issue[] {
   for (const id of nodes.filter((n) => is(n, "queue")).map((n) => n.id).sort(byId)) {
     if (!hasOutgoing.has(id)) notice("QUEUE_NO_CONSUMERS", `Queue "${id}" has no consumers, so its messages are never processed`, [id]);
   }
+  // D40e: published messages that nobody receives.
+  for (const id of nodes.filter((n) => is(n, "topic")).map((n) => n.id).sort(byId)) {
+    if (!hasOutgoing.has(id)) notice("TOPIC_NO_SUBSCRIBERS", `Topic "${id}" has no subscribers, so nobody gets its messages`, [id]);
+  }
   // D14: cache misses with nowhere to go fail.
   const hasReadRoute = new Set(edges.filter((e) => routesClass(e, "reads")).map((e) => e.source));
   for (const id of nodes.filter((n) => is(n, "cache")).map((n) => n.id).sort(byId)) {

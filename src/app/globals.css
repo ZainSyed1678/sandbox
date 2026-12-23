@@ -79,10 +79,10 @@
  */
 [data-type] { --c: #66728a; --on: #ffffff; --line: color-mix(in oklab, var(--c) 80%, #0b132b); }
 [data-theme="dark"] [data-type] { --line: color-mix(in oklab, var(--c) 60%, #ffffff); }
-:is([data-type="client"], [data-type="dns"], [data-type="lb"], [data-type="cdn"], [data-type="gateway"]) { --c: #01517c; }
-:is([data-type="api"], [data-type="worker"]) { --c: #54189b; }
-:is([data-type="sql"], [data-type="nosql"], [data-type="cache"], [data-type="objectStorage"]) { --c: #0a512d; }
-[data-type="queue"] { --c: #8b1759; }
+:is([data-type="client"], [data-type="dns"], [data-type="lb"], [data-type="cdn"], [data-type="gateway"], [data-type="limiter"]) { --c: #01517c; }
+:is([data-type="api"], [data-type="worker"], [data-type="external"]) { --c: #54189b; }
+:is([data-type="sql"], [data-type="nosql"], [data-type="search"], [data-type="cache"], [data-type="objectStorage"]) { --c: #0a512d; }
+:is([data-type="queue"], [data-type="topic"]) { --c: #8b1759; }
 [data-type="client"] { --name: #fee252; }
 [data-type="dns"] { --name: #98f283; }
 [data-type="lb"] { --name: #feb7c9; }
@@ -92,9 +92,13 @@
 [data-type="worker"] { --name: #feb079; }
 [data-type="sql"] { --name: #a4d4fe; }
 [data-type="nosql"] { --name: #fea4eb; }
+[data-type="search"] { --name: #7df3e1; }
 [data-type="cache"] { --name: #fef2c5; }
 [data-type="objectStorage"] { --name: #bdb7fe; }
 [data-type="queue"] { --name: #d8fa52; }
+[data-type="external"] { --name: #a8d8ff; }
+[data-type="topic"] { --name: #ffd9a0; }
+[data-type="limiter"] { --name: #ffc48f; }
 
 /* The drawing on a swatch of the card's colour; on the card itself it needs no swatch. */
 .icon { flex: none; width: 26px; height: 26px; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius-sheet); background: var(--c); fill: none; stroke: var(--on); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -121,6 +125,8 @@ button.row:hover > :first-child { text-decoration: underline; text-underline-off
 .meter { display: flex; gap: 2px; height: 10px; background: var(--color-track); border-radius: 0 var(--radius-sheet) var(--radius-sheet) 0; overflow: hidden; }
 .meter i { background: var(--line, var(--color-ink)); }
 .meter i.lost { background: repeating-linear-gradient(135deg, var(--color-hot) 0 2px, var(--color-hot-soft) 2px 5px); }
+/* D40f: turned away by a limiter: on purpose, so amber rather than red. */
+.meter i.held, .bar:not(.hot, .warm) i.over { background: repeating-linear-gradient(135deg, var(--color-warm) 0 2px, transparent 2px 5px); }
 .split { height: 22px; }
 .stops { display: grid; grid-template-columns: 1fr 64px 64px; gap: 4px 6px; align-items: center; font-size: 13px; }
 .stops .cell { height: 22px; display: grid; place-items: center; border: 1px solid var(--color-rule); border-radius: var(--radius-sheet); font: 600 12px/16px var(--font-ui); color: var(--color-pencil); }

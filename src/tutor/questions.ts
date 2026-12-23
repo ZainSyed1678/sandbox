@@ -1,6 +1,6 @@
 // D36: Question my design. Code chooses every question and works out every figure; the AI only rewords them.
 // Pure: reads the engine, never changes the design on the pad.
-import { lost, num, pct, share, TARGET, total } from "../components/describe";
+import { num, outcomeShares, pct, share, TARGET, total } from "../components/describe";
 import { analyze } from "../engine/analyze";
 import { is } from "../engine/registry";
 import type { AnalysisResult, Edge, Model, ModelNode } from "../engine/types";
@@ -34,15 +34,16 @@ const plainQuestion = (rule: Rule, ids: string[], plain: string, model: Model): 
 /** D36b, in order: capacity, single points of failure by id, review findings. */
 function weakParts({ model, result }: Situation & { result: AnalysisResult }): AskedQuestion[] {
   const list: AskedQuestion[] = [];
-  const top = busiest(model, result).find((n) => result.nodes[n.id]!.offeredLoad !== null);
+  const top = busiest(model, result).find((n) => n.type !== "limiter" && result.nodes[n.id]!.offeredLoad !== null); // D40f: a limiter's limit is chosen
   const load = top ? result.nodes[top.id]!.offeredLoad! : 0;
   if (top && load > 1 + EPS) {
     const res = result.nodes[top.id]!;
     const backlog = result.warnings.some((w) => w.code === "QUEUE_BACKLOG" && w.nodeIds?.includes(top.id));
-    const s = result.overall.successCombined ?? 1;
     list.push(plainQuestion("OVERLOADED", [top.id], backlog
       ? `${top.id} is at ${pct(load)}, so its backlog grows by ${num(total(res.offered) - total(res.accepted))} messages a second. What happens to that work?`
-      : `${top.id} is at ${pct(load)}, so ${lost(1 - s)} of requests fail. What is sending it more than it can handle?`, model));
+      : top.type === "external"
+        ? `${top.id} is at ${pct(load)} of its limit, so it refuses ${num(total(res.offered) - total(res.accepted))} calls a second. What happens to those?`
+        : `${top.id} is at ${pct(load)}, so ${outcomeShares(result.overall).fail} of requests fail. What is sending it more than it can handle?`, model));
   } else if (top && load >= TARGET - EPS) {
     const users = model.settings.totalUsers / load;
     list.push(plainQuestion("NEAR_CAPACITY", [top.id], `${top.id} is at ${pct(load)}. At ${num(users)} users it reaches 100%. What would you change before then?`, model));
@@ -58,7 +59,7 @@ function weakParts({ model, result }: Situation & { result: AnalysisResult }): A
     list.push(plainQuestion("SPOF", [nodeId], `If ${name} fails, ${share(down.overall.successCombined)} of requests succeed instead of ${share(now)}. What would keep them working?`, model));
   }
 
-  for (const f of review(model)) list.push(plainQuestion("REVIEW", f.nodeIds, `${f.title} (${f.nodeIds.join(", ")}). What could go wrong with that?`, model));
+  for (const f of review(model, result)) list.push(plainQuestion("REVIEW", f.nodeIds, `${f.title} (${f.nodeIds.join(", ")}). What could go wrong with that?`, model));
   return list;
 }
 
@@ -129,7 +130,7 @@ function otherStyles(base: Situation & { result: AnalysisResult }): AskedQuestio
 
   for (const w of nodes) {
     if (w.type !== "worker") continue;
-    const direct = into(w.id).filter((e) => byId.get(e.source)?.type !== "queue");
+    const direct = into(w.id).filter((e) => !["queue", "topic"].includes(byId.get(e.source)?.type ?? ""));
     if (!direct.length) continue;
     const queue = freeId("queue", ids);
     const callers = direct.map((e) => e.source);
@@ -154,7 +155,7 @@ function otherStyles(base: Situation & { result: AnalysisResult }): AskedQuestio
         says: "As a NoSQL store",
         model: withNode(model, db.id, (n) => {
           const sql = n as Extract<ModelNode, { type: "sql" }>;
-          return { id: sql.id, type: "nosql", params: { instances: 1 + sql.params.readReplicas, size: sql.params.size }, ...(sql.killed ? { killed: true } : {}) } as ModelNode;
+          return { id: sql.id, type: "nosql", params: { instances: (sql.params.shards ?? 1) * (1 + sql.params.readReplicas), size: sql.params.size }, ...(sql.killed ? { killed: true } : {}) } as ModelNode;
         }),
       },
     ], NOTES.SQL_OR_NOSQL));

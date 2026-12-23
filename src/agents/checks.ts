@@ -90,7 +90,7 @@ export interface Variant {
   step: string;
 }
 
-/** D38(c) 6, D38(l): every one-step-smaller design, by ascending node id, then instances, replicas, size. */
+/** D38(c) 6, D38(l): every one-step-smaller design, by ascending node id, then instances, replicas, shards, size. */
 export function variants(model: Model): Variant[] {
   return [...model.nodes]
     .sort((a, b) => byId(a.id, b.id))
@@ -99,9 +99,9 @@ export function variants(model: Model): Variant[] {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** One instance fewer, one replica fewer, one size smaller: whichever the part has room for. */
+/** One instance fewer, one replica fewer, one shard fewer, one size smaller: whichever the part has room for. */
 function smaller(node: ModelNode): { change: ModelNode; says: string; step: string }[] {
-  if (!("size" in node.params)) return []; // client, DNS
+  if (!("size" in node.params)) return []; // client, DNS, external service, limiter
   const params = node.params;
   const out: { change: ModelNode; says: string; step: string }[] = [];
   if ("instances" in params && params.instances >= 2) {
@@ -115,6 +115,10 @@ function smaller(node: ModelNode): { change: ModelNode; says: string; step: stri
       says: r === 0 ? "with no replicas" : `with ${plural(r, "replica")}`,
       step: `${node.id}: ${plural(params.readReplicas, "replica")} → ${r}`,
     });
+  }
+  if ("shards" in params && params.shards !== undefined && params.shards >= 2) {
+    const n = params.shards - 1;
+    out.push({ change: { ...node, params: { ...params, shards: n } } as ModelNode, says: `with ${plural(n, "shard")}`, step: `${node.id}: ${plural(params.shards, "shard")} → ${n}` });
   }
   const i = SIZES.indexOf(params.size);
   if (i > 0) out.push({ change: { ...node, params: { ...params, size: SIZES[i - 1]! } } as ModelNode, says: `at size ${SIZES[i - 1]}`, step: `${node.id}: ${params.size} → ${SIZES[i - 1]}` });

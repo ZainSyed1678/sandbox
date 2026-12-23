@@ -4,7 +4,7 @@ import type { Flow, NodeFlow, PoolFlow, SqlPools } from "./types";
 export interface SqlParams {
   readReplicas: number;
   replicationCost: number;
-  /** Capacity of one instance (ops/s). */
+  /** Capacity of one instance (ops/s); with shards, of one instance in every shard (D40g). */
   capacity: number;
   /** D9a/D18: the primary has no capacity; replicas keep their own. No automatic promotion. */
   primaryKilled: boolean;

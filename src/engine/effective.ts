@@ -8,9 +8,12 @@ export const routesClass = (edge: Edge, k: "reads" | "writes") => (edge.carries 
 
 /** Derives the special routing roles from the model's node types. */
 export function rolesOf(nodes: ModelNode[]): Roles {
-  const roles: Roles = { lbIds: new Set(), queueIds: new Set(), dnsIds: new Set(), hitRates: new Map(), fallbackIds: new Set() };
+  const roles: Roles = { lbIds: new Set(), queueIds: new Set(), asyncIds: new Set(), fixedIds: new Set(), limiterIds: new Set(), dnsIds: new Set(), hitRates: new Map(), fallbackIds: new Set() };
   for (const n of nodes) {
     const behaviour = BEHAVIOUR[n.type];
+    if (behaviour === "queue" || behaviour === "topic") roles.asyncIds.add(n.id);
+    if (behaviour === "external" || behaviour === "limiter") roles.fixedIds.add(n.id);
+    if (behaviour === "limiter") roles.limiterIds.add(n.id);
     if (behaviour === "loadBalancer" || behaviour === "resolver") roles.lbIds.add(n.id); // D17b: DNS splits like an LB
     if (behaviour === "resolver") roles.dnsIds.add(n.id);
     else if (behaviour === "queue") roles.queueIds.add(n.id);
@@ -40,12 +43,13 @@ export function fallingBack(roles: Roles, down: Set<string>): { passThrough: Set
  *   carries excludes class k               ⇒ 0
  *   source is an LB, DNS or queue (split)  ⇒ w_e / Σ w over its edges carrying k      (0 if that sum is 0; D1, D15, D17)
  *   source is a cache, reads               ⇒ configured × (1 − hitRate)              (only misses go on)
- *   otherwise (independent fan-out)        ⇒ configured ratio
+ *   otherwise (independent fan-out)        ⇒ configured ratio        (a topic too: each subscriber gets its own copy, D40e)
  *
  * Health checks (D9b, D18b, D18c): `down` = nodes with capacity 0.
  *   LB:    the sum skips down targets; their edges get 0. No live weight ⇒ every edge 0 (fails at the LB).
  *   queue: same (consumers pull), but no live weight ⇒ the configured split stays (dead consumers back up).
  *   DNS:   no health checks.
+ *   topic: none either: a dead subscriber keeps its share, which becomes its backlog (D40e).
  */
 export function effectiveRatios(
   nodes: ModelNode[],

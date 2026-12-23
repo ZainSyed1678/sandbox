@@ -13,7 +13,7 @@ import { topoOrder } from "./order";
 import { is } from "./registry";
 import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
-import { backlogWarnings, lintWarnings, replicaWarnings } from "./warnings";
+import { backlogWarnings, externalWarnings, lintWarnings, replicaWarnings } from "./warnings";
 import { type SqlParams } from "./sql";
 import { findSpofs } from "./spofs";
 import { successPass } from "./success";
@@ -41,7 +41,10 @@ function run(model: Model): AnalysisResult {
   const { capacity, baseMs, clients, sql, demand, order, roles } = design;
   const { ratios, forward, success, perRequest, live } = withRetries(design, capacity, sql);
   // D30b: potential and recommendations use the users' demand: a part sized for the target drops nothing, so nothing retries.
-  const potential = potentialPass(order, capacity, edges, ratios, demand, sql, live.passThrough);
+  const potential = potentialPass(order, capacity, edges, ratios, demand, sql, live.passThrough, roles.limiterIds);
+  // D40f: what live limiters turn away at these loads, apart from every other drop. A stopped one doesn't throttle: it fails.
+  const limiting = new Set([...roles.limiterIds].filter((id) => capacity[id]! > 0));
+  const allowed = roles.limiterIds.size > 0 ? successPass(order, forward, edges, live.roles, design.outgoing, limiting) : null;
   const latency = latencyPass(order, forward, baseMs, edges, settings, live.roles);
   // D10c: each candidate changes one node's capacity or SQL entry; everything else is shared with the baseline.
   const spofs = findSpofs(model, demand, success, (killed) => {
@@ -77,7 +80,8 @@ function run(model: Model): AnalysisResult {
     // D30b: each attempt costs one attempt's latency on average (Wald's identity).
     const attemptMs = latency[id]!.endToEndMs;
     const ms = A ? { reads: A.reads * attemptMs.reads, writes: A.writes * attemptMs.writes } : attemptMs;
-    const pop = { demand: demand[id]!, success: success[id]!, latency: ms, unreliable: latency[id]!.unreliable };
+    const throttled = allowed && turnedAway(allowed[id]!, clients[id]!.retries ?? 0);
+    const pop = { demand: demand[id]!, success: success[id]!, throttled, latency: ms, unreliable: latency[id]!.unreliable };
     clientResults[id] = { demand: pop.demand, ...(A && { attempts: scale(pop.demand, A) }), ...outcome([pop]) };
     everyone.push(pop);
   }
@@ -89,7 +93,8 @@ function run(model: Model): AnalysisResult {
     notices,
     warnings: [
       ...lintWarnings(model),
-      ...backlogWarnings(roles.queueIds, edges, forward.nodes),
+      ...backlogWarnings(roles, edges, forward.nodes),
+      ...externalWarnings(nodes, forward.nodes),
       ...replicaWarnings(forward.nodes),
       ...hiddenBottleneckWarnings(bottlenecks),
     ],
@@ -114,7 +119,7 @@ function prepare(model: Model) {
     const entries = entriesFor(node);
     capacity[node.id] = entries.capacity;
     if (entries.sql) sql[node.id] = entries.sql;
-    baseMs[node.id] = is(node, "source") || is(node, "resolver") ? 0 : figuresOf(node).latencyMs; // D7: no DNS wait
+    baseMs[node.id] = is(node, "source") || is(node, "resolver") ? 0 : is(node, "external") || is(node, "limiter") ? node.params.latencyMs : figuresOf(node).latencyMs; // D7: no DNS wait
     if (is(node, "source")) clients[node.id] = node.params;
   }
   return {
@@ -175,6 +180,9 @@ function attemptsPer(f: number, retries: number): number {
   return sum;
 }
 
+/** The share of requests that never get through when each try does with probability s: (1 − s)^(R+1). */
+const turnedAway = (s: PerClass<number>, retries: number): PerClass<number> => ({ reads: (1 - s.reads) ** (retries + 1), writes: (1 - s.writes) ** (retries + 1) });
+
 /**
  * D30b: traffic and success with client retries, at the least fixed point of
  *   attempts = demand × A(f),  f = 1 − per-attempt success at those attempts.
@@ -204,21 +212,25 @@ function withRetries(design: ReturnType<typeof prepare>, capacity: Record<string
   }
   const success = { ...result.success };
   for (const [id, retries] of retrying) {
-    const s = result.success[id]!;
-    success[id] = { reads: 1 - (1 - s.reads) ** (retries + 1), writes: 1 - (1 - s.writes) ** (retries + 1) };
+    const f = turnedAway(result.success[id]!, retries);
+    success[id] = { reads: 1 - f.reads, writes: 1 - f.writes };
   }
   return { ...result, success, perRequest };
 }
 
 function capacityOf(node: ModelNode): number {
   if (is(node, "source") || is(node, "resolver")) return Infinity; // internal only: clients accept all their demand; DNS lookups are cached (D7, D17a)
-  if (is(node, "sqlStore")) return figuresOf(node).capacity; // one instance; replicas handled by sqlAccept (D16)
+  if (is(node, "external") || is(node, "limiter")) return node.params.limit;
+  // One copy per shard; replicas handled by sqlAccept (D16). n shards make both pools n times as large (D40g).
+  if (is(node, "sqlStore")) return (node.params.shards ?? 1) * figuresOf(node).capacity;
   return node.params.instances * figuresOf(node).capacity;
 }
 
 interface Population {
   demand: Flow;
   success: PerClass<number>;
+  /** D40f: null when the design has no limiter. */
+  throttled: PerClass<number> | null;
   latency: PerClass<number>;
   unreliable: PerClass<boolean>;
 }
@@ -247,6 +259,13 @@ function outcome(pops: Population[]): Outcome {
       writes: mean((p) => [[p.demand.writes, p.success.writes]]),
     },
     successCombined: mean((p) => [[p.demand.reads, p.success.reads], [p.demand.writes, p.success.writes]]),
+    ...(pops.some((p) => p.throttled) && {
+      throttled: {
+        reads: mean((p) => [[p.demand.reads, p.throttled!.reads]]),
+        writes: mean((p) => [[p.demand.writes, p.throttled!.writes]]),
+      },
+      throttledCombined: mean((p) => [[p.demand.reads, p.throttled!.reads], [p.demand.writes, p.throttled!.writes]]),
+    }),
     latencyMs: {
       reads: mean((p) => [[p.demand.reads, p.latency.reads]]),
       writes: mean((p) => [[p.demand.writes, p.latency.writes]]),

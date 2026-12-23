@@ -190,3 +190,28 @@ describe("budget feedback in the loop (D38o)", () => {
     expect((seen[1]!.messages[2] as { content: string }).content).not.toContain("Each part a month");
   });
 });
+
+describe("what can fix a part that can't grow (D40d, g, h)", () => {
+  const heard = async (first: object, users: number) => {
+    const { ask, seen } = fake(submit(first), submit(fixed), submit(fixed), submit(fixed));
+    await draftDesign(ask, "an app", { users, highAvailability: false });
+    return (seen[1]!.messages[2] as { content: string }).content;
+  };
+
+  it("writes past the largest database: shards, without saying how many", async () => {
+    // 120,000 users ⇒ 2,400 writes a second on one L, which takes 2,000.
+    const reply = await heard({ nodes: [client, { id: "api1", type: "api", size: "L", instances: 13 }, { id: "db1", type: "sql", size: "L" }], edges: [{ from: "client1", to: "api1" }, { from: "api1", to: "db1", carries: "writes" }] }, 120000);
+    expect(reply).toContain("db1 is already the largest size and its writes alone are too many for it. Only more shards help: set a higher shards.");
+  });
+  it("said at once, even while a small API server hides it", async () => {
+    const reply = await heard({ nodes: [client, { id: "api1", type: "api", size: "L" }, { id: "db1", type: "sql", size: "L" }], edges: [{ from: "client1", to: "api1" }, { from: "api1", to: "db1", carries: "writes" }] }, 120000);
+    expect(reply).toContain("set a higher shards.");
+  });
+  it("an outside service over its limit", async () => {
+    const reply = await heard({ nodes: [client, { id: "api1", type: "api", size: "L" }, { id: "ext1", type: "external" }], edges: [{ from: "client1", to: "api1" }, { from: "api1", to: "ext1" }] }, 4000);
+    expect(reply).toContain("ext1's limit can't be raised. Send it fewer calls, or leave it out if the description doesn't name an outside service.");
+  });
+  it("a database that can still grow gets neither", async () => {
+    expect(await heard(small, 6000)).not.toMatch(/shards|limit can't/);
+  });
+});

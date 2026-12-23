@@ -2,7 +2,7 @@
 // Everything is a short sentence built here, because the model misreads raw engine results (D34g).
 import { z } from "zod";
 import { CATALOG, configLine } from "../components/catalog";
-import { afterFixes, capacityOf, changedText, fixGroups, latencyText, lost, num, pct, share, total, usd } from "../components/describe";
+import { afterFixes, capacityOf, changedText, fixGroups, latencyText, lost, num, outcomeShares, pct, share, shardsOf, total, usd } from "../components/describe";
 import { analyze } from "../engine/analyze";
 import { figuresOf } from "../engine/figures";
 import type { AnalysisResult, Model, ModelNode, NodeResult, Result } from "../engine/types";
@@ -58,8 +58,22 @@ const some = <T>(items: T[]) => items.slice(0, MAX_LISTED);
 
 const success = (r: AnalysisResult) => {
   const s = r.overall.successCombined;
+  if (s !== null && r.overall.throttledCombined != null) {
+    const o = outcomeShares(r.overall);
+    return `${o.succeed} of requests succeed, ${o.throttled} are throttled (turned away by a rate limiter), ${o.fail} fail`;
+  }
   return s === null ? "no requests are made" : `${share(s)} of requests succeed, ${lost(1 - s)} fail`;
 };
+
+/** With several clients, each one's own outcome: the overall share can't say whose requests fail. */
+function clientLine(node: ModelNode, model: Model, r: AnalysisResult): Line {
+  const line = `- ${node.id} (Client): ${configLine(node)}.`;
+  const own = r.clients[node.id];
+  if (Object.keys(r.clients).length < 2 || !own || own.successCombined === null) return [line];
+  const o = outcomeShares(own);
+  const to = model.edges.filter((e) => e.source === node.id).map((e) => e.target).join(" and ");
+  return [`${line} Its requests go to ${to}: ${o.succeed} succeed, ${own.throttledCombined ? `${o.throttled} are throttled, ` : ""}${o.fail} fail. Their average latency: ${latencyText(own)}.`, [node.id]];
+}
 
 const part = (x: number | null) => (x === null ? "n/a" : share(x));
 
@@ -77,6 +91,9 @@ function differences(base: Version, versions: Version[]): Row[] {
     const values = overall.map((o) => part(o.success[k]));
     const repeats = values.every((v, i) => v === rows[0]!.values[i]);
     if (values.some((v) => v !== values[0]) && !repeats) add(`${k === "reads" ? "Reads" : "Writes"} that succeed`, `The share of ${k} that succeed`, values, overall.map((o) => o.success[k]));
+  }
+  if (overall.some((o) => o.throttledCombined != null)) {
+    add("Requests throttled", "The share of requests a rate limiter turns away", overall.map((o) => outcomeShares(o).throttled), overall.map((o) => o.throttledCombined ?? 0));
   }
   add("Average latency", "Average latency", overall.map(latencyText), overall.map((o) => (o.unreliable ? null : o.latencyCombinedMs)));
   const costs = all.map((v) => v.result.cost.monthlyUsd);
@@ -137,9 +154,14 @@ const handles = (node: ModelNode, res: NodeResult) => {
   return cap === null ? "" : `: it gets ${num(total(res.offered))} requests a second and can handle ${num(cap)}`;
 };
 export function nodeLine(node: ModelNode, res: NodeResult): Line {
+  if (node.type === "limiter" && res.status !== "down") {
+    const [gets, passes] = [total(res.offered), total(res.accepted)];
+    const does = res.dropFraction > 0 ? `, lets ${num(passes)} through and turns away ${num(gets - passes)}, which is its job` : " and lets them all through";
+    return [`- ${node.id} (${CATALOG.limiter.label}, ${configLine(node)}): it gets ${num(gets)} requests a second${does}.`, [node.id]];
+  }
   if (node.type === "sql" && res.status !== "down") {
     const load = res.pools?.replicas ? `primary load ${pct(res.pools.primary.offeredLoad)}, read replicas load ${pct(res.pools.replicas.offeredLoad)}` : `load ${pct(res.offeredLoad)} of capacity`;
-    return [`- ${node.id} (${CATALOG.sql.label}, ${configLine(node)}): ${load}${(res.offeredLoad ?? 0) > 1 ? ", OVERLOADED" : ""}. Gets ${num(total(res.offered))} requests a second. Each copy can handle ${num(figuresOf(node).capacity)}.`, [node.id]];
+    return [`- ${node.id} (${CATALOG.sql.label}, ${configLine(node)}): ${load}${(res.offeredLoad ?? 0) > 1 ? ", OVERLOADED" : ""}. Gets ${num(total(res.offered))} requests a second. Each copy can handle ${num(figuresOf(node).capacity)}.${shardsOf(node) > 1 ? ` It has ${shardsOf(node)} shards, each with its own share of the data.` : ""}`, [node.id]];
   }
   const cap = node.type === "sql" ? null : capacityOf(node);
   const load = loadText(node, res);
@@ -175,7 +197,7 @@ export function contextFor({ model, result, goals }: Situation): Told {
     ["ENGINE RESULTS NOW"],
     [`${num(model.settings.totalUsers)} users; ${success(r)}.${reads === null || writes === null ? "" : ` Reads: ${share(reads)} succeed. Writes: ${share(writes)} succeed.`}`],
     [`Average latency: ${latencyText(r.overall)}. Cost: ${usd(r.cost.monthlyUsd)} a month (example prices, not a real cloud's).`],
-    ...parts.filter((n) => n.type === "client").map((n): Line => [`- ${n.id} (Client): ${configLine(n)}.`]),
+    ...parts.filter((n) => n.type === "client").map((n) => clientLine(n, model, r)),
     ...parts.filter((n) => n.type !== "client").map((n) => nodeLine(n, r.nodes[n.id]!)),
     ...parts.flatMap((n): Line[] => {
       const changed = changedText(n);
@@ -183,7 +205,7 @@ export function contextFor({ model, result, goals }: Situation): Told {
     }),
     [`Single points of failure: ${spofs(r)}.`],
     ...some(r.warnings).map((w): Line => [`Warning: ${w.message}`, w.nodeIds]),
-    ...some(review(model)).map((f): Line => [`Review: ${f.title} (${f.nodeIds.join(", ")}).${goals ? "" : ` ${f.why}`}`, f.nodeIds]),
+    ...some(review(model, r)).map((f): Line => [`Review: ${f.title} (${f.nodeIds.join(", ")}).${goals ? "" : ` ${f.why}`}`, f.nodeIds]),
   );
   const fixed = goals ? null : afterFixes(model, r);
   if (!goals) lines.push(...fixes(model, r));
@@ -200,6 +222,7 @@ const Args = z.strictObject({
   down: z.array(z.string()).optional(),
   primaryDown: z.array(z.string()).optional(),
   instances: z.array(z.strictObject({ id: z.string(), count: z.number().int().min(1) })).optional(),
+  shards: z.array(z.strictObject({ id: z.string(), count: z.number().int().min(1).max(100) })).optional(),
 });
 
 type Tested = ({ ok: true; comparison: Comparison } & Told) | { ok: false; error: string };
@@ -216,12 +239,12 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
   }
   const parsed = Args.safeParse(json);
   if (!parsed.success) return fail(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
-  const { users, down = [], primaryDown = [], instances = [] } = parsed.data;
-  if (users === undefined && down.length + primaryDown.length + instances.length === 0) return fail("give at least one change to test.");
-  if (goals && instances.length) return fail("in an exercise the student makes changes on the pad. Suggest that they try it and look at the results.");
+  const { users, down = [], primaryDown = [], instances = [], shards = [] } = parsed.data;
+  if (users === undefined && down.length + primaryDown.length + instances.length + shards.length === 0) return fail("give at least one change to test.");
+  if (goals && instances.length + shards.length) return fail("in an exercise the student makes changes on the pad. Suggest that they try it and look at the results.");
 
   const byId = new Map(model.nodes.map((n) => [n.id, n]));
-  const unknown = [...down, ...primaryDown, ...instances.map((i) => i.id)].filter((id) => !byId.has(id));
+  const unknown = [...down, ...primaryDown, ...[...instances, ...shards].map((i) => i.id)].filter((id) => !byId.has(id));
   if (unknown.length) return fail(`no component is called ${unknown.join(", ")}. The ids are ${model.nodes.slice(0, MAX_PARTS).map((n) => n.id).join(", ")}.`);
   for (const id of down) if (byId.get(id)!.type === "client") return fail(`${id} is a client; it can't be taken down.`);
   for (const id of primaryDown) if (byId.get(id)!.type !== "sql") return fail(`${id} isn't a SQL database, so it has no primary.`);
@@ -230,9 +253,15 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
     if (!("instances" in params)) return fail(`${id} has no instances to change. what_if can't change replicas or sizes, or add or remove a part: say the engine hasn't tested that, unless its figures were given above.`);
     if (params.instances === count) return fail(`${id} already has ${count}. Test a different number, or say you can't test this change.`);
   }
+  for (const { id, count } of shards) {
+    const node = byId.get(id)!;
+    if (node.type !== "sql") return fail(`${id} isn't a SQL database, so it has no shards.`);
+    if (shardsOf(node) === count) return fail(`${id} already has ${count}. Test a different number, or say you can't test this change.`);
+  }
   if (users === model.settings.totalUsers) return fail(`the design already has ${num(users)} users. Test a different number.`);
 
   const count = new Map(instances.map((i) => [i.id, i.count]));
+  const split = new Map(shards.map((i) => [i.id, i.count]));
   const changed: Model = {
     ...model,
     settings: { ...model.settings, totalUsers: users ?? model.settings.totalUsers },
@@ -241,6 +270,7 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
       ...(down.includes(n.id) ? { killed: true } : {}),
       ...(primaryDown.includes(n.id) ? { primaryKilled: true } : {}),
       ...(count.has(n.id) ? { params: { ...n.params, instances: count.get(n.id) } } : {}),
+      ...(split.has(n.id) ? { params: { ...n.params, shards: split.get(n.id) } } : {}),
     }) as ModelNode),
   };
   const after = analyze(changed);
@@ -252,6 +282,7 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
     ...down.map((id): Line => [`${id} down`, [id]]),
     ...primaryDown.map((id): Line => [`${id}'s primary down`, [id]]),
     ...instances.map(({ id, count: c }): Line => [`${id} with ${c} instance${c === 1 ? "" : "s"} instead of ${(byId.get(id)!.params as { instances: number }).instances}`, [id]]),
+    ...shards.map(({ id, count: c }): Line => [`${id} with ${c} shard${c === 1 ? "" : "s"} instead of ${shardsOf(byId.get(id)!)}`, [id]]),
   ];
 
   const rows = differences({ model, result }, [{ model: changed, result: after }]);
@@ -267,7 +298,7 @@ export function whatIf({ model, result, goals }: Situation, args: string): Teste
     if (id) {
       moved = true;
       const node = changed.nodes.find((n) => n.id === id)!;
-      if ((after.nodes[id]!.offeredLoad ?? 0) > 1) lines.push([`${id} is OVERLOADED${handles(node, after.nodes[id]!)}.`, [id]]);
+      if (node.type !== "limiter" && (after.nodes[id]!.offeredLoad ?? 0) > 1) lines.push([`${id} is OVERLOADED${handles(node, after.nodes[id]!)}.`, [id]]);
     }
   }
   lines.push([moved ? "The other components' loads don't change." : "No component's load changes."]);

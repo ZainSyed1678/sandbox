@@ -57,6 +57,17 @@ describe("D29b stopAt fills live values", () => {
   });
 });
 
+describe("D40i live values of one client", () => {
+  it("served and latency: Monolith at 3,000 users, 100% in 1 + 5 ÷ 0.4 + 1 + 10 ÷ 0.7 = 28.8 ms", () => {
+    expect(text(mono, { users: 3000, text: "{served:client1} in {latency:client1}" })).toBe("100% in 29 ms");
+    expect(text(mono, { users: 6000, text: "{served:client1} in {latency:client1}" })).toBe("83% in unbounded");
+  });
+  it("only a client has them", () => {
+    const problems = validateLesson({ id: "x", title: "X", summary: "", document: monolith, stops: [stop({ title: "S", text: "{served:api1}" })] });
+    expect(problems).toEqual(['Stop 1 ("S"): {served:api1} needs a client, and api1 isn\'t one.']);
+  });
+});
+
 describe("D29a modelAt (shared with D28b goals)", () => {
   it("clears saved kills, sets users, applies only the given kills, and doesn't change its input", () => {
     const saved: Model = { ...mono, nodes: mono.nodes.map((n) => (n.id === "api1" ? { ...n, killed: true } : n)) };

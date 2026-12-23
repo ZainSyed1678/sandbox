@@ -1,7 +1,8 @@
 // D38(d, e, l): draft a design, size it in code, check it, send the failures back; at most 4 model calls.
 // A plain loop, not LangGraph: there is one path and no tool for the model to choose.
-import { num, usd } from "../components/describe";
+import { capacityOf, num, total, usd } from "../components/describe";
 import { analyze } from "../engine/analyze";
+import type { ModelNode, NodeResult } from "../engine/types";
 import { modelAt } from "../scenarios/scenarios";
 import type { SavedDocument } from "../store/document";
 import { type ChatMessage, type Mode, type Reply, TutorError, type TutorCode } from "../tutor/api";
@@ -101,6 +102,14 @@ function judge(args: string, wanted: Wanted): (Drafted & { problems: string[] })
   return { doc, checks, steps, problems: checks.filter((c) => c.state === "fail").map((c) => c.detail) };
 }
 
+/** D40(h): the two parts a bigger size can't fix, judged at full demand: a small part in front must not hide them. Says what to change, never by how much (D38l). */
+function onlyFix(node: ModelNode, res: NodeResult): string[] {
+  if (node.type === "sql" && node.params.size === "L" && res.potential.demand.writes > capacityOf(node)!)
+    return [`${node.id} is already the largest size and its writes alone are too many for it. Only more shards help: set a higher shards.`];
+  if (node.type === "external" && total(res.potential.demand) > node.params.limit) return [`${node.id}'s limit can't be raised. Send it fewer calls, or leave it out if the description doesn't name an outside service.`];
+  return [];
+}
+
 /** D38(d): every failing sentence, plus the busiest part when requests fail or a backlog grows. */
 function feedback(problems: string[], drafted: Drafted | null, wanted: Wanted): string {
   const lines = ["These checks failed:", ...problems.map((p) => `- ${p}`)];
@@ -109,7 +118,7 @@ function feedback(problems: string[], drafted: Drafted | null, wanted: Wanted): 
     const model = modelAt(drafted.doc.model, wanted.users);
     const r = analyze(model);
     const top = r.status === "invalid" ? undefined : busiest(model, r)[0];
-    if (top && r.status !== "invalid") lines.push("The busiest part:", nodeLine(top, r.nodes[top.id]!)[0]);
+    if (top && r.status !== "invalid") lines.push("The busiest part:", nodeLine(top, r.nodes[top.id]!)[0], ...model.nodes.flatMap((n) => onlyFix(n, r.nodes[n.id]!)));
   }
   if (drafted?.steps.length) lines.push(`Code already shrank the design to the smallest sizes that work: ${drafted.steps.join(", ")}.`);
   if (drafted?.checks.some((c) => c.name === "budget" && c.state === "fail")) lines.push(...budgetLines(drafted.doc.model, wanted)); // D38(o)

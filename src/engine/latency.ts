@@ -16,7 +16,8 @@ const CLASSES = ["reads", "writes"] as const;
  *   SQL (D16): W per pool. L_reads starts from the read pool's W (replicas if R > 0), L_writes from the primary's.
  *   DNS (D7, D17): W = 0 and the hop into it costs 0.
  *   Cache falling back (D31c): W = fastFailMs; hit rate 0 is already in `roles` and effRatio.
- *   Queue: L = W (publish ack only). Consume edges are async: no latency, no unreliable flag upstream (D4, D15)
+ *   External service, limiter (D40d, D40f): W = S however busy; calls over the limit fail fast like any dropped call.
+ *   Queue, topic: L = W (publish ack only). Consume edges are async: no latency, no unreliable flag upstream (D4, D15)
  *
  * Educational approximation: Poisson arrivals, exponential service, load spread evenly.
  * Fan-out calls are sequential. ponytail: fastFailMs is global; per-node override comes with params (M2).
@@ -27,7 +28,7 @@ export function latencyPass(
   baseMs: Record<string, number>,
   edges: Edge[],
   settings: LatencySettings,
-  { lbIds, queueIds, dnsIds, hitRates, fallbackIds }: Roles,
+  { lbIds, asyncIds, fixedIds, dnsIds, hitRates, fallbackIds }: Roles,
 ): Record<string, NodeLatency> {
   const result: Record<string, NodeLatency> = {};
   const outgoing = outgoingEdges(edges);
@@ -35,7 +36,7 @@ export function latencyPass(
   for (const id of [...order].reverse()) {
     const node = forward.nodes[id]!;
     // D31c: a call to a dead cache that falls back fails fast, then goes on to the origin.
-    const own = queueing(node, fallbackIds.has(id) && node.status === "down" ? settings.fastFailMs : baseMs[id]!);
+    const own = queueing(node, fallbackIds.has(id) && node.status === "down" ? settings.fastFailMs : baseMs[id]!, fixedIds.has(id));
     // D16: a SQL node's classes wait in different pools. Ordinary nodes: one pool for both.
     let pools: NodeLatency["pools"];
     let byClass: PerClass<Queueing> = { reads: own, writes: own };
@@ -51,7 +52,7 @@ export function latencyPass(
     const routed: PerClass<number> = { reads: 0, writes: 0 };
 
     const out = outgoing.get(id) ?? [];
-    for (const edge of queueIds.has(id) ? [] : out) { // queue: async consume
+    for (const edge of asyncIds.has(id) ? [] : out) { // queue, topic: async
       const child = result[edge.target]!; // reverse order ⇒ already computed
       const d = forward.nodes[edge.target]!.classDrop;
       const ratio = forward.edges[edge.id]!.effectiveRatio;
@@ -74,7 +75,11 @@ export function latencyPass(
 }
 
 /** D4: M/M/1 time in one node or pool. Uses actual utilization; saturation uses offered load. */
-function queueing(load: Acceptance, baseMs: number): Queueing {
+function queueing(load: Acceptance, baseMs: number, fixed = false): Queueing {
+  if (fixed) { // D40d, D40f: a quota, not a server filling up
+    const down = load.status === "down";
+    return { meanMs: baseMs, p50Ms: down ? null : baseMs, p95Ms: down ? null : baseMs, percentileStatus: down ? "down" : "stable", saturated: false };
+  }
   const meanMs = baseMs / (1 - Math.min(load.utilization, RHO_CAP));
   const saturated = load.offeredLoad !== null && load.offeredLoad >= RHO_CAP;
   const percentileStatus = load.status === "down" ? "down" : saturated ? "saturated" : "stable";

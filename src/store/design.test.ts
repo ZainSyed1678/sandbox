@@ -12,6 +12,12 @@ describe("design store: adding nodes", () => {
     expect(s.getState().addNode("api", at)).toBe("api2");
     expect(s.getState().addNode("sql", at)).toBe("db1");
     expect(s.getState().addNode("objectStorage", at)).toBe("storage1");
+    expect(s.getState().addNode("search", at)).toBe("search1");
+    expect(s.getState().addNode("topic", at)).toBe("topic1");
+    expect(s.getState().addNode("limiter", at)).toBe("limiter1");
+    expect(s.getState().nodes.at(-1)!.params).toEqual({ limit: 1000, latencyMs: 1, monthlyUsd: 20 });
+    expect(s.getState().addNode("external", at)).toBe("ext1");
+    expect(s.getState().nodes.at(-1)!.params).toEqual({ limit: 100, latencyMs: 200, monthlyUsd: 0 });
     s.getState().deleteNode("api1");
     expect(s.getState().addNode("api", at)).toBe("api1"); // reuses the gap
   });

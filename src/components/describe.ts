@@ -35,10 +35,27 @@ export function levelOf(res: NodeResult): Level {
   return "ok";
 }
 
-/** Requests/sec the node can take (a SQL node: its primary). null: clients and DNS have no limit. */
+export const shardsOf = (node: ModelNode) => (node.type === "sql" ? (node.params.shards ?? 1) : 1);
+
+/** D40f: a limiter over its limit is doing its job, so it never shows as near or over capacity. */
+export const levelFor = (node: ModelNode, res: NodeResult): Level => {
+  const level = levelOf(res);
+  return node.type === "limiter" && (level === "warm" || level === "hot") ? "ok" : level;
+};
+
+/** D40f: the three shares as shown; they always add up to 100%. */
+export function outcomeShares(o: Outcome): { succeed: string; throttled: string; fail: string } {
+  const s = o.successCombined ?? 0;
+  const t = o.throttledCombined ?? 0;
+  const [succeed, notFailed] = [parseInt(share(s), 10), parseInt(share(s + t), 10)];
+  return { succeed: `${succeed}%`, throttled: `${notFailed - succeed}%`, fail: `${100 - notFailed}%` };
+}
+
+/** Requests/sec the node can take (a SQL node: its primaries). null: clients and DNS have no limit. */
 export function capacityOf(node: ModelNode): number | null {
   if (node.type === "client" || node.type === "dns") return null;
-  if (node.type === "sql") return figuresOf(node).capacity;
+  if (node.type === "external" || node.type === "limiter") return node.params.limit;
+  if (node.type === "sql") return shardsOf(node) * figuresOf(node).capacity;
   return node.params.instances * figuresOf(node).capacity;
 }
 
@@ -144,17 +161,20 @@ export function workedLines(model: Model, r: AnalysisResult, id: string): string
   if (node.type === "sql" && res.pools?.replicas) {
     const { primary, replicas } = res.pools;
     const cap = figuresOf(node).capacity;
+    const n = shardsOf(node);
+    const per = n > 1 ? `${n} shards × ` : "";
     return [
       ...lead,
-      primary.status === "down" ? "primary: down, writes fail" : `primary ${num(total(primary.offered))} ÷ ${num(cap)} = ${pct(primary.offeredLoad)}`,
-      `replicas ${num(total(replicas.offered))} ÷ (${node.params.readReplicas - lead.length} × ${num(cap)}) = ${pct(replicas.offeredLoad)}`,
+      primary.status === "down" ? "primary: down, writes fail" : `primary ${num(total(primary.offered))} ÷ ${per ? `(${per}${num(cap)})` : num(cap)} = ${pct(primary.offeredLoad)}`,
+      `replicas ${num(total(replicas.offered))} ÷ (${per}${node.params.readReplicas - lead.length} × ${num(cap)}) = ${pct(replicas.offeredLoad)}`,
     ];
   }
   const cap = capacityOf(node);
   const offered = total(res.offered);
   if (cap === null) return [`${num(offered)} req/s, no capacity limit modelled`];
-  const lines = [...lead, `${num(offered)} ÷ ${num(cap)} = ${pct(res.offeredLoad)}`];
-  if (res.dropFraction > 0) lines.push(`→ ${num(offered * res.dropFraction)} req/s dropped`);
+  const room = shardsOf(node) > 1 ? `(${shardsOf(node)} shards × ${num(cap / shardsOf(node))})` : num(cap);
+  const lines = [...lead, `${num(offered)} ÷ ${room} = ${pct(res.offeredLoad)}`];
+  if (res.dropFraction > 0) lines.push(`→ ${num(offered * res.dropFraction)} ${node.type === "external" ? "calls/s refused" : node.type === "limiter" ? "req/s turned away" : "req/s dropped"}`);
   return lines;
 }
 
@@ -165,11 +185,21 @@ function plural(node: ModelNode): string {
 }
 
 // ---- the whole design ----
-/** One sentence on how the design copes, and the sums behind it. */
+/** One sentence on how the design copes, one for each limiter at work, and the sums behind them. */
 export function verdict(model: Model, r: AnalysisResult): { sentence: string; working: string[] } {
+  const said = coping(model, r);
+  const limits = model.nodes
+    .filter((n) => n.type === "limiter" && r.nodes[n.id]!.status !== "down" && r.nodes[n.id]!.dropFraction > 0)
+    .map((n) => ` ${n.id} turns away ${num(total(r.nodes[n.id]!.offered) - total(r.nodes[n.id]!.accepted))} req/s.`)
+    .sort();
+  return { ...said, sentence: said.sentence + limits.join("") };
+}
+
+function coping(model: Model, r: AnalysisResult): { sentence: string; working: string[] } {
   const demand = Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0);
   const s = r.overall.successCombined;
   if (r.overall.status === "noDemand" || demand === 0 || s === null) return { sentence: "No requests reach the design yet.", working: [] };
+  const fail = outcomeShares(r.overall).fail;
   const sent = `${num(demand)} req/s sent → ${share(s)} succeed`;
   const allSucceed = s >= 1 - EPS;
   const lead = allSucceed ? "Every request succeeds" : `${share(s)} of requests succeed`;
@@ -183,7 +213,7 @@ export function verdict(model: Model, r: AnalysisResult): { sentence: string; wo
     const name = `${top.nodeId}'s ${top.pool === "replicas" ? "read replicas" : "primary"}`;
     const many = top.pool === "replicas";
     const working = [...workedLines(model, r, top.nodeId), sent];
-    if (at >= 1 - EPS) return { sentence: `${name} ${many ? "are" : "is"} over capacity, so ${failShare(s)} of requests fail.`, working };
+    if (at >= 1 - EPS) return { sentence: `${name} ${many ? "are" : "is"} over capacity, so ${fail} of requests fail.`, working };
     if (at >= TARGET - EPS) return { sentence: `${lead}, but ${name} ${many ? "run" : "runs"} ${zone}, so any more traffic makes waits grow fast.`, working };
     return { sentence: `${lead}. The busiest part, ${name}, ${many ? "run" : "runs"} at ${pct(at)}, under the 70% target.`, working };
   }
@@ -204,6 +234,12 @@ export function verdict(model: Model, r: AnalysisResult): { sentence: string; wo
     // Over capacity yet no user fails: only a consumer behind a queue (D15b), whose drops are backlog.
     if (allSucceed) {
       const name = many ? group : top.nodeId;
+      // D40d: a refused call isn't waiting anywhere.
+      if (leadNode.type === "external" && offered > cap + EPS)
+        return {
+          sentence: `${lead}, but ${name} ${many ? "get" : "gets"} ${num(offered)} calls/s${each} and ${many ? "allow" : "allows"} ${num(cap)}, so ${many ? "they refuse" : "it refuses"} ${num(offered - cap)} calls/s${each}.`,
+          working: [`${num(offered)} ÷ ${num(cap)} = ${pct(at)}${each}`, `${num(offered)} − ${num(cap)} = ${num(offered - cap)} calls/s refused${each}`, sent],
+        };
       return {
         sentence: `${lead}, but ${name} ${many ? "get" : "gets"} ${num(offered)} msg/s${each} and can handle ${num(cap)}, so ${many ? "their" : "its"} backlog grows by ${num(offered - cap)} msg/s${each}.`,
         working: [`${num(offered)} ÷ ${num(cap)} = ${pct(at)}${each}`, `${num(offered)} − ${num(cap)} = ${num(offered - cap)} msg/s added to the backlog${each}`, sent],
@@ -211,12 +247,13 @@ export function verdict(model: Model, r: AnalysisResult): { sentence: string; wo
     }
     const name = many ? group[0]!.toUpperCase() + group.slice(1) : top.nodeId;
     return {
-      sentence: `${name} ${many ? "get" : "gets"} ${num(offered)} req/s${each} but can handle ${num(cap)}, so ${failShare(s)} of requests fail.`,
+      sentence: `${name} ${many ? "get" : "gets"} ${num(offered)} req/s${each} but can handle ${num(cap)}, so ${fail} of requests fail.`,
       working: [`${num(offered)} ÷ ${num(cap)} = ${pct(at)}${each}`, `${num(offered)} − ${num(cap)} = ${num(offered - cap)} req/s dropped${each}`, sent],
     };
   }
   const name = many ? group : top.nodeId;
   const working = [...workedLines(model, r, top.nodeId).map((l) => l + each), sent];
+  if (at >= TARGET - EPS && leadNode.type === "external") return { sentence: `${lead}, but ${name} ${many ? "are" : "is"} at ${pct(at)}${each} of the calls allowed, and any over the limit are refused.`, working };
   if (at >= TARGET - EPS) return { sentence: `${lead}, but ${name} ${many ? "run" : "runs"} ${zone}${each}, so any more traffic makes waits grow fast.`, working };
   return { sentence: `${lead}. The busiest ${many ? "parts" : "part"}, ${name}, ${many ? "run" : "runs"} at ${pct(at)}${each}, under the 70% target.`, working };
 }
@@ -225,8 +262,11 @@ export function verdict(model: Model, r: AnalysisResult): { sentence: string; wo
 export function headline(r: AnalysisResult): string {
   const s = r.overall.successCombined;
   if (r.overall.status === "noDemand" || s === null) return "No requests reach the design yet";
-  if (s < 1 - EPS) return `${failShare(s)} of requests fail`;
+  // D40f: judged on success, so turning people away never looks like coping.
+  if (s < 1 - EPS) return `${failShare(s)} of requests ${(r.overall.throttledCombined ?? 0) > EPS ? "don't succeed" : "fail"}`;
   const load = r.bottlenecks.current?.offeredLoad ?? 0;
+  const warned = (code: string) => r.warnings.some((w) => w.code === code);
+  if (warned("EXTERNAL_OVER_LIMIT") && !warned("QUEUE_BACKLOG")) return "Every request succeeds, but an external service refuses calls"; // D40d
   if (load >= 1 - EPS) return "Every request succeeds, but a backlog is growing"; // D15b: only a consumer behind a queue
   return load >= TARGET - EPS ? "Every request succeeds, but close to the limit" : "Every request succeeds";
 }
@@ -243,7 +283,7 @@ export function afterFixes(model: Model, r: AnalysisResult): AnalysisResult | nu
     }
     if (rec.kind === "sql" && node.type === "sql" && rec.size.needed !== null && rec.replicas.needed !== null) {
       changed = true;
-      return { ...node, params: { ...node.params, size: rec.size.needed, readReplicas: rec.replicas.needed } };
+      return { ...node, params: { ...node.params, size: rec.size.needed, readReplicas: rec.replicas.needed, ...(rec.shards && { shards: rec.shards.needed }) } };
     }
     return node;
   });
@@ -288,8 +328,11 @@ export function fixGroups(model: Model, r: AnalysisResult): FixGroup[] {
       why = `round up (${num(total(res.potential.demand))} ÷ ${num(perInstance * TARGET)}) = ${rec.needed}`;
     } else {
       const { size, replicas } = rec;
-      label = `${span}: ${size.needed === null ? "needs write sharding (not modelled)" : `${SIZE[size.needed]}${replicas.needed ? ` + ${replicas.needed} replicas` : ", no replicas"}`}`;
-      why = `Cheapest size for ${num(res.potential.demand.reads)} reads and ${num(res.potential.demand.writes)} writes/s at the 70% target.`;
+      const n = rec.shards?.needed ?? shardsOf(node);
+      label = `${span}: ${size.needed === null ? "more writes than 100 shards can take" : `${n > 1 ? `${n} shards × ` : ""}${SIZE[size.needed]}${replicas.needed ? ` + ${replicas.needed} replicas${n > 1 ? " each" : ""}` : ", no replicas"}`}`;
+      why = rec.shards
+        ? `The largest size can't take ${num(res.potential.demand.writes)} writes/s at the 70% target, and replicas copy every write. Shards split them.`
+        : `Cheapest size for ${num(res.potential.demand.reads)} reads and ${num(res.potential.demand.writes)} writes/s at the 70% target.`;
     }
     if (res.offeredLoad !== null && res.potential.offeredLoad !== null && res.potential.offeredLoad > res.offeredLoad + EPS)
       why += `${why.endsWith(".") ? "" : "."} Now ${pct(res.offeredLoad)}; ${pct(res.potential.offeredLoad)} once the parts before it keep up`;
@@ -304,8 +347,10 @@ export function spofLines(model: Model, r: AnalysisResult): { nodeId: string; la
     const node = nodeOf(model, s.nodeId);
     const type = node.type;
     const reason = s.part === "primary"
-      ? `One primary takes every write, and ${node.type === "sql" && node.params.readReplicas > 0 ? "failover is off" : "no replica can take over"}.`
+      ? `${shardsOf(node) > 1 ? "Each shard's one primary takes all its writes" : "One primary takes every write"}, and ${node.type === "sql" && node.params.readReplicas > 0 ? "failover is off" : "no replica can take over"}.`
       : type === "dns" ? "One DNS provider."
+      : type === "limiter" ? "Every request behind it passes through this one part."
+      : type === "external" ? "An outside service: you can't run a second copy."
       : "Runs as one copy; run two or more so one can fail.";
     return { nodeId: s.nodeId, label: `${s.nodeId}${s.part === "primary" ? " primary" : ""}: single point of failure`, why: `${reason} If it fails, ${classes} stop.` };
   });

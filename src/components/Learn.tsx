@@ -56,7 +56,7 @@ function LearnPage() {
     const viewport = doc.ok ? doc.doc.layout.viewport : null;
     if (viewport) void setViewport(viewport);
     else {
-      const t = setTimeout(() => void fitView({ padding: 0.25, maxZoom: 1 }), 50);
+      const t = setTimeout(() => void fitView({ padding: "8%", maxZoom: 1 }), 50);
       return () => clearTimeout(t);
     }
   }, [lesson, fitView, setViewport]);

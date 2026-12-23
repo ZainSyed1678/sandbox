@@ -87,13 +87,14 @@ describe("D21 SQL recommendation: cheapest design that meets τ", () => {
     });
   });
 
-  it("writes exceed L ⇒ size and replicas null (write sharding), delta null", () => {
+  it("writes exceed L ⇒ shards (D40g; before that, no fix): 2,000 ≤ 0.7 × 2 × 2,000 ⇒ 2 shards, no replicas", () => {
     // 1,500 w > 1,400.
     expect(sqlRecommendation(500, 1500, db("L", 2), 0.7)).toEqual({
       kind: "sql",
-      size: { current: "L", needed: null },
-      replicas: { current: 2, needed: null },
-      monthlyCostDeltaUsd: null,
+      size: { current: "L", needed: "L" },
+      replicas: { current: 2, needed: 0 },
+      shards: { current: 1, needed: 2 },
+      monthlyCostDeltaUsd: -400, // 2 × 400 − 3 × 400
     });
   });
 

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { analyze } from "../engine/analyze";
 import type { SizedNode } from "../engine/figures";
 import type { AnalysisResult, Edge, Model, ModelNode, Size } from "../engine/types";
-import { afterFixes, assumptionSum, changedText, delta, downTime, droppedText, fixGroups, headline, latencyText, levelOf, lost, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
+import { configLine } from "./catalog";
+import { afterFixes, assumptionSum, changedText, delta, downTime, droppedText, fixGroups, headline, latencyText, levelFor, levelOf, lost, outcomeShares, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
 
 // Every client here sends 6 requests per user per minute, 80% reads: users ÷ 10 req/s.
 const client: ModelNode = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };
@@ -282,5 +283,70 @@ describe("assumptions (D40b)", () => {
     expect(workedLines(model, r, "api1")[0]).toBe("600 ÷ 250 = 240%");
     const slowDb = run(6000, [client, api("api1", 2), own(sql("M", 1), { workMs: 4 })], [edge("client1", "api1"), edge("api1", "db1")]);
     expect(workedLines(slowDb.model, slowDb.r, "db1")[0]).toBe("primary 120 ÷ 500 = 24%");
+  });
+});
+
+describe("the new parts (D40d, e, g)", () => {
+  const link = (source: string, target: string, carries: Edge["carries"], ratio = 1): Edge => ({ id: `${source}->${target}`, source, target, ratio, carries });
+  const ext: ModelNode = { id: "ext1", type: "external", params: { limit: 100, latencyMs: 200, monthlyUsd: 0 } };
+  const worker = (id: string, instances = 1): ModelNode => ({ id, type: "worker", params: { instances, size: "M" } });
+  const queue: ModelNode = { id: "queue1", type: "queue", params: { instances: 1, size: "M" } };
+
+  it("an external service refuses calls over its limit", () => {
+    const { model, r } = run(6000, [client, api("api1", 2), sql("M"), ext], [edge("client1", "api1"), edge("api1", "db1"), link("api1", "ext1", "writes")]);
+    expect(workedLines(model, r, "ext1")).toEqual(["120 ÷ 100 = 120%", "→ 20 calls/s refused"]);
+    expect(verdict(model, r).sentence).toBe("ext1 gets 120 req/s but can handle 100, so 4% of requests fail.");
+    expect(spofLines(model, r).find((s) => s.nodeId === "ext1")!.why).toBe("An outside service: you can't run a second copy. If it fails, writes stop.");
+    expect(configLine(ext)).toBe("100/s · 200 ms");
+  });
+
+  it("refused calls behind a queue aren't called a backlog", () => {
+    const { model, r } = run(6000, [client, api("api1", 2), sql("M"), queue, worker("worker1", 2), ext], [edge("client1", "api1"), edge("api1", "db1"), link("api1", "queue1", "writes"), edge("queue1", "worker1"), edge("worker1", "ext1")]);
+    expect(headline(r)).toBe("Every request succeeds, but an external service refuses calls");
+    expect(verdict(model, r).sentence).toBe("Every request succeeds, but ext1 gets 120 calls/s and allows 100, so it refuses 20 calls/s.");
+  });
+
+  it("shards are in the card, the sum, the fix and the design after it", () => {
+    const writer: ModelNode = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0 } };
+    const two: ModelNode = { id: "db1", type: "sql", params: { size: "L", readReplicas: 0, replicationCost: 1, shards: 2 } };
+    expect(configLine(two)).toBe("2 shards × large");
+    expect(configLine(sql("L", 3))).toBe("large + 3 replicas");
+    const fixed = run(24000, [writer, two], [edge("client1", "db1")]);
+    expect(workedLines(fixed.model, fixed.r, "db1")).toEqual(["2,400 ÷ (2 shards × 2,000) = 60%"]);
+    const one = run(24000, [writer, sql("L")], [edge("client1", "db1")]);
+    expect(fixGroups(one.model, one.r)[0]).toMatchObject({ label: "db1: 2 shards × large, no replicas", deltaUsd: 400 });
+    expect(afterFixes(one.model, one.r)!.nodes.db1!.offeredLoad).toBeCloseTo(0.6);
+  });
+
+  it("sharded replicas: (2 shards × 1 × 2,000)", () => {
+    const db: ModelNode = { id: "db1", type: "sql", params: { size: "L", readReplicas: 1, replicationCost: 1, shards: 2 } };
+    const c: ModelNode = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.5 } };
+    const { model, r } = run(20000, [c, db], [edge("client1", "db1")]);
+    expect(workedLines(model, r, "db1")).toEqual(["primary 1,000 ÷ (2 shards × 2,000) = 25%", "replicas 2,000 ÷ (2 shards × 1 × 2,000) = 50%"]);
+  });
+});
+
+describe("the rate limiter (D40f)", () => {
+  const limiter = (limit: number): ModelNode => ({ id: "limiter1", type: "limiter", params: { limit, latencyMs: 1, monthlyUsd: 20 } });
+  const at = (limit: number) => run(6000, [client, limiter(limit), api("api1"), sql("M")], [edge("client1", "limiter1"), edge("limiter1", "api1"), edge("api1", "db1")]);
+
+  it("the three shares always add up to 100%", () => {
+    expect(outcomeShares(at(450).r.overall)).toEqual({ succeed: "75%", throttled: "25%", fail: "0%" });
+    expect(outcomeShares(at(550).r.overall)).toEqual({ succeed: "83%", throttled: "8%", fail: "9%" });
+    expect(outcomeShares(at(5000).r.overall)).toEqual({ succeed: "83%", throttled: "0%", fail: "17%" });
+  });
+
+  it("turning people away isn't called a failure, and isn't called success", () => {
+    const { model, r } = at(450);
+    expect(headline(r)).toBe("25% of requests don't succeed");
+    expect(verdict(model, r).sentence).toBe("75% of requests succeed, but api1 runs at 90%, above the 70% target, so any more traffic makes waits grow fast. limiter1 turns away 150 req/s.");
+    expect(workedLines(model, r, "limiter1")).toEqual(["600 ÷ 450 = 133%", "→ 150 req/s turned away"]);
+    expect(levelFor(model.nodes[1]!, r.nodes.limiter1!)).toBe("ok"); // over its limit is its job
+    expect(configLine(limiter(1500))).toBe("1,500/s limit");
+  });
+
+  it("over capacity as well: only the server's share is a failure", () => {
+    const { model, r } = at(550);
+    expect(verdict(model, r).sentence).toBe("api1 gets 550 req/s but can handle 500, so 9% of requests fail. limiter1 turns away 50 req/s.");
   });
 });

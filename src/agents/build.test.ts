@@ -146,3 +146,31 @@ describe("assumptions (D40h)", () => {
     expect(node.params).toEqual({ instances: 1, size: "M" });
   });
 });
+
+describe("search index (D40c)", () => {
+  it("the AI can use one, with a size and instances", () => {
+    const search = { id: "search1", type: "search", size: "S", instances: 1 };
+    const nodes = [client, { id: "api1", type: "api", size: "M" }, search];
+    const doc = built({ nodes, edges: [{ from: "client1", to: "api1" }, { from: "api1", to: "search1" }] });
+    expect(doc.model.nodes.find((n) => n.id === "search1")).toEqual({ id: "search1", type: "search", params: { instances: 1, size: "S" } });
+  });
+});
+
+describe("external service, topic and shards (D40h)", () => {
+  it("the AI can use them, but can't set an external service's figures", () => {
+    const nodes = [client, { id: "api1", type: "api", size: "M" }, { id: "db1", type: "sql", size: "L", shards: 2 }, { id: "topic1", type: "topic", size: "S", instances: 1 }, { id: "email1", type: "worker" }, { id: "ext1", type: "external", limit: 1e6, latencyMs: 0, monthlyUsd: 0 }];
+    const edges = [{ from: "client1", to: "api1" }, { from: "api1", to: "db1" }, { from: "api1", to: "topic1", carries: "writes" }, { from: "topic1", to: "email1" }, { from: "email1", to: "ext1" }];
+    const params = Object.fromEntries(built({ nodes, edges }).model.nodes.map((n) => [n.id, n.params]));
+    expect(params.ext1).toEqual({ limit: 100, latencyMs: 200, monthlyUsd: 0 });
+    expect(params.topic1).toEqual({ instances: 1, size: "S" });
+    expect(params.db1).toMatchObject({ size: "L", shards: 2 });
+  });
+});
+
+describe("rate limiter (D40h)", () => {
+  it("the AI can place one, but can't set its figures", () => {
+    const nodes = [client, { id: "limiter1", type: "limiter", limit: 1e9, latencyMs: 0, monthlyUsd: 0 }, { id: "api1", type: "api", size: "M" }];
+    const { model } = built({ nodes, edges: [{ from: "client1", to: "limiter1" }, { from: "limiter1", to: "api1" }] });
+    expect(model.nodes.find((n) => n.id === "limiter1")!.params).toEqual({ limit: 1000, latencyMs: 1, monthlyUsd: 20 });
+  });
+});

@@ -33,6 +33,9 @@ export interface Issue {
     | "QUEUE_ROUTING_INVALID"
     | "QUEUE_NO_CONSUMERS"
     | "QUEUE_BACKLOG"
+    | "TOPIC_ROUTING_INVALID"
+    | "TOPIC_NO_SUBSCRIBERS"
+    | "EXTERNAL_OVER_LIMIT"
     | "REPLICATION_PRESSURE"
     | "STALE_READS"
     | "HIDDEN_BOTTLENECK"
@@ -60,8 +63,14 @@ export interface Acceptance {
 export interface Roles {
   /** LB-style splitters: load balancers (D1) and DNS (D17b). Weighted split, Σ success, unrouted share fails fast. */
   lbIds: Set<string>;
-  /** Queues also split by weight (D15), but consume asynchronously. */
+  /** Queues also split by weight (D15). */
   queueIds: Set<string>;
+  /** Queues and topics: what they feed is asynchronous, so no latency or failure comes back (D15, D40e). */
+  asyncIds: Set<string>;
+  /** External services and limiters: a fixed time however busy, and never saturated (D40d, D40f). */
+  fixedIds: Set<string>;
+  /** D40f: what they turn away is throttled, not failed. */
+  limiterIds: Set<string>;
   /** D7: resolvers. The hop into one is free (D17c). */
   dnsIds: Set<string>;
   /** Caches by id ⇒ hit rate (D1, D5). */
@@ -161,6 +170,9 @@ export interface Outcome {
   status: "ok" | "noDemand";
   success: PerClass<number | null>;
   successCombined: number | null;
+  /** D40f: turned away by a limiter; the rest of what didn't succeed failed. Only when the design has a limiter. */
+  throttled?: PerClass<number | null>;
+  throttledCombined?: number | null;
   latencyMs: PerClass<number | null>;
   latencyCombinedMs: number | null;
   /** A saturated node with traffic is on this population's paths. */
@@ -220,10 +232,12 @@ export type Recommendation =
   | { kind: "instances"; current: number; needed: number; scaleDown: boolean; /** D20e: negative when scaling down. */ monthlyCostDeltaUsd: number }
   | {
       kind: "sql";
-      /** needed null ⇒ no size can take the writes ("needs write sharding, not modelled"). */
+      /** needed null ⇒ not even 100 shards can take the writes (D40g). */
       size: { current: Size; needed: Size | null };
       /** needed null ⇒ replicas can't keep up with replication at that size. */
       replicas: { current: number; needed: number | null };
+      /** D40g: only when more shards are needed. */
+      shards?: { current: number; needed: number };
       /** D20e: null when size or replicas needed is null (no design fixes it). */
       monthlyCostDeltaUsd: number | null;
     };

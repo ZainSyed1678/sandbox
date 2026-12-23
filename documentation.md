@@ -1310,3 +1310,31 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - In the browser: api1 at 8 ms shows 240%, 41% succeed, db1 25%, $300, as in D40(j); kept after a reload; Reset; locked in Cut the bill.
 - Real GLM, once each: a question about the changed assumption (right, shown as written) and the blog draft (passed after 2 calls).
 - Not verified: light mode, a screen reader, opening a real share link with changed assumptions in the browser (unit-tested), the live site.
+
+## M52: search index (D40c)
+- User asked for the new components first (2026-12-23). M51 was committed (`a7099b2`) and pushed.
+- `search` is a `store`, like NoSQL: 200 / 400 / 800 a second, 10 ms, $80 / $160 / $320. In the engine only the tables in `registry.ts` and `schema.ts` changed.
+- Editor: palette entry, icon, name colour (#7df3e1, 7.1:1 on the data green), ids `search1`, no outgoing terminal. The leaf check on the card now uses the behaviour, not a list of types.
+- Review: a client straight to an index is warned about; searches aren't told to use a cache. Added while building, for the user's review (D40c).
+- Tutor: "the search index" names the part in the number check. Draft a design: the prompt says what it is for.
+- Lesson **Search**: a rush of searches fails searches but not orders; the index down fails only searches.
+- Tests first: 14 new and 2 extended, 15 failing before the code. Existing templates, scenarios and lessons, at three user counts, with their review findings: byte-identical before and after.
+- Real GLM: the job board draft used a search index and passed after 2 calls. "Why do some requests fail?" was answered correctly. "...and would a second search1 instance fix it?" fell back to the engine's words, twice: the model worked out 256 and 328 itself instead of calling `what_if`, the number check refused them, and it repeated the same answer until its 4 calls were used. Not specific to this part; not fixed.
+- In the browser: the lesson's first three stops, dark and light; adding the part in the editor. Wide lessons touch the pad's edges, as News feed already did.
+- Not verified: a screen reader, the live site.
+
+## M53–M56: external service, pub/sub topic, rate limiter, sharding (D40d–g)
+- User decision (2026-12-23): build all five new parts, preview them locally, and only then push.
+- Engine: three new behaviours (`external`, `topic`, `limiter`) and `shards` on the SQL database. Results now give "throttled" apart from "failed" when a design has a limiter.
+- User decision: D40(f)'s formula didn't match its own table, so the formula was corrected and the table kept.
+- Editor: palette entries, icons, name colours and panels for the three parts; Shards on the database; "Wants" (percent) on a topic's connections; a three-way bar for succeed, throttled and fail.
+- Review: `EXTERNAL_OVER_LIMIT`. Rules added while building are marked in D40(d) and (f) for the user's review.
+- Lessons: **Outside services**, **Pub/sub**, **Rate limiter**, **Sharding**.
+- Fixed on the way: wide lessons touched the pad's edges, because the canvas library reads a bare 0.25 as a quarter of a pixel; it is now "8%". An old test said writes over the largest database can't be fixed; sharding supersedes it.
+- Existing templates, scenarios and lessons: results and review findings byte-identical before and after (69 saved cases, run once all four parts were in the engine).
+- Real GLM, tutor: right on sharding; mostly right on pub/sub. For the two lessons with two apps the number check refused its answers, so the student gets the engine's own summary. One refused answer was correct (the limiter's 150 turned away was read as the client's).
+- Real GLM, drafts: a blog, a shop with a payment provider and an API with rate limiting passed. For "every order must reach three workers" it used a queue, not a topic, every time, although the prompt was reworded twice; the checks passed it. A 120,000-user logging service failed: once told, it added shards, but ran out of its 4 tries doubling the API servers.
+- In the browser, dark and light: the lessons' first stops and two later ones, adding each part, its panel, Shards, "Wants", and Open in the sandbox.
+- Not verified: a screen reader, every lesson stop by eye (their figures are tested), the live site.
+- 1,114 tests, both typechecks and the build pass. Benchmark 68.6 ms median (limit 100).
+- The user previewed all five parts locally and approved them, with the rules added in M53 and M55 (2026-12-23). Next: commit and push, a check on the live site, then M57.

@@ -39,6 +39,24 @@ const NODE_SCHEMAS = {
   dns: z.object({ id, type: z.literal("dns"), killed, params: z.object({}).default({}) }),
   // D5d: evenly sharded, so instances add capacity.
   nosql: z.object({ id, type: z.literal("nosql"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores }) }),
+  // D40c: like NoSQL, a store that spreads its load over its instances.
+  search: z.object({ id, type: z.literal("search"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores }) }),
+  // D40e: a queue's figures, but every subscriber gets a copy.
+  topic: z.object({ id, type: z.literal("topic"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: rented }) }),
+  // D40d: someone else's service: a quota, a fixed time and a flat price. No size or instances.
+  external: z.object({
+    id,
+    type: z.literal("external"),
+    killed,
+    params: z.object({ limit: divisor.default(100), latencyMs: amount.default(200), monthlyUsd: amount.default(0) }),
+  }),
+  // D40f: passes on at most `limit` a second. No size or instances.
+  limiter: z.object({
+    id,
+    type: z.literal("limiter"),
+    killed,
+    params: z.object({ limit: divisor.default(1000), latencyMs: amount.default(1), monthlyUsd: amount.default(20) }),
+  }),
   // D22b: Phase 1b components take the parameters of their behaviour twin.
   gateway: z.object({ id, type: z.literal("gateway"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores }) }),
   objectStorage: z.object({ id, type: z.literal("objectStorage"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: rented }) }),
@@ -65,6 +83,7 @@ const NODE_SCHEMAS = {
       assumptions: cores,
       readReplicas: z.number().int().min(0).default(0),
       replicationCost: z.number().min(0).default(1),
+      shards: z.number().int().min(1).max(100).optional(), // D40g: each with its own primary and R replicas; absent ⇒ 1
       failover: z.boolean().optional(), // D31a: a killed primary promotes a replica; absent ⇒ false
     }),
   }),
@@ -79,9 +98,13 @@ const NodeSchema = z.discriminatedUnion("type", [
   NODE_SCHEMAS.dns,
   NODE_SCHEMAS.sql,
   NODE_SCHEMAS.nosql,
+  NODE_SCHEMAS.search,
   NODE_SCHEMAS.cdn,
   NODE_SCHEMAS.gateway,
   NODE_SCHEMAS.objectStorage,
+  NODE_SCHEMAS.external,
+  NODE_SCHEMAS.topic,
+  NODE_SCHEMAS.limiter,
 ]);
 
 const CarriesSchema = z.enum(["both", "reads", "writes"]);
