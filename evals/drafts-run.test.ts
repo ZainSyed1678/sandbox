@@ -34,10 +34,13 @@ describe("the drafts runner (D38g)", () => {
     expect(s.rows.map((r) => [r.measure, r.value])).toEqual([
       ["Passes on the first draft", "1 of 3 (33%)"],
       ["Passes after repairs", "2 of 3 (66%)"],
+      ["Passes with a provider refusing calls", "none"],
       ["Failing, by check", "never loaded 1"],
       ["Cost", "7 calls, 64 neurons in all, 21.3 a draft"], // 7 × (1,000 × 5,500 + 100 × 36,400) ÷ 10⁶ = 63.98
       ["Errors", "none"],
     ]);
+    const refusing = { ...good, id: "payments", warnings: ["ext1 refuses 20 calls a second: it allows 100."] }; // D38(r)
+    expect(summarizeDrafts([good, refusing], "glm").rows[2]!.value).toBe("payments");
     const text = draftReport(DRAFTS, [good, bad], s, "2026-12-16");
     expect(text).toContain("## blog: passed after 1 call");
     expect(text).toContain("**No draft loaded.**");

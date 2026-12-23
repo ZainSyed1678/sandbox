@@ -1,9 +1,9 @@
-// D38(o): over budget, the model is told what each part costs and which parts the checks don't need.
+// D38(o, t): over budget, code takes out what the checks don't need, and the model is told what each part costs and what would fit.
 import { describe, expect, it } from "vitest";
 import type { Model } from "../engine/types";
 import { parseDocument } from "../store/document";
 import asyncDesign from "../templates/async.json";
-import { budgetLines, partCosts, removable } from "./budget";
+import { budgetLines, fitting, partCosts, removable, trim } from "./budget";
 import type { Wanted } from "./checks";
 
 const client = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };
@@ -44,18 +44,15 @@ describe("budget feedback (D38o)", () => {
       { id: "cache1", saves: 40 },
       { id: "lb1", saves: 20 },
     ]);
-    expect(budgetLines(forum, wanted(3000, { budget: 250 }))).toEqual([
-      "Each part a month: api1 $100, cache1 $40, lb1 $20, sql1 $100.",
-      "Not needed by the checks (each on its own): cache1 (saves $40), lb1 (saves $20).",
-    ]);
   });
 
   it("Feed: without the cache the database fails, so the cache isn't offered", () => {
     expect(removable(feed, wanted(20000))).toEqual([]);
   });
 
-  it("Small: nothing can be taken out", () => {
-    expect(budgetLines(small, wanted(4000, { budget: 100 }))[1]).toBe("Not needed by the checks (each on its own): none.");
+  it("Small: nothing can be taken out and nothing would fit, so only the costs are said", () => {
+    expect(removable(small, wanted(4000, { budget: 100 }))).toEqual([]);
+    expect(budgetLines(small, wanted(4000, { budget: 100 }))).toEqual(["Each part a month: api1 $100, db1 $100."]);
   });
 
   it("an lb with two targets is never offered", () => {
@@ -66,5 +63,65 @@ describe("budget feedback (D38o)", () => {
     const parsed = parseDocument(JSON.stringify(asyncDesign));
     if (!parsed.ok) throw new Error("the Async template doesn't load");
     expect(removable(parsed.doc.model, wanted(4000)).map((r) => r.id)).not.toContain("queue1");
+  });
+});
+
+/** D38(t): figures hand-calculated there. */
+describe("taking out what isn't needed (D38t)", () => {
+  it("Forum at $250: cache1 saves the most and goes; $220 fits, so lb1 stays", () => {
+    const t = trim(forum, wanted(3000, { budget: 250 }));
+    expect(t.steps).toEqual(["cache1: taken out"]);
+    expect(partCosts(t.model)).toEqual([{ id: "api1", usd: 100 }, { id: "lb1", usd: 20 }, { id: "sql1", usd: 100 }]);
+    // Reads and writes now take the same way to sql1: one connection, not two on top of each other.
+    expect(t.model.edges.filter((e) => e.target === "sql1").map((e) => [e.source, e.carries, e.ratio])).toEqual([["api1", "both", 1]]);
+  });
+  it("within the budget, or with none, nothing goes", () => {
+    expect(trim(forum, wanted(3000, { budget: 260 }))).toEqual({ model: forum, steps: [] });
+    expect(trim(forum, wanted(3000))).toEqual({ model: forum, steps: [] });
+  });
+  it("a design that doesn't work yet is left alone", () => {
+    expect(trim(forum, wanted(9000, { budget: 100 })).steps).toEqual([]); // 900 a second on one api at M
+  });
+  it("a cache the database needs stays, over budget or not", () => {
+    expect(trim(feed, wanted(20000, { budget: 100 })).steps).toEqual([]);
+  });
+});
+
+describe("changes that would fit (D38t)", () => {
+  const ha = (users: number, budget: number) => wanted(users, { budget, highAvailability: true });
+  const haSql = (size: string) => ({ id: "sql1", type: "sql", params: { size, readReplicas: 1, replicationCost: 1, failover: true } });
+
+  it("budget-docs: a CDN, $450", () => {
+    // 840 a second behind it: 4 × S ($200), sql1 M ($200), cdn S ($50).
+    const docs = design([part("api1", "api", 12, "S"), sql("sql1", "M")], [edge("client1", "api1", 1), edge("api1", "sql1", 2, "writes")]);
+    expect(fitting(docs, wanted(30000, { budget: 500 }))).toEqual(["This would fit the budget: a cdn in front of api1, $450 a month."]);
+  });
+
+  it("budget-ha-feed: a cache $880, or a CDN $500", () => {
+    // Cache: 320 misses + 400 writes = 720 on sql1 ⇒ M. $400 + 80 + 400.
+    // CDN: 160 misses + 400 writes = 560 ⇒ api1 2 × M. sql1 at S: its replica serves 500 of 560, so
+    // 0.8 × (0.9 + 0.1 × 500/560) + 0.2 = 99.1% succeed. $200 + 100 + 200.
+    const m = design([part("api1", "api", 2, "L"), haSql("L")], [edge("client1", "api1", 1), edge("api1", "sql1", 2)]);
+    expect(fitting(m, ha(20000, 1000))).toEqual(["This would fit the budget: a cache in front of sql1, $880 a month; a cdn in front of api1, $500 a month."]);
+  });
+
+  it("budget-ha-booking: without the queue and its worker, $480, and only if they aren't needed", () => {
+    const m = design(
+      [part("api1", "api", 2, "M"), part("cache1", "cache", 2, "S", { hitRate: 0.8 }), haSql("S"), part("queue1", "queue", 2, "S"), part("worker1", "worker", 1, "L")],
+      [edge("client1", "api1", 1), edge("api1", "cache1", 2, "reads"), edge("cache1", "sql1", 3, "reads"), edge("api1", "sql1", 4, "writes"), edge("api1", "queue1", 5, "writes"), edge("queue1", "worker1", 6)],
+    );
+    const lines = fitting(m, ha(8000, 700));
+    expect(lines.at(-1)).toBe("This would fit too, but only if the description doesn't need what it leaves out: without queue1 and worker1, $480 a month.");
+    // Leaving only the cache out would leave sql1's data unread, so it is never listed.
+    expect(lines.join(" ")).not.toContain("without cache1,");
+  });
+
+  it("budget-ha-files: either store can go, never both", () => {
+    const m = design([part("api1", "api", 2, "S"), haSql("S"), part("objectStorage1", "objectStorage", 2, "S")], [edge("client1", "api1", 1), edge("api1", "sql1", 2), edge("api1", "objectStorage1", 3)]);
+    expect(fitting(m, ha(4000, 300)).at(-1)).toContain("without objectStorage1, $300 a month; without sql1, $140 a month.");
+  });
+
+  it("the only store is never left out, and nothing that still doesn't fit is listed", () => {
+    expect(fitting(small, wanted(4000, { budget: 100 }))).toEqual([]);
   });
 });

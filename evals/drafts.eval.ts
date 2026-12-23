@@ -49,7 +49,7 @@ it("drafts", async () => {
   const summary = summarizeDrafts(outcomes, name);
   const date = new Date().toISOString().slice(0, 10);
   mkdirSync("evals/results", { recursive: true });
-  const file = `evals/results/drafts-${name}-${date}${only ? "-part" : ""}.md`;
+  const file = `evals/results/drafts-${name}-${date}${only ? `-part-${only[0]}` : ""}.md`;
   writeFileSync(file, draftReport(DRAFTS, outcomes, summary, date));
   console.log(`\n${table(summary)}\n\nEvery conversation: ${file}`);
 });

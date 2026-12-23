@@ -95,6 +95,11 @@ export function DraftPanel() {
               <span className="font-semibold">Sized by the engine:</span> {best.steps.join(", ")}.
             </p>
           )}
+          {best.warnings.length > 0 && (
+            <p className="mt-2 text-[13px]">
+              <span className="font-semibold">Warning:</span> {best.warnings.join(" ")} Users still succeed when a queue holds these calls, but the refused work is never done.
+            </p>
+          )}
           {result?.stopped && <p className="mt-2 text-[13px]">{ERRORS[result.stopped]}</p>}
           <div className="mt-3 flex gap-2">
             <button type="button" className={primary} onClick={acceptDraft}>Use this design</button>

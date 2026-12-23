@@ -46,7 +46,7 @@ ${PARTS}
 - client: client1 only, no size. dns: optional, no size, $5 a month.
 
 How parts behave:
-- client1 connects to the first part. lb splits what it gets evenly across its connections.
+- client1 connects to the first part. lb splits what it gets evenly across its connections, and moves it all to the others when one is down. So connect an lb only to copies of one type, such as api1 and api2: never to an api and a cache, search or database. The api calls those.
 - A part's instances already share its load: an api with 2 instances needs no lb in front of it.
 - api, gateway and worker send everything they get along every connection, so a connection that carries both sends every read and every write.
 - cache and cdn sit in front of what they cache: they answer hitRate (0 to 1) of the reads themselves and send the other reads on along their own connection. A cache with nothing behind it fails every miss. Wire one like this: api1 → cache1 (carries reads) → db1 (carries reads), and api1 → db1 (carries writes). Never send reads straight to the database as well, or it gets every read plus the misses.
@@ -70,7 +70,7 @@ Checks the design must pass:
 1. It opens and every part is connected.
 2. At least 99% of requests succeed at the users asked for.
 3. No queue grows a backlog.
-4. If high availability is asked for, nothing is a single point of failure: a part with one instance is one, an external service that users wait for is one, and so is a sql primary without a replica and failover.
+4. If high availability is asked for, nothing is a single point of failure: a part with one instance is one, an external service that users wait for is one, and so is a sql primary without a replica and failover. Losing any one part must not lose any requests, not even some of them, and every lb sends to one type of part.
 5. If a budget is given, the monthly cost is within it.
 6. Not oversized: no part could have one instance, one replica, one shard or one size less and still pass 1 to 5.
 

@@ -3,6 +3,7 @@ import { analyze } from "../engine/analyze";
 import { byId } from "../engine/order";
 import type { Model, ModelNode } from "../engine/types";
 import { checkGoal, modelAt, type Check } from "../scenarios/scenarios";
+import { lossesToOneFailure, mixedTargets } from "./survives";
 
 /** D38(a): what the student asked for. */
 export interface Wanted {
@@ -55,12 +56,20 @@ function goalChecks(model: Model, wanted: Wanted): CheckResult[] {
     goal("works", { kind: "success", users: wanted.users, atLeast: 99 }),
     goal("keepsUp", { kind: "noBacklog", users: wanted.users }),
     wanted.highAvailability
-      ? goal("noSpof", { kind: "noSpof", users: wanted.users })
+      ? availability(modelAt(model, wanted.users), goal("noSpof", { kind: "noSpof", users: wanted.users }))
       : { name: "noSpof", state: "skipped", detail: "High availability wasn't asked for." },
     wanted.budget === undefined
       ? { name: "budget", state: "skipped", detail: "No budget was given." }
       : goal("budget", { kind: "cost", atMost: wanted.budget }),
   ];
+}
+
+/** D38(s): the D28 goal, plus load balancers with unlike targets and failures that lose only part of the traffic. */
+function availability(model: Model, spof: CheckResult): CheckResult {
+  const r = analyze(model);
+  const named = r.status === "ok" ? r.spofs.map((s) => s.nodeId) : [];
+  const more = [...mixedTargets(model), ...lossesToOneFailure(model, named)];
+  return more.length ? { ...spof, state: "fail", detail: [...(spof.state === "fail" ? [spof.detail] : []), ...more].join(" ") } : spof;
 }
 
 /** D38(c) 6: every one-step-smaller variant that still passes 1–5 is named, by ascending node id. */

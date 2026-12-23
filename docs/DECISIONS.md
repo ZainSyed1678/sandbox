@@ -1821,7 +1821,7 @@ Four additions to the draft prompt, one per finding in (j): how to wire a cache 
 
 ### (l) Amended: code sizes the draft (user, 2026-12-16)
 Amends (b)–(e) and (g). In both eval runs the model chose sensible parts but not sizes: 16 of 30 first drafts failed only "not oversized", and every budget draft was over (k). Sizing is arithmetic, which the engine does exactly; so **the model chooses the parts and their connections, and code shrinks them**.
-- **When:** after the design is built (b), if it passes checks 1–4 (loads, works, keeps up, no single point of failure when asked). A draft that fails one of them is checked as it is: shrinking can't make it work.
+- **When:** after the design is built (b), if it passes checks 1–4 (loads, works, keeps up, no single point of failure when asked). A draft that fails one of them is checked as it is: shrinking can't make it work. **(r) grows a draft that is too small first.**
 - **How:** take every one-step-smaller variant of (c) 6 (one instance fewer, one replica fewer, one size smaller) that still passes 1–4. Apply the one that saves the most per month; on a tie, the first by ascending node id, then instances before replicas before size. Repeat until none passes. Each step lowers the cost, so it ends.
 - **Then all six checks run** on the shrunk design. Check 6 then always passes (no smaller variant passes 1–4, so none passes 1–5); it stays as a safeguard. The budget is judged on the shrunk design.
 - **Said, not hidden:** every step is listed, as "api1: 2 instances → 1" or "db1: M → S" or "db1: 1 replica → 0". The model's feedback includes the list (so a budget it still misses is about its choice of parts), and the preview shows it under the checks as "Sized by the engine".
@@ -1864,7 +1864,7 @@ Amends (d). In run 3 (n) the model kept resubmitting parts it didn't need when o
 - **"Not needed by the checks (each on its own):"** every part that can be taken out with the design still passing checks 1–4, with what it saves: "lb1 (saves $20), cache1 (saves $40)", or "none".
   - **Which parts can be taken out:** an lb, dns, gateway, cache or cdn with exactly **one** connection out. Each connection into it is joined to that connection: from the incoming source to the outgoing target, ratio = incoming ratio × outgoing ratio (an lb or dns with one target sends it everything, D1, D17b, so its outgoing ratio counts as 1), carrying what both carry ("both" with "reads" is "reads"; "reads" with "writes" is dropped). An lb or dns with two or more targets is spreading load across separate parts, its job, and is never offered; nor is a queue (taking it out would make users wait for the worker, D15), a client, an api or worker, or a store.
   - **Saves** = the shrunk design's cost − the cost of the design without the part, shrunk again (l). The part is only offered if the design without it passes 1–4 **without growing anything**.
-- The lines are not added when the budget passes, and code never takes a part out itself: which parts a design has stays the model's choice (l).
+- The lines are not added when the budget passes, and code never takes a part out itself: which parts a design has stays the model's choice (l). **Changed by (t):** code takes these parts out, and the "Not needed" line is gone.
 
 **Golden checks** (hand-calculated; 80% reads, `users ÷ 10` req/s):
 - **Forum**, 3,000 users = 300 req/s (240 r / 60 w), budget $250: client1 → lb1 (S) → api1 (M) → cache1 (S, hit 0.8, reads) → sql1 (S); api1 → sql1 (writes). lb1 300 ÷ 5,000; api1 300 ÷ 500; cache1 240; sql1 48 + 60 = 108 ÷ 500 ⇒ 100%. Nothing shrinks (api1 at S: 250 < 300). Cost $20 + $100 + $40 + $100 = **$260**: over.
@@ -1892,6 +1892,288 @@ Report `evals/results/drafts-glm-2026-12-16-run4-budget.md`. Built tests first: 
   - **A previewed draft is never autosaved** (D23c): the saved design stays the student's until Use this design. A reload during a preview opens the student's design.
   - A template, import, share link or New opened over a preview replaces it as usual; Keep mine then has nothing to go back to.
   - Drafting shares the tutor's session, bot check and daily limit (D34d).
+
+### (r) Code grows the draft too (2026-12-23)
+**Status:** Accepted by the user, with a warning for refused calls (choice A below); built. Amends (d) and (l).
+
+**Why.** In D40(o)'s rerun, 3 of the 6 failures were drafts with far too few API servers, raised one step per try. (l) already says sizing is arithmetic for code, but it only shrinks, and only a draft that already works.
+
+**The rule**
+- **When:** the draft loads (check 1) but fails "works" or "keeps up" (2 or 3). A draft that passes 1–4 is only shrunk, as today.
+- **How:** analyse it at the users asked for, and give every part that is too small the size the engine recommends for its **full demand** (D10a), so one pass covers parts hidden behind an overloaded one:
+  - parts with instances: ⌈demand ÷ capacity⌉ instances, the model's size kept (price is proportional to size, D40b);
+  - a SQL database: D21's cheapest size and replicas, and D40(g)'s shards when the writes need them. **(added while building)** Replicas are never lowered: D21 sizes for load alone, and one may be there for failover. Shrinking (l) removes it if nothing needs it.
+  - The target is 100% load, not the 70% students are advised: (l) shrinks to 100% anyway, and a large draft would otherwise take thousands of shrinking steps.
+- **Never grown:** an external service or a rate limiter (their limits are given), a client, DNS. Nothing is made smaller here, and no part or connection is added or removed: those stay the model's choice (l).
+- **Then** shrink (l) if it passes 1–4, and run all six checks on the result. If it still fails, the feedback describes the grown design, so it is about the parts, not their sizes.
+- **Said, not hidden:** each step joins the "Sized by the engine" list: "api1: 2 instances → 24", "db1: S → M", "db1: 1 shard → 3".
+- **Removed:** the "Only more shards help" line (D40h), because code now sets the shards. The feedback says "Code already gave every part the size its traffic needs" when the draft still fails, and "set the smallest sizes that work" when it works.
+- The prompt stays the same at first, so the evals measure this change alone.
+
+**What it can't fix:** a missing connection, a single point of failure, too few parts for the budget, a provider's limit. High availability is still the model's job: one instance grows only if the load needs it.
+
+**Golden checks** (hand-calculated; `users ÷ 10` a second, 80% reads)
+- **Small** (api1 1 × M, db1 S) at 6,000 users: 600 a second. api1 ⌈600 ÷ 500⌉ = **2**. db1: 600 > 500, so S needs ⌈480 ÷ (500 − 120)⌉ = 2 replicas for $300, and M needs none for $200 ⇒ **M**. $400, passes, nothing to shrink.
+- **Small** at 4,000: passes already ⇒ not grown.
+- **Sensors**, first draft, 120,000 users: 12,000 a second, api1 2 × M ⇒ ⌈12,000 ÷ 500⌉ = **24**. Its two databases get 1,200 writes each and shrink from 2 shards to 1. $80 + 2,400 + 800 = **$3,280**, passes.
+- **budget-docs**, first draft, 30,000 users, $500: api1 1 × M ⇒ **6**; sql1 gets 480 misses + 600 writes = 1,080 ⇒ **L**. $20 + 600 + 40 + 400 = **$1,060**: works, and fails only the budget. That is the right feedback: it needs a CDN, not more servers.
+- **docs**, first draft: api1 6 and sql1 L, but external1 still gets 600 writes against 100 ⇒ (2,400 + 100) ÷ 3,000 = **83%**, fails, naming external1.
+
+**Replayed on saved drafts** (no model call; a throwaway prototype, whose results match the goldens except Small, which wasn't replayed)
+
+| The same 30 | First try, now | First try, grown | Some try, now | Some try, grown |
+|---|---|---|---|---|
+| Dec 16, run 5 | 14 | **21** (70%) | 27 | 27 |
+| Dec 23, run 1 | 9 | **17** (56%) | 23 | 23 |
+| Dec 23, run 2 | 10 | **16** (53%) | 25 | **27** (90%) |
+
+With the 5 new in run 2: 10 ⇒ 20 of 35 first time, 29 ⇒ 32 of 35 in some try. "Some try" is only an estimate of "after repairs", as in (m): the feedback would differ. Mostly it saves tries: students wait less and the quota lasts longer.
+
+**Found on the way: a draft can pass while a provider refuses calls.** Behind a queue the users succeed, and no check looks at `EXTERNAL_OVER_LIMIT` (D40d). It happens today: payments, newsletter and ha-orders in run 2 passed like this. Growing makes it more likely: two of the three drafts gained in run 2 (docs, budget-orders) refuse calls too.
+
+**Refused calls: (A), the user's choice**
+   - **(A) Warn, don't fail.** The preview says, for example, "external1 refuses 20 calls a second: it allows 100", the model isn't sent back, and the evals count these drafts separately. Reason: above 5,000 users, one write in five is over 100 a second, so if every write needs the provider no design can pass, and a failing check would teach the model to hide it with a smaller ratio.
+   - Not chosen: **(B) a failing check,** as the Flash sale's `noRefused` (D40m). Stricter, but on the run 2 drafts 23 of the 30 would pass in some try instead of 27.
+
+**Results on GLM, 2026-12-23** (one run; the prompt unchanged)
+
+| | Before (D40o's rerun) | With (r) | Target |
+|---|---|---|---|
+| First draft, all 35 | 10 (28%) | **21 (60%)** | 70% |
+| After repairs, all 35 | 29 (82%) | **31 (88%)** | 90% |
+| First draft, original 30 | 10 (33%) | **17 (56%)** | 70% |
+| After repairs, original 30 | 25 (83%) | **26 (86%)** | 90% |
+| Model calls | 77 | **60** | |
+| Neurons | 1,796 | **1,390** | |
+
+- Both targets are still missed. 12 of the 31 passes needed growing, 10 of them on the first draft, so the first-draft gain is the rule's; the change after repairs is small enough to be chance.
+- Three passes carry the warning: payments, newsletter, ha-orders.
+- The 4 failures all have a budget, and none is about size: budget-docs never tries a CDN, budget-ha-catalogue keeps a cache and a search index, budget-ha-files keeps a cache ($320 against $300), budget-orders never connects its topic.
+
+**Found on the way, not changed: a highly available draft can pass with single copies.** D10(c) calls a part a single point of failure only if losing it stops *every* read or write. In four of the 12 highly available passes the load balancer also feeds a cache or a search index directly, so it moves the traffic there when api1 dies. Two of them (ha-feed, budget-ha-booking) end with a single api1. budget-ha-booking ends with one copy each of api1, cache1, search1 and sql1. The rule is older than (r). (s) fixes this.
+
+### (s) High availability means one failure loses nothing (2026-12-23)
+**Status:** Accepted by the user, for AI drafts only; built. Adds to check 4 in (c), for drafts that ask for high availability. D9 and D10(c) stay as they are.
+
+**Why.** Such a draft can pass with one copy of a key part. There are two causes:
+- **A load balancer that feeds unlike parts.** It moves traffic to any target that is up (D9b). If lb1 feeds api1 and search1, then search1 "serves" api1's requests when api1 dies. No real search index can do that.
+- **Half an outage doesn't count.** D10(c) names a part only if losing it stops *every* read or write. If half the traffic goes another way, losing the only database "only" loses 50%.
+
+Often the model drew enough copies and (l) removed them, because the check said they weren't needed.
+
+**The rule:** when high availability is asked for, check 4 also fails if
+1. **a load balancer sends to more than one type of part.** "lb1 sends to api1 and search1, which can't stand in for each other. A load balancer needs copies of one type: remove lb1's connection to search1 and let api1 call it."
+2. **losing one part loses any requests.** The parts D10(c) tests are each taken down in turn, now looking for any drop, not a drop to zero: "If sql1's primary fails, 50% of requests are lost." This runs at 1 user, so that nothing is overloaded and only the failure counts, not the survivors' size.
+
+Shrinking (l) uses the same check, so it stops removing copies that matter. The prompt gets one line, "lb sends only to copies of one type of part", and its check 4 says the same as here.
+
+**Not covered, as today:** a single worker behind a queue or topic (users don't wait for it); survivors too small to carry the load after a failure; two API servers that do different jobs behind one load balancer (same type, so rule 1 can't tell).
+
+**Golden checks** (hand-calculated)
+- **Highly available** (lb1 × 2, api1 and api2 at S, db1 with a replica and failover), 4,000 users: still passes at $340. Either API or the primary can go and nothing is lost.
+- **budget-ha-booking** as it passed on 2026-12-23: lb1 splits evenly between api1 and search1, with one copy each of api1, cache1, search1 and sql1, $440. Fails rule 1 on lb1, and rule 2: without sql1, api1's half fails ⇒ 50% lost; without cache1, only api1's reads ⇒ 50% × 80% = 40%. *(Corrected while building: this said 50% for both.)*
+- **ha-booking, run 2,** shrinks to the same $440 today. With rule 2 it keeps a second cache1 ($40) and sql1's replica ($100) ⇒ **$580**. It still fails rule 1.
+- **api1 × 2 → sql1 without a replica:** fails as today, with 100% of requests lost.
+- **api1 × 2 → queue1 × 2 → worker1 × 1:** passes; users lose nothing.
+- The same designs without high availability asked: nothing changes.
+
+**Replayed on saved drafts** (no model call; a throwaway prototype). The 14 highly available descriptions, passing in some try:
+
+| Run | Now | Rule 1 only | Rule 2 only | Both |
+|---|---|---|---|---|
+| Dec 16, run 5 | 12 | 6 | 12 | 6 |
+| Dec 23, run 1 | 10 | 8 | 9 | 8 |
+| Dec 23, run 2 | 12 | 7 | 12 | 7 |
+| Dec 23, with (r) | 12 | 8 | 11 | **8** |
+
+- **Expected before building:** the last run's 31 of 35 would be 27, and its 21 first-draft passes 19. This was a worst case: the model had neither the prompt line nor the feedback. The four that drop out are ha-catalogue, ha-feed, ha-media and budget-ha-booking.
+- **Rule 2 rarely fails a draft.** It mostly makes it honest: the drafts it changed and still passed cost $100 to $140 more a month.
+- **Rule 1 does most of the failing, and is needed.** With rule 2 alone, ha-feed passes with one api1, because cache1 "stands in" for it.
+- All 14 reference designs pass both rules, so every description can still be met, budgets included.
+
+**Why only drafts.** Changing D9 or D10(c) would change results and golden tests for every design, and the challenges' goals. The cost is that a student who builds the same thing by hand is still told nothing is a single point of failure. A review finding (D26) for a load balancer with unlike targets would cover that, as its own decision.
+
+**Results on GLM, 2026-12-23** (one run, with the new prompt lines)
+
+| | With (r) | With (r) and (s) | Target |
+|---|---|---|---|
+| First draft, all 35 | 21 (60%) | 18 (51%) | 70% |
+| After repairs, all 35 | 31 (88%) | **31 (88%)** | 90% |
+| First draft, original 30 | 17 (56%) | 15 (50%) | 70% |
+| After repairs, original 30 | 26 (86%) | 26 (86%) | 90% |
+| Highly available 14, after repairs | 12, of which 8 meet (s) | **11, all meeting (s)** | |
+| Model calls | 60 | 69 | |
+| Neurons | 1,390 | 1,599 | |
+
+- Four drafts were sent back for a load balancer with unlike targets, and all four then stopped doing it. ha-media took three tries: when a CDN is among the targets the feedback doesn't say where it belongs.
+- The 4 failures are all over budget: budget-docs, budget-ha-booking, budget-ha-feed, budget-ha-files. The model often keeps a cache or load balancer the feedback lists as not needed.
+- Five passes carry (r)'s warning about refused calls: newsletter, payments, subscribers, ha-orders, budget-orders.
+
+The prompt is part of the Worker, so the live site needs a deploy.
+
+### (t) Help drafts fit the budget (2026-12-23)
+**Status:** Accepted by the user, both parts; built. Amends (l) and (o). Part 1 replaces a rule the user chose in (o): "code never takes a part out itself".
+
+**Why.** All 4 failures in (s)'s run are over budget, for two different reasons:
+- **Parts the engine proves aren't needed.** The feedback names them (o), but the model often keeps them: budget-ha-files was told twice about cache1 and lb1, and kept both.
+- **The wrong parts.** Taking those out isn't enough. budget-docs needs a CDN and budget-ha-feed needs a cache; the feedback only ever suggests removing something, so the model never tries them.
+
+**Part 1: code takes out what isn't needed**
+- **When:** the draft passes checks 1–4 and is over budget, after growing (r) and shrinking (l).
+- **What:** (o)'s "not needed" parts, and only those: an lb, dns, gateway, cache or cdn whose removal still passes checks 1–4 with nothing grown. The one that saves most goes first (ties: ascending id); then shrink and look again. It stops as soon as the design fits.
+- **Never:** within budget, nothing is taken out. A store, queue, worker or API server is never taken out by code.
+- **Said, not hidden:** "cache1: taken out" joins the "Sized by the engine" list, and the feedback.
+
+**Part 2: say which change would fit**
+- **When:** the draft is still over budget after part 1. The feedback gains up to two lines, in place of (o)'s "Not needed" line: "This would fit the budget: a cache in front of sql1, $880 a month; a cdn in front of api1, $500 a month." and "This would fit too, but only if the description doesn't need what it leaves out: without queue1 and worker1, $480 a month." The model chooses; code changes nothing.
+- **Tried by the engine,** each on its own, then grown, shrunk and trimmed as above:
+  - a cache in front of a sql or nosql database that gets reads directly, if the design has no cache;
+  - a CDN in front of the first part, for reads, if it has no CDN;
+  - without one store, or without one queue or topic, together with the parts that only fed it or were only fed by it. At least one store must stay.
+- Added parts are size S at the editor's default hit rates (cache 80%, CDN 90%), with 2 copies when high availability is asked.
+- **Only changes that pass every check are listed.** Those that add a part come first, because they lose nothing.
+- **A cache or CDN is never offered as something to leave out here:** without it the reads would go nowhere, the design would "pass", and the app would never read its data. Part 1 is safe because it joins the connections up again.
+
+**Golden checks** (hand-calculated; `users ÷ 10` a second, 80% reads)
+- **Forum** (o), $260 against $250: cache1 saves $40, lb1 $20 ⇒ cache1 goes, **$220**, stop. lb1 stays.
+- **Forum** with a $260 budget: nothing is taken out.
+- **budget-ha-booking,** last try, $780 against $700: lb1 goes ⇒ $740. Without queue1 ($60) and worker1 ($200): **$480**, listed.
+- **budget-ha-files,** last try, $460 against $300: cache1 ($80) and lb1 ($40) go ⇒ $340. Without objectStorage1 ($40): **$300**; without sql1 ($200): **$140**. Both listed.
+- **budget-ha-feed,** last try, $1,240 against $1,000: lb1 goes ⇒ $1,200. With cache1 × 2: sql1 gets 320 misses + 400 writes = 720 ⇒ M with its replica. $400 + 80 + 400 = **$880**, listed.
+- **budget-docs,** last try, 3,000 a second, $800 against $500: with a CDN, api1 gets 240 misses + 600 writes = 840 ⇒ 4 × S. $50 + 200 + 200 = **$450**, listed.
+
+**Replayed on saved drafts** (no model call; a throwaway prototype). The 10 budget descriptions:
+
+| Run | First draft, now | First draft, part 1 | Some try, now | Some try, part 1 |
+|---|---|---|---|---|
+| Dec 16, run 4 | 3 | **5** | 5 | 5 |
+| Dec 16, run 5 | 3 | **5** | 6 | 6 |
+| Dec 23, run 1 | 1 | **3** | 4 | 4 |
+| Dec 23, run 2 | 2 | **4** | 7 | 7 |
+| Dec 23, with (r) | 3 | **5** | 5 | 5 |
+| Dec 23, with (s) | 3 | 3 | 6 | 6 |
+
+- "Now" judges old drafts by today's checks, so it can be below what that run reported.
+- **Part 1 passes drafts sooner, not more of them.** It frees tries for part 2.
+- **Part 2 is where more could pass, and that isn't proven.** In 15 of the 16 drafts that worked but never fitted, across the six runs, at least one listed change fits. All 4 of the last run's failures are among them. Whether the model takes the hint needs a run.
+- Working it all out took at most 0.2 seconds a draft.
+
+**Risk.** "Without queue1 and worker1" is wrong when the app must send emails, and code can't tell. The line says so, and additions come first, but a passing draft could lose something the description asked for. No check looks at that today either. The eval reports would be read for it.
+
+**Found on the way, not changed:** budget-docs' last two tries dropped every read of the database to save money, and still passed "at least 99% succeed". No check notices an app that never reads what it stores.
+
+**Results on GLM, 2026-12-23** (one run, the prompt unchanged; reports `drafts-glm-run5-g1.md` to `g3.md`)
+
+| | With (s) | With (t) | Target |
+|---|---|---|---|
+| First draft, all 35 | 18 (51%) | 20 (57%) | 70% |
+| After repairs, all 35 | 31 (88%) | **33 (94%)** | 90% |
+| First draft, original 30 | 15 (50%) | 15 (50%) | 70% |
+| After repairs, original 30 | 26 (86%) | **28 (93%)** | 90% |
+| Budget 10, after repairs | 6 | **8** | |
+| Model calls | 69 | 61 | |
+| Neurons | 1,599 | 1,465 | |
+
+- **After repairs is over its target for the first time.** Two more drafts than the last run is within the usual movement between runs, so one run doesn't prove it.
+- **Part 1 did the work.** Four of the 8 budget passes fit only because code took a cache or load balancer out: budget-blog, budget-forum, budget-ha-catalogue, budget-ha-files.
+- **Part 2 is still unproven.** Its lines were sent once, to budget-ha-booking, which then left out search1 and passed.
+- **Still failing:** budget-docs ($1,670 against $500) added a queue, a worker and an outside service, and no single change fits that. budget-ha-feed never set `failover`: the feedback names the primary as a single point of failure but not the setting.
+- **The first draft is now the gap.** Its 15 failures: 8 a cache with nothing behind it, 6 a part without a second copy in a highly available design, 1 a load balancer with unlike targets.
+
+### (u) Code connects a cache and adds second copies (2026-12-23)
+**Status:** Accepted by the user, both parts; built. Not yet rerun with the model. Amends (l), (r) and D40(o): so far every connection, and every copy high availability needs, was the model's to add.
+
+**Why.** In (t)'s run, 14 of the 15 drafts that failed on the first try made one of two mistakes: a cache with nothing behind it (8), or one copy of a part in a highly available design (6). In both, the engine already knows the repair and the feedback already spells it out, so a whole AI call goes on copying it.
+
+**Part 1: connect a cache or CDN that has nothing behind it.** Before growing (r):
+- It gets a connection that carries reads to the part D40(o) names today: for a cache, a data store its callers also use; for a CDN, any part they also use. The callers' own connections to that part then carry writes only.
+- **With several stores, a cache takes the database first:** sql, then nosql, then the others, then ascending id. D40(o) goes by id alone, which would put a cache for a job board in front of its search index.
+- With no such part, nothing changes and the model is told, as today.
+- **(added while building)** Never to a part that itself calls the cache: that would be a loop. If the draft still fails for another reason, the feedback asks the model to keep the connection.
+
+**Part 2: second copies when high availability is asked.** After growing, before shrinking (l):
+- Each part that check 4 names, by D10(c) or by (s)'s rule 2, goes from 1 instance to 2. A sql database gets `failover`, and one replica if it has none. Repeat until nothing changes.
+- **Never:** DNS, an external service or a rate limiter (no second copy exists), and a load balancer with unlike targets ((s) rule 1): what it should feed is the model's choice.
+- A worker behind a queue stays single: users lose nothing (s).
+
+Then shrink, trim (t) and check as now. The student sees each step under "Sized by the engine": "cache1: connected to sql1", "cache1: 1 instance → 2", "sql1: failover on". The prompt keeps both rules, because the model's choice of parts depends on them.
+
+**Golden checks** (hand-calculated; `users ÷ 10` a second, 80% reads)
+- **Cache with nothing behind it,** 3,000 users: client1 → api1 (M) → cache1 (S, 80%), and api1 → sql1 (S) with both. Afterwards api1 → sql1 carries writes only, and sql1 gets 48 misses + 60 writes = **108**. $100 + 40 + 100 = **$240**, passes.
+- **The same with search1 beside sql1:** cache1 is connected to sql1; api1 → search1 is unchanged.
+- **A cache whose caller uses no store:** unchanged; fails "opens", as today.
+- **Highly available,** 4,000 users, with one lb1 and db1 without a replica or failover: lb1 ⇒ 2, db1 ⇒ one replica with failover. $40 + 100 + 200 = **$340**, passes.
+- **One cache in a highly available design,** 4,000 users: api1 (2 × S) → cache1 (1 × S) → sql1 (S, a replica, failover). cache1 ⇒ 2: $100 + 80 + 200 = **$380**. With a $350 budget, (t) then takes the cache out: **$300**, passes.
+- **DNS in a highly available design:** not copied; still fails, naming dns1.
+- **High availability not asked:** no copies are added.
+
+**Replayed on saved drafts** (no model call; a throwaway prototype). First drafts that pass today's checks:
+
+| Run | Drafts | Now | Part 1 | Part 2 | Both |
+|---|---|---|---|---|---|
+| Dec 16, run 5 | 30 | 19 | 20 | 19 | **20** |
+| Dec 23, run 1 | 35 | 21 | 23 | 23 | **27** |
+| Dec 23, run 2 | 35 | 19 | 20 | 22 | **23** |
+| Dec 23, with (r) | 35 | 21 | 23 | 21 | **24** |
+| Dec 23, with (s) | 35 | 18 | 22 | 20 | **24** |
+| Dec 23, with (t) | 35 | 20 | 23 | 25 | **30** (85%) |
+
+- "Now" judges old drafts by today's code, so it can differ from what that run reported.
+- **Over the five runs of Dec 23: 99 of 175 (56%) ⇒ 128 of 175 (73%).** The target is 70%, but three of the five runs would still be just under it (65% to 68%), so one run may land on either side.
+- After repairs hardly changes: 33 ⇒ 34 in the last run. The gain is fewer AI calls and a shorter wait.
+- No measurable extra time.
+
+**What this does to the score.** "First draft" would measure the model and code together, as it has since (l). It says less about the model, and the same about what the student gets.
+
+**What would be left.** Over those five runs, two mistakes make up most of the first drafts that would still fail: a connection out of a data store (15), and a load balancer with unlike targets (14). Neither has one clear repair: the first may mean the arrow is backwards or shouldn't exist.
+
+**Built, 2026-12-23.** The finished code gives the same first-draft counts on the saved drafts as the table's last column, and changes none of the 35 reference designs. **Still to do:** the 35 drafts with the model, about 1,500 neurons, after midnight UTC: about 9,600 of the day's 10,000 are used.
+
+### (v) Code fixes two wrong connections, and an app must read its data (2026-12-23)
+**Status:** Accepted by the user, both parts, to be built after the rerun of (u); not built yet. Amends (c), (l), (s) and (u). Part 1 takes connections from the model again, and part 2 makes a check stricter.
+
+**Why.** (u) ended with two mistakes that make up most of the first drafts still failing, and said neither has one clear repair. Reading them again, most do: the feedback already names the exact change. (t) also left a gap: a design that never reads its database passes. Among first drafts that pass today, 12 of 128 do this, including two of the five link shorteners, which never look up a link, and a school portal that never reads a timetable.
+
+**Part 1: fix the connection the feedback already names.** Before (u)'s cache rule:
+1. **Out of a data store** (sql, nosql, search, objectStorage): the connection goes. If nothing else reaches the part it led to, the API servers and workers that call the store call that part instead, carrying the same traffic. A database connected to itself, or back to its caller, simply loses that connection.
+2. **A load balancer with unlike targets,** only when high availability is asked ((s) rule 1): if it feeds an API server, its connections to a cache, store, queue, topic or external service go, and the API servers call those parts instead. They are given only the reads or writes they don't already send there, directly or through a cache, and a cache is only given reads. The load balancer then sends the API servers everything it used to send to all its targets.
+- **Not touched:** a CDN among the targets, targets without an API server, and a part that itself leads back to the API server (that would be a loop). The model is told, as today.
+- Listed for the student: "sql1: connection to search1 removed", "api1: connected to queue1".
+
+**Part 2: check 2 also fails when no data store gets any reads.** 80% of every draft's traffic is reads (D38a), so such an app answers them with nothing. "80% of requests are reads, but none of them reach sql1: let api1 read from it too."
+- **At least one store must be read, not every store.** The reference design for the job board sends its reads to the search index and only writes to the database, which is right.
+- A design with no store at all isn't judged by this.
+- Growing, shrinking and trimming use the same check, so (t) stops offering "without sql1" when that leaves nothing that is read.
+- AI drafts only: the engine, the lessons and the challenges don't change.
+
+**Golden checks** (hand-calculated; `users ÷ 10` a second, 80% reads)
+- **Database connected to itself,** high availability, 4,000 users: lb1 (2 × S) → api1 (2 × S) → sql1 (S, a replica, failover) → sql1. The last connection goes: $40 + 100 + 200 = **$340**, passes.
+- **Queue behind a database,** 6,000 users: api1 (L) → sql1 (M) → queue1 (writes) → worker1 (1 × S). api1 now calls queue1. worker1 gets 120 writes ⇒ ⌈120 ÷ 50⌉ = **3**. $200 + 200 + 30 + 150 = **$580**, passes.
+- **Load balancer also feeding a cache the API already uses,** 4,000 users: the connection goes and nothing is added. sql1 gets 64 misses + 80 writes = **144**. $40 + 100 + 80 + 200 = **$420**, passes.
+- **Reads to the cache, writes to the API:** lb1 → api1 becomes both, and api1 → cache1 carries the reads. The same **$420**.
+- **Load balancer feeding an API and file storage:** api1 → files1 carries both. $40 + 100 + 40 = **$180**, passes.
+- **Link shortener that only writes,** 2,000 users: api1 (S) → sql1 (S), writes only, $150. Passes today; now fails check 2, naming sql1. With both, sql1 gets 200 of 500 and it passes at **$150**.
+- **The job board's reference design:** still passes. So do the other 34, unchanged by part 1.
+
+**Replayed on saved drafts** (no model call; a throwaway prototype). First drafts that pass:
+
+| Run | Drafts | Now | Part 1 | Parts 1 and 2 |
+|---|---|---|---|---|
+| Dec 16, run 5 | 30 | 20 | 25 | **23** |
+| Dec 23, run 1 | 35 | 27 | 31 | **29** |
+| Dec 23, run 2 | 35 | 23 | 30 | **27** |
+| Dec 23, with (r) | 35 | 24 | 29 | **26** |
+| Dec 23, with (s) | 35 | 24 | 28 | **23** |
+| Dec 23, with (t) | 35 | 30 | 32 | **31** |
+
+- **Over the five runs of Dec 23:** 128 of 175 now (73%) ⇒ 150 with part 1 (85%) ⇒ **136 with both (77%)**. Four of the five runs clear 70%, against two now; the run with (s) would not (65%).
+- Of the 128 that pass today, 116 read their data. So the like-for-like gain is 116 ⇒ 136.
+- **In some try:** 148 now (84%) ⇒ 159 with part 1 (90%) ⇒ 145 with both (82%). This is a worst case for part 2: the saved replies never saw its feedback, and it asks for one simple change.
+- Part 1 never made a passing draft fail.
+
+**Risk.** Part 1 can hide what the model meant: a connection out of a database may have stood for "search is kept up to date from the database", which this model can't draw. The student sees the change listed and can undo it on the pad.
+
+**Before building:** (u) has not been measured with the real model yet. Its rerun should come first, so the two aren't measured together.
 
 ## D39 — Groq as the fallback model
 

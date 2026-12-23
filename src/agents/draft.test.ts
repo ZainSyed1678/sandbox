@@ -12,12 +12,15 @@ const chain = (api: object, db: object) => ({
     { from: "api1", to: "db1" },
   ],
 });
-/** At 6,000 users (600 req/s): 83% succeed. */
+/** Everything also goes to ext1, which takes 100 a second: code can't fix that (D38r). At 6,000 users: 16% succeed. */
+const throughProvider = (d: ReturnType<typeof chain>) => ({ nodes: [...d.nodes, { id: "ext1", type: "external" }], edges: [...d.edges, { from: "api1", to: "ext1" }] });
+/** Only too small at 6,000 users (600 req/s): code grows it. */
 const small = chain({ size: "M" }, { size: "S" });
+const stuck = throughProvider(small);
 /** At 6,000 users: api1 600 ÷ 1,000, db1 600 ÷ 1,000 ⇒ 100%; nothing smaller passes. */
 const fixed = chain({ instances: 2, size: "M" }, { size: "M" });
-/** api1 at L, db1 S: 600 ÷ 500 still drops writes and reads ⇒ fails "works" too. */
-const bigApi = chain({ size: "L" }, { size: "S" });
+/** As stuck, with api1 at L. */
+const bigApi = throughProvider(chain({ size: "L" }, { size: "S" }));
 const unfinished = { nodes: [client, { id: "lb1", type: "lb" }], edges: [{ from: "client1", to: "lb1" }] };
 
 const submit = (design: unknown, id = "c1"): Reply => ({
@@ -67,25 +70,25 @@ describe("the repair loop (D38d)", () => {
   });
 
   it("fails, then passes: the second call answers the tool with every failing sentence and the busiest part", async () => {
-    const { ask, seen } = fake(submit(small, "c1"), submit(fixed, "c2"));
+    const { ask, seen } = fake(submit(stuck, "c1"), submit(fixed, "c2"));
     const r = await draftDesign(ask, "a blog", wanted);
     expect(r).toMatchObject({ passed: true, calls: 2 });
     const second = seen[1]!.messages;
     expect(second.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
     const reply = second[2] as { tool_call_id: string; content: string };
     expect(reply.tool_call_id).toBe("c1");
-    expect(reply.content).toContain("83% succeed at 6,000 users.");
-    expect(reply.content).toContain("api1 (API server");
+    expect(reply.content).toContain("16% succeed at 6,000 users.");
+    expect(reply.content).toContain("ext1 (External service");
     expect(reply.content).toContain("OVERLOADED");
     expect(reply.content).toContain("call submit_design again with the whole design");
   });
 
   it("fails 4 times: stops, and keeps the attempt passing the most checks, the later one on a tie", async () => {
-    const { ask, seen } = fake(submit(small), submit(unfinished), submit(bigApi), submit(unfinished));
+    const { ask, seen } = fake(submit(stuck), submit(unfinished), submit(bigApi), submit(unfinished));
     const r = await draftDesign(ask, "a blog", wanted);
     expect(seen).toHaveLength(4);
     expect(r).toMatchObject({ passed: false, calls: 4, problem: null });
-    expect(r.best!.doc.model.nodes[1]).toMatchObject({ id: "api1", params: { size: "L" } }); // small and bigApi both pass 2; bigApi is later
+    expect(r.best!.doc.model.nodes[1]).toMatchObject({ id: "api1", params: { size: "L" } }); // stuck and bigApi pass equally many; bigApi is later
     expect(r.best!.checks.find((c) => c.name === "works")!.state).toBe("fail");
   });
 
@@ -110,20 +113,20 @@ describe("the repair loop (D38d)", () => {
   });
 
   it("answers every tool call, judging only the first submit_design", async () => {
-    const two: Reply = { role: "assistant", content: "", tool_calls: [submit(small, "a").tool_calls![0]!, submit(fixed, "b").tool_calls![0]!] };
+    const two: Reply = { role: "assistant", content: "", tool_calls: [submit(stuck, "a").tool_calls![0]!, submit(fixed, "b").tool_calls![0]!] };
     const { ask, seen } = fake(two, submit(fixed));
     await draftDesign(ask, "a blog", wanted);
     const answers = seen[1]!.messages.slice(2) as { tool_call_id: string; content: string }[];
     expect(answers.map((a) => a.tool_call_id)).toEqual(["a", "b"]);
-    expect(answers[0]!.content).toContain("83%");
+    expect(answers[0]!.content).toContain("16%");
     expect(answers[1]!.content).toBe("Only the first design in an answer is checked.");
   });
 
   it("a call the Worker refuses stops the loop, says why, and keeps the best so far", async () => {
-    const { ask } = fake(submit(small), new TutorError("PERSON_LIMIT"));
+    const { ask } = fake(submit(stuck), new TutorError("PERSON_LIMIT"));
     const r = await draftDesign(ask, "a blog", wanted);
     expect(r).toMatchObject({ passed: false, calls: 1, stopped: "PERSON_LIMIT" });
-    expect(r.best!.doc.model.nodes[1]).toMatchObject({ params: { size: "M", instances: 1 } });
+    expect(r.best!.doc.model.nodes[1]).toMatchObject({ params: { size: "M", instances: 2 } }); // grown (D38r)
   });
 
   it("anything else thrown, such as a stop, is passed on", async () => {
@@ -152,7 +155,7 @@ describe("code sizes the draft (D38l)", () => {
     // Savings each round: api1 L → M $300; then db1 L → M $200 beats api1 M → S $150; then api1 M → S (750 ≥ 600) beats
     // dropping an instance ($100). Ends at api1 3 × S ($150) and db1 M ($200): $350, over $100.
     expect(reply).toContain("It costs $350 a month.");
-    expect(reply).toContain("Code already shrank the design to the smallest sizes that work: api1: L → M, db1: L → M, api1: M → S.");
+    expect(reply).toContain("Code already set the smallest sizes that work: api1: L → M, db1: L → M, api1: M → S.");
   });
 
   it("a draft passing as given has no steps", async () => {
@@ -174,45 +177,40 @@ describe("budget feedback in the loop (D38o)", () => {
   };
   const forumWanted: Wanted = { users: 3000, highAvailability: false, budget: 250 };
 
-  it("over budget: the feedback lists each part's cost and the parts not needed", async () => {
-    const { ask, seen } = fake(submit(forum), submit(chain({ size: "M" }, { size: "S" })));
+  it("over budget by a part it doesn't need: code takes it out and the draft passes (D38t)", async () => {
+    const { ask } = fake(submit(forum));
     const r = await draftDesign(ask, "a forum", forumWanted);
-    expect(r).toMatchObject({ passed: true, calls: 2 });
+    expect(r).toMatchObject({ passed: true, calls: 1 });
+    expect(r.best!.steps).toEqual(["cache1: taken out"]);
+    expect(Object.keys(r.best!.doc.layout.positions).sort()).toEqual(["api1", "client1", "lb1", "sql1"]);
+  });
+
+  it("still over: the feedback says what went, and each part's cost", async () => {
+    const { ask, seen } = fake(submit(forum), submit(forum), submit(forum), submit(forum));
+    await draftDesign(ask, "a forum", { ...forumWanted, budget: 150 }); // api1 M and sql1 S alone are $200
     const reply = (seen[1]!.messages[2] as { content: string }).content;
-    expect(reply).toContain("It costs $260 a month.");
-    expect(reply).toContain("Each part a month: api1 $100, cache1 $40, lb1 $20, sql1 $100.");
-    expect(reply).toContain("Not needed by the checks (each on its own): cache1 (saves $40), lb1 (saves $20).");
+    expect(reply).toContain("It costs $200 a month.");
+    expect(reply).toContain("Code already set the smallest sizes that work and took out what the checks don't need: cache1: taken out, lb1: taken out.");
+    expect(reply).toContain("Each part a month: api1 $100, sql1 $100.");
   });
 
   it("within budget, no cost lines", async () => {
-    const { ask, seen } = fake(submit(small), submit(fixed));
+    const { ask, seen } = fake(submit(stuck), submit(fixed));
     await draftDesign(ask, "a blog", wanted);
     expect((seen[1]!.messages[2] as { content: string }).content).not.toContain("Each part a month");
   });
 });
 
-describe("what can fix a part that can't grow (D40d, g, h)", () => {
+describe("what can fix a part that can't grow (D40d, h)", () => {
   const heard = async (first: object, users: number) => {
     const { ask, seen } = fake(submit(first), submit(fixed), submit(fixed), submit(fixed));
     await draftDesign(ask, "an app", { users, highAvailability: false });
     return (seen[1]!.messages[2] as { content: string }).content;
   };
 
-  it("writes past the largest database: shards, without saying how many", async () => {
-    // 120,000 users ⇒ 2,400 writes a second on one L, which takes 2,000.
-    const reply = await heard({ nodes: [client, { id: "api1", type: "api", size: "L", instances: 13 }, { id: "db1", type: "sql", size: "L" }], edges: [{ from: "client1", to: "api1" }, { from: "api1", to: "db1", carries: "writes" }] }, 120000);
-    expect(reply).toContain("db1 is already the largest size and its writes alone are too many for it. Only more shards help: set a higher shards.");
-  });
-  it("said at once, even while a small API server hides it", async () => {
-    const reply = await heard({ nodes: [client, { id: "api1", type: "api", size: "L" }, { id: "db1", type: "sql", size: "L" }], edges: [{ from: "client1", to: "api1" }, { from: "api1", to: "db1", carries: "writes" }] }, 120000);
-    expect(reply).toContain("set a higher shards.");
-  });
   it("an outside service over its limit", async () => {
     const reply = await heard({ nodes: [client, { id: "api1", type: "api", size: "L" }, { id: "ext1", type: "external" }], edges: [{ from: "client1", to: "api1" }, { from: "api1", to: "ext1" }] }, 4000);
     expect(reply).toContain("ext1's limit can't be raised. Send it fewer calls, or leave it out if the description doesn't name an outside service.");
-  });
-  it("a database that can still grow gets neither", async () => {
-    expect(await heard(small, 6000)).not.toMatch(/shards|limit can't/);
   });
 });
 
@@ -230,20 +228,16 @@ describe("a repair names the connection to change (D40o)", () => {
   const toCache = { from: "api1", to: "cache1", carries: "reads" };
   const writes = { from: "api1", to: "sql1", carries: "writes" };
 
-  it("a cache with nothing behind it: the connection to add", async () => {
-    const text = await told([api, cache, db], [enter, toCache, writes]);
-    expect(text).toContain("Add a connection from cache1 to sql1 that carries reads.");
-    expect(text).not.toContain("Remove");
+  it("a cache with nothing behind it is connected by code, so the draft passes at once (D38u)", async () => {
+    const { ask } = fake(submit({ nodes: [client, api, cache, db], edges: [enter, toCache, { from: "api1", to: "sql1" }] }));
+    const r = await draftDesign(ask, "a shop", wanted);
+    expect(r).toMatchObject({ passed: true, calls: 1 });
+    expect(r.best!.steps[0]).toBe("cache1: connected to sql1");
   });
-  it("also stops the reads that go round the cache", async () => {
-    const both = await told([api, cache, db], [enter, toCache, { from: "api1", to: "sql1" }]);
-    expect(both).toContain("Add a connection from cache1 to sql1 that carries reads. The connection from api1 to sql1 must carry writes only.");
-    const apart = await told([api, cache, db], [enter, toCache, writes, { from: "api1", to: "sql1", carries: "reads" }]);
-    expect(apart).toContain("Add a connection from cache1 to sql1 that carries reads. The connection from api1 to sql1 must carry writes only.");
-  });
-  it("a CDN gets the server behind it", async () => {
-    const text = await told([{ id: "cdn1", type: "cdn", size: "S" }, api, db], [{ from: "client1", to: "cdn1", carries: "reads" }, { from: "client1", to: "api1", carries: "writes" }, { from: "api1", to: "sql1" }]);
-    expect(text).toContain("Add a connection from cdn1 to api1 that carries reads.");
+  it("still failing for another reason: the model is told to keep the connection", async () => {
+    const text = await told([api, cache, db, { id: "ext1", type: "external" }], [enter, toCache, writes, { from: "api1", to: "ext1" }]);
+    expect(text).toContain("Code already added a missing connection, listed below: keep it.");
+    expect(text).toContain("cache1: connected to sql1");
   });
   it("no obvious place: says what is needed without naming one", async () => {
     const text = await told([api, cache], [enter, toCache]);
@@ -258,8 +252,39 @@ describe("a repair names the connection to change (D40o)", () => {
     expect(text).toContain("Nothing reaches worker1: connect a part that gets traffic to it, or leave it out.");
   });
   it("a draft that loads gets none of these", async () => {
-    const { ask, seen } = fake(submit(small), submit(fixed));
+    const { ask, seen } = fake(submit(stuck), submit(fixed));
     await draftDesign(ask, "a shop", wanted);
     expect(String(seen[1]!.messages.at(-1)!.content)).not.toMatch(/Add a connection|Remove the connection|Nothing reaches/);
+  });
+});
+
+describe("code grows the draft (D38r)", () => {
+  it("a draft that is only too small passes on the first call, and says what grew", async () => {
+    const { ask, seen } = fake(submit(small));
+    const r = await draftDesign(ask, "a blog", wanted);
+    expect(r).toMatchObject({ passed: true, calls: 1 });
+    expect(r.best!.steps).toEqual(["api1: 1 instance → 2", "db1: S → M"]);
+    expect(r.best!.warnings).toEqual([]);
+    expect(seen).toHaveLength(1);
+  });
+  it("still failing: the feedback is about the grown design, and says code set the sizes", async () => {
+    const { ask, seen } = fake(submit(stuck), submit(fixed));
+    await draftDesign(ask, "a blog", wanted);
+    const text = String(seen[1]!.messages.at(-1)!.content);
+    // Only ext1 is over: 100 of 600 calls get through ⇒ 16%.
+    expect(text).toContain("16% succeed at 6,000 users.");
+    expect(text).toContain("- ext1 (External service");
+    expect(text).toContain("Code already gave every part the size its traffic needs: api1: 1 instance → 2, db1: S → M.");
+    expect(text).not.toContain("smallest sizes");
+  });
+  it("a provider that refuses calls behind a queue is a warning, not a repair", async () => {
+    const paid = {
+      nodes: [...fixed.nodes, { id: "queue1", type: "queue", size: "S" }, { id: "worker1", type: "worker", size: "M" }, { id: "ext1", type: "external" }],
+      edges: [...fixed.edges, { from: "api1", to: "queue1", carries: "writes" }, { from: "queue1", to: "worker1" }, { from: "worker1", to: "ext1" }],
+    };
+    const { ask } = fake(submit(paid));
+    const r = await draftDesign(ask, "a shop", wanted);
+    expect(r).toMatchObject({ passed: true, calls: 1 });
+    expect(r.best!.warnings).toEqual(["ext1 refuses 20 calls a second: it allows 100."]);
   });
 });

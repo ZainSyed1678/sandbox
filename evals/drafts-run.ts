@@ -21,6 +21,9 @@ export interface DraftOutcome {
   seconds: number;
   /** The best draft's checks, or null if none loaded. */
   checks: CheckResult[] | null;
+  /** D38(r): the best draft's refused calls, and what code changed. */
+  warnings: string[];
+  steps: string[];
   problem: string | null;
   /** A Worker refusal (D34e) or any other failure; such drafts are left out of the rates. */
   error: string | null;
@@ -42,11 +45,11 @@ export async function runDraft(d: DraftCase, call: Call, now: () => number = Dat
     tokensOut += r.tokensOut;
     return r.reply;
   };
-  const base = { id: d.id, turns };
+  const base = { id: d.id, turns, warnings: [] as string[], steps: [] as string[] };
   try {
     const r = await draftDesign(ask, d.description, d.wanted);
     const time = { tokensIn, tokensOut, seconds: (now() - start) / 1000 };
-    return { ...base, ...time, passed: r.passed, calls: r.calls, checks: r.best?.checks ?? null, problem: r.problem, error: r.stopped };
+    return { ...base, ...time, passed: r.passed, calls: r.calls, checks: r.best?.checks ?? null, warnings: r.best?.warnings ?? [], steps: r.best?.steps ?? [], problem: r.problem, error: r.stopped };
   } catch (e) {
     const time = { tokensIn, tokensOut, seconds: (now() - start) / 1000 };
     return { ...base, ...time, passed: false, calls: turns.length, checks: null, problem: null, error: e instanceof Error ? e.message : String(e) };
@@ -74,6 +77,7 @@ export function summarizeDrafts(outcomes: DraftOutcome[], model: ModelName): Sum
     rows: [
       { measure: "Passes on the first draft", value: `${first} of ${ran.length} (${pct(first, ran.length)})`, target: "70%", met: first >= 0.7 * ran.length },
       { measure: "Passes after repairs", value: `${passed} of ${ran.length} (${pct(passed, ran.length)})`, target: "90%", met: passed >= 0.9 * ran.length },
+      { measure: "Passes with a provider refusing calls", value: ran.filter((o) => o.passed && o.warnings.length).map((o) => o.id).join(", ") || "none", target: "reported", met: null },
       { measure: "Failing, by check", value: [...failedChecks].map(([n, k]) => `${n} ${k}`).join(", ") || "none", target: "reported", met: null },
       { measure: "Cost", value: `${calls} calls, ${Math.round(neurons)} neurons in all, ${ran.length ? Math.round((10 * neurons) / ran.length) / 10 : 0} a draft`, target: "reported", met: null },
       { measure: "Errors", value: errors.length ? `${errors.length}: ${errors.map((o) => `${o.error} (${o.id})`).join(", ")}` : "none", target: "reported", met: null },
@@ -90,6 +94,8 @@ export function draftReport(cases: DraftCase[], outcomes: DraftOutcome[], s: Sum
       `${d.description} (${JSON.stringify(d.wanted)})`,
       ...o.turns.flatMap((t, i) => [`**Call ${i + 1}, sent:**`, ...t.sent.map((x) => "```\n" + x + "\n```"), `**Reply:**`, "```\n" + t.reply + "\n```"]),
       o.checks ? ["**Best draft's checks:**", ...o.checks.map((c) => `- ${c.name}: ${c.state}: ${c.detail}`)].join("\n") : `**No draft loaded.** ${o.problem ?? ""}`,
+      ...(o.steps.length ? [`**Sized by code:** ${o.steps.join(", ")}`] : []),
+      ...(o.warnings.length ? [`**Warning:** ${o.warnings.join(" ")}`] : []),
       ...(o.error ? [`**Error:** ${o.error}`] : []),
       `- ${o.tokensIn} tokens in, ${o.tokensOut} out, ${Math.round(o.seconds * 10) / 10} s`,
     ].join("\n\n");

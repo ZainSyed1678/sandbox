@@ -1369,3 +1369,37 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Rerun of all 35: after repairs 25 of the same 30 (83%, was 76%, target 90%) and 4 of the 5 new. Every draft told about a missing connection fixed it at the next try. One run, so the total may be partly chance.
 - Left: too few API servers raised one step at a time (3 drafts), an unneeded cache over the budget (2), an oversized database (1).
 - 1,191 tests, both typechecks and the build pass.
+- Committed as `a01b294`.
+
+### Code grows drafts that are too small (D38r)
+- `src/agents/grow.ts`: a draft too small for its traffic gets the sizes the engine recommends, before shrinking. Replicas are never lowered. The preview and the eval report warn when an outside service refuses calls; the draft still passes (the user's choice).
+- 35 drafts on GLM: first draft 10 ⇒ 21 (60%), after repairs 29 ⇒ 31 (88%), 77 ⇒ 60 calls. Targets are 70% and 90%, so both are still missed.
+- 1,202 tests and both typechecks pass; the build passes; benchmark median 71.9 ms. Preview and warning checked in the browser with a faked AI reply, dark mode only. Not checked: light mode, a screen reader, the live site.
+- Found: a highly available draft could pass with single copies of key parts. Fixed next.
+
+### High availability in drafts means one failure loses nothing (D38s)
+- `src/agents/survives.ts`, used by check 4 in `checks.ts`: a load balancer may feed only one type of part, and no single failure may lose any requests. Shrinking uses the same check, so it keeps the copies that matter. AI drafts only; the engine and the challenges are unchanged.
+- `worker/prompt.ts` tells the model both rules, so the live site needs a deploy.
+- 35 drafts on GLM: first draft 21 ⇒ 18 (51%), after repairs 31 ⇒ 31 (88%). Highly available passes that really survive a failure: 8 ⇒ 11 of 14. All 4 failures are over budget.
+- 1,210 tests and both typechecks pass; the build passes; shrinking takes at most 121 ms on the reference designs made oversized. Not checked: the preview in the browser after this change, the live site.
+- Open: a student who builds the same thing by hand isn't warned.
+
+### Drafts that fit the budget (D38t)
+- `src/agents/budget.ts`: over budget, code takes out the parts the checks don't need (`trim`), and the feedback lists other changes that would fit (`fitting`). The student sees what was taken out under "Sized by the engine".
+- 35 drafts on GLM: first draft 18 ⇒ 20 (57%), after repairs 31 ⇒ 33 (94%, target 90%). One run, so not proven.
+- 1,220 tests and both typechecks pass; the build passes. Preview and Use this design checked in the browser with a faked AI reply, in light mode. Not checked: a screen reader, the live site.
+- Open: the first draft is below its 70% target, mostly a cache with nothing behind it and missing second copies. An app that never reads its database still passes "works".
+- About 9,600 of the day's 10,000 free neurons are used on 2026-12-23.
+
+### First drafts: caches connected, second copies added (D38u)
+- `connect` in `src/agents/wiring.ts`: a cache or CDN with nothing behind it gets the part its callers already use, a database first. `copies` in `src/agents/survives.ts`: when high availability is asked, a part whose loss loses requests gets a second copy, and a database a replica with failover.
+- Saved first drafts of 2026-12-23 through the finished code: 99 ⇒ 128 of 175 pass (73%, target 70%). None of the 35 reference designs changes.
+- 1,230 tests and both typechecks pass; the build passes. Checked in the browser with a faked AI reply that made both mistakes, dark mode.
+- **Not done yet:** the 35 drafts with the real model (waiting for the free quota, after midnight UTC). Not checked: a screen reader, the live site.
+
+### Next for drafts: accepted, not built (D38v)
+- Proposal in D38(v): code fixes a connection out of a data store and a load balancer with unlike targets, and a design whose data is never read fails "works".
+- Found: 12 of the 128 saved first drafts that pass today never read any data store.
+- Replay of the five runs of 2026-12-23 with a prototype outside the project: first drafts 128 ⇒ 136 of 175 (77%) with both parts. No model call was made.
+- No code changed. 1,230 tests and both typechecks pass on the uncommitted work.
+- Both parts accepted by the user. Order: the D38(u) rerun after midnight UTC, then build (v), then rerun.

@@ -10,7 +10,7 @@ const doc = (name: string) => ({ name, layout: { readOnly: false } }) as unknown
 const own = doc("mine");
 const drafted = (d: SavedDocument, passed = true): Drafted => ({
   doc: d,
-  steps: [],
+  steps: [], warnings: [],
   checks: [{ name: "loads", state: passed ? "pass" : "fail", detail: "" }],
 });
 const result = (best: Drafted | null, more: Partial<DraftResult> = {}): DraftResult => ({ passed: Boolean(best), best, calls: 1, problem: null, stopped: null, ...more });
