@@ -2224,8 +2224,26 @@ GLM-4.7-Flash, one run of each set, 3,337 neurons (more than the 2,000 estimated
 - Not tested: whether the longer prompt (five more parts) is why. First tries move by about 5 of 30 between runs (D38q).
 - New: payments, subscribers (with a topic) and the limiter pass after one repair; the job board connects a database onwards; the sensor platform adds API servers one at a time and runs out of tries.
 
+### (o) Repairs that name the connection (user, 2026-12-23)
+- When a draft doesn't load, the model is also told what to connect, by the parts' names (`src/agents/wiring.ts`): the missing connection behind a cache or CDN, and which direct connection must then carry writes only; a connection out of a database; parts no traffic reaches. The engine's own sentences are unchanged: they suit the editor, but name edge ids the model never sees.
+- **What goes behind a cache:** the first data store, by id, that the cache's callers also use (for a CDN, any part they also use). With none, the line says what is needed without naming a part.
+- **Rerun**, all 35, 1,796 neurons (reports `drafts-glm-run2-g1.md` to `g3.md`):
+
+| Drafts | Target | Before (n) | After |
+|---|---|---|---|
+| First try, the same 30 | 70% | 9 (30%) | 10 (33%) |
+| After repairs, the same 30 | 90% | 23 (76%) | **25 (83%)** |
+| After repairs, the 5 new | | 3 | 4 |
+
+- The missing connection came up in 2 drafts and both fixed it at the next try; before, 7 drafts had it and two never fixed it. Fewer had it on the first try, which this change can't explain: that part is chance.
+- Two more of 30 is within the usual movement between runs, so the gain in the total isn't proven. The connection being repaired is.
+- **Still failing, 6 of 35, for other reasons:**
+  - docs, budget-docs, sensors: far too few API servers, raised one step per try (sensors ends at 5 large, and needs 12).
+  - budget-ha-catalogue, budget-ha-files: over budget because of a cache they don't need. One is told so and keeps it; the other removes it but leaves its connections.
+  - budget-orders: a database far too big for the budget, after two tries spent on connections.
+
 ### Open questions
-- (n): the draft generator is below its targets; the next step is the user's choice.
+- (n), (o): the draft generator is still below its targets.
 - (m) is waiting for the user: the two new goals, the lock on an external service's figures, and the challenge's numbers. Everything marked **(new)** in (a)–(l) was accepted, 2026-12-23, except the review rule in (c), added while building M52, which is still waiting.
 
 ---

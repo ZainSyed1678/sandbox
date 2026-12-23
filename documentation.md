@@ -1361,3 +1361,11 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - In the browser, dark mode: the start, the locked figures, all hints, the solution with every goal met. No console errors.
 - Found, not fixed: `client1` can be edited in every scenario, so fewer requests per user makes any of them easier.
 - Not verified: light mode, a screen reader, solving it by hand in the browser, the live site.
+- Committed as `8cac171` (app lessons) and `8a4ab50` (M57).
+
+## Draft repairs name the connection (D40o)
+- User decision (2026-12-23): fix the repair message and rerun the drafts.
+- `src/agents/wiring.ts` tells the model which connection to add or remove, by the parts' names. 7 tests, 6 failing before the code.
+- Rerun of all 35: after repairs 25 of the same 30 (83%, was 76%, target 90%) and 4 of the 5 new. Every draft told about a missing connection fixed it at the next try. One run, so the total may be partly chance.
+- Left: too few API servers raised one step at a time (3 drafts), an unneeded cache over the budget (2), an oversized database (1).
+- 1,191 tests, both typechecks and the build pass.

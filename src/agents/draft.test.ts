@@ -215,3 +215,51 @@ describe("what can fix a part that can't grow (D40d, g, h)", () => {
     expect(await heard(small, 6000)).not.toMatch(/shards|limit can't/);
   });
 });
+
+describe("a repair names the connection to change (D40o)", () => {
+  /** What the model is told after this draft. */
+  const told = async (nodes: object[], edges: object[]) => {
+    const { ask, seen } = fake(submit({ nodes: [client, ...nodes], edges }), submit(fixed));
+    await draftDesign(ask, "a shop", wanted);
+    return String(seen[1]!.messages.at(-1)!.content);
+  };
+  const api = { id: "api1", type: "api", size: "L" };
+  const cache = { id: "cache1", type: "cache", size: "S" };
+  const db = { id: "sql1", type: "sql", size: "M" };
+  const enter = { from: "client1", to: "api1" };
+  const toCache = { from: "api1", to: "cache1", carries: "reads" };
+  const writes = { from: "api1", to: "sql1", carries: "writes" };
+
+  it("a cache with nothing behind it: the connection to add", async () => {
+    const text = await told([api, cache, db], [enter, toCache, writes]);
+    expect(text).toContain("Add a connection from cache1 to sql1 that carries reads.");
+    expect(text).not.toContain("Remove");
+  });
+  it("also stops the reads that go round the cache", async () => {
+    const both = await told([api, cache, db], [enter, toCache, { from: "api1", to: "sql1" }]);
+    expect(both).toContain("Add a connection from cache1 to sql1 that carries reads. The connection from api1 to sql1 must carry writes only.");
+    const apart = await told([api, cache, db], [enter, toCache, writes, { from: "api1", to: "sql1", carries: "reads" }]);
+    expect(apart).toContain("Add a connection from cache1 to sql1 that carries reads. The connection from api1 to sql1 must carry writes only.");
+  });
+  it("a CDN gets the server behind it", async () => {
+    const text = await told([{ id: "cdn1", type: "cdn", size: "S" }, api, db], [{ from: "client1", to: "cdn1", carries: "reads" }, { from: "client1", to: "api1", carries: "writes" }, { from: "api1", to: "sql1" }]);
+    expect(text).toContain("Add a connection from cdn1 to api1 that carries reads.");
+  });
+  it("no obvious place: says what is needed without naming one", async () => {
+    const text = await told([api, cache], [enter, toCache]);
+    expect(text).toContain("cache1 needs a connection that carries reads to the part whose answers it keeps.");
+  });
+  it("a connection out of a database is named by its ends, not by an id the model never saw", async () => {
+    const text = await told([api, db, { id: "search1", type: "search", size: "S" }], [enter, { from: "api1", to: "sql1" }, { from: "sql1", to: "search1" }]);
+    expect(text).toContain("Remove the connection from sql1 to search1: sql1 stores data and calls nothing. If search1 needs data, connect api1 to it.");
+  });
+  it("parts no traffic reaches are named", async () => {
+    const text = await told([api, db, { id: "worker1", type: "worker", size: "S" }], [enter, { from: "api1", to: "sql1" }]);
+    expect(text).toContain("Nothing reaches worker1: connect a part that gets traffic to it, or leave it out.");
+  });
+  it("a draft that loads gets none of these", async () => {
+    const { ask, seen } = fake(submit(small), submit(fixed));
+    await draftDesign(ask, "a shop", wanted);
+    expect(String(seen[1]!.messages.at(-1)!.content)).not.toMatch(/Add a connection|Remove the connection|Nothing reaches/);
+  });
+});

@@ -11,6 +11,7 @@ import { budgetLines } from "./budget";
 import { buildDraft } from "./build";
 import { checkDraft, type CheckResult, type Wanted } from "./checks";
 import { shrink } from "./shrink";
+import { wiringLines } from "./wiring";
 
 const MAX_CALLS = 4; // one draft and 3 repairs, as one tutor question (D34d)
 
@@ -113,6 +114,7 @@ function onlyFix(node: ModelNode, res: NodeResult): string[] {
 /** D38(d): every failing sentence, plus the busiest part when requests fail or a backlog grows. */
 function feedback(problems: string[], drafted: Drafted | null, wanted: Wanted): string {
   const lines = ["These checks failed:", ...problems.map((p) => `- ${p}`)];
+  if (drafted?.checks[0]!.state === "fail") lines.push(...wiringLines(modelAt(drafted.doc.model, wanted.users)));
   const strained = drafted?.checks.some((c) => (c.name === "works" || c.name === "keepsUp") && c.state === "fail");
   if (drafted && strained) {
     const model = modelAt(drafted.doc.model, wanted.users);
