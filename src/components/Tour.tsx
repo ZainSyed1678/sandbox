@@ -98,7 +98,7 @@ function TourPage() {
       {/* The editor is a picture here: inert, so nothing in it takes focus. Pressing it pauses, like a video. */}
       <div ref={frame} className="relative overflow-hidden" onClick={() => player.current?.toggle()}>
         <div ref={stage} inert className="absolute inset-y-0 left-0 w-full min-w-[1280px]">
-          <div className="grid h-full grid-rows-[60px_minmax(0,1fr)]">
+          <div className="grid h-full grid-rows-[minmax(60px,auto)_minmax(0,1fr)]">
             <TopBar />
             <div className="grid min-h-0 grid-cols-[180px_1fr_360px]">
               <Palette onAdd={() => {}} />

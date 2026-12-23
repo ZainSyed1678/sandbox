@@ -194,7 +194,7 @@ export function Editor() {
   const [canvasApi, setCanvasApi] = useState<((type: NodeType | "note") => void) | null>(null);
   return (
     <ReactFlowProvider>
-      <div className="grid h-screen grid-rows-[60px_1fr]">
+      <div className="grid h-screen grid-rows-[minmax(60px,auto)_minmax(0,1fr)]">
         <TopBar />
         <main className="grid min-h-0 grid-cols-[180px_1fr_360px]">
           <Palette onAdd={(type) => canvasApi?.(type)} />

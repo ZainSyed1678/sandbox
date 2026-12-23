@@ -204,8 +204,8 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
   const wantedPan = (): number => {
     const room = stage.offsetWidth - frame.clientWidth;
     if (room <= 0) return 0;
-    if (at.y < 60) return clamp(at.x - frame.clientWidth / 2, 0, room);
     const b = boxOf(pad())!;
+    if (at.y < b.y) return clamp(at.x - frame.clientWidth / 2, 0, room); // in the top bar
     if (at.x < b.x) return 0;
     if (at.x > b.x + b.w) return room;
     return clamp(b.x + b.w / 2 - frame.clientWidth / 2, 0, room);
@@ -235,7 +235,7 @@ export function createPlayer(parts: PlayerParts, shots: Shot[], events: PlayerEv
     if (!b) return null;
     for (const el of [palette(), panel()]) {
       const s = boxOf(el)!;
-      if (b.x < s.x || b.x >= s.x + s.w || b.y < 60) continue;
+      if (b.x < s.x || b.x >= s.x + s.w || b.y < boxOf(pad())!.y) continue; // the last: in the top bar
       const below = b.y + b.h + 24 - (s.y + s.h);
       const above = b.y - 24 - s.y;
       const by = below > 0 ? below : above < 0 ? above : 0;

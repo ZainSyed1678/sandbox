@@ -1281,3 +1281,12 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - 1,000 tests, both typechecks and the build pass.
 - The site's address is now https://sandbox.sysdesign.workers.dev (the `workers.dev` name changed, so the old address is gone). The home page, `/learn/` and `/tour/` answer 200. `SESSION_SECRET` is stored too: the live `/api/session` refuses a made-up bot-check token (403 `BOT_CHECK_FAILED`), as it should.
 - Left: a commit and push (the live build is older and has no site key), then a check of the tutor and Draft a design on the live site.
+
+## Going live, step 2: live checks and the top bar
+- Pushed; the new build is on https://sandbox.sysdesign.workers.dev. The tutor answered the user's question there (Read-heavy, 12,000 users: all succeed, 38 ms, $965, matching the engine).
+- Found: below about 1,385px the top bar's buttons ran under the headline results. The buttons now wrap to a second row (`TopBar.tsx`, `Editor.tsx`), in the tour too (`Tour.tsx`); `player.ts` compares with the pad's top edge, not a fixed 60px.
+- Checked locally in the browser: no overlap at 1024, 1280 and 1366; still one row at 1440; the tour's first 20 seconds at 1280. 1,000 tests, both typechecks and the build pass.
+- Draft a design works on the live site: the user's "mp3 to mp4 converter" for 1,000 users passed the checks on its first call (client, api1 S, cache1 S, sql1 S).
+- CPU on the live Worker (free limit 10 ms a request): 4 ms for that AI call, 5 ms for a refused bot check. One sample of each; long chats not measured.
+- Found, not fixed: that draft passes every check but doesn't suit the job. A converter needs file storage and a queue with workers; the checks test capacity, failures and cost, not whether the parts fit the description.
+- Left: the rights to the tour character and the stone sound.

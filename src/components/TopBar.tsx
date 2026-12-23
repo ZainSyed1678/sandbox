@@ -21,7 +21,7 @@ const setUsers = (totalUsers: number) => designStore.getState().setUsers(totalUs
 
 const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-2 text-[13px] font-semibold text-ink hover:border-ink";
 
-/** Scenario bar: users (log slider from 100 to 10 million, plus an exact box), the design file actions, and the three headline results. */
+/** Scenario bar: users (log slider from 100 to 10 million, plus an exact box), the design file actions, and the three headline results. Below about 1,400px the actions wrap to a second row. */
 export function TopBar() {
   const users = useDesign((s) => s.settings.totalUsers);
   const readOnly = useDesign((s) => s.readOnly);
@@ -38,7 +38,7 @@ export function TopBar() {
 
   return (
     <header className="title-block flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
-      <div className="flex min-w-0 flex-1 items-center gap-3 px-5">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-1.5">
         <div className="whitespace-nowrap">
           <h1 className="text-[16px] font-bold leading-5">System Design Sandbox</h1>
           <p className="flex gap-3 text-[13px] font-semibold leading-5 text-pen">
