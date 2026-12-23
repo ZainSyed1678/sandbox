@@ -1,5 +1,6 @@
 import { sqlCost } from "./cost";
-import { is, REGISTRY } from "./registry";
+import { figures, figuresOf, type Assumptions } from "./figures";
+import { is } from "./registry";
 import type { ModelNode, Potential, Recommendation, Size } from "./types";
 
 const SIZES: Size[] = ["S", "M", "L"];
@@ -29,20 +30,21 @@ export function replicasNeeded(reads: number, writes: number, replicationCost: n
 export function sqlRecommendation(
   reads: number,
   writes: number,
-  { size, readReplicas, replicationCost }: { size: Size; readReplicas: number; replicationCost: number },
+  { size, readReplicas, replicationCost, assumptions }: { size: Size; readReplicas: number; replicationCost: number; assumptions?: Assumptions | undefined },
   target: number,
 ): Recommendation | null {
-  const room = (s: Size) => target * REGISTRY.sql.capacityPerInstance[s];
+  const capacity = (s: Size) => figures("sql", s, assumptions).capacity;
+  const room = (s: Size) => target * capacity(s);
   const meets = (s: Size, r: number) =>
     r === 0 ? reads + writes <= room(s) : writes <= room(s) && reads / r + writes * replicationCost <= room(s);
   if (meets(size, readReplicas)) return null;
 
   let best: { size: Size; replicas: number } | null = null;
   for (const s of SIZES) {
-    const replicas = reads + writes <= room(s) ? 0 : writes <= room(s) ? replicasNeeded(reads, writes, replicationCost, REGISTRY.sql.capacityPerInstance[s], target) : null;
+    const replicas = reads + writes <= room(s) ? 0 : writes <= room(s) ? replicasNeeded(reads, writes, replicationCost, capacity(s), target) : null;
     if (replicas === null) continue;
-    const cost = sqlCost(s, replicas);
-    const bestCost = best && sqlCost(best.size, best.replicas);
+    const cost = sqlCost(s, replicas, assumptions);
+    const bestCost = best && sqlCost(best.size, best.replicas, assumptions);
     if (!best || cost < bestCost! || (cost === bestCost && replicas < best.replicas)) best = { size: s, replicas };
   }
 
@@ -51,7 +53,7 @@ export function sqlRecommendation(
     kind: "sql",
     size: { current: size, needed: needed.size },
     replicas: { current: readReplicas, needed: needed.replicas },
-    monthlyCostDeltaUsd: best ? sqlCost(best.size, best.replicas) - sqlCost(size, readReplicas) : null,
+    monthlyCostDeltaUsd: best ? sqlCost(best.size, best.replicas, assumptions) - sqlCost(size, readReplicas, assumptions) : null,
   };
 }
 
@@ -62,9 +64,9 @@ export function recommendationFor(node: ModelNode, potential: Potential, target 
   if (is(node, "source") || is(node, "resolver")) return null;
   if (is(node, "sqlStore")) return sqlRecommendation(reads, writes, node.params, target);
   const current = node.params.instances;
-  const { capacityPerInstance, monthlyCostPerInstance } = REGISTRY[node.type];
-  const needed = instancesNeeded(reads + writes, capacityPerInstance[node.params.size], target);
+  const { capacity, monthlyUsd } = figuresOf(node);
+  const needed = instancesNeeded(reads + writes, capacity, target);
   if (needed === current) return null;
-  const monthlyCostDeltaUsd = (needed - current) * monthlyCostPerInstance[node.params.size]; // D20e
+  const monthlyCostDeltaUsd = (needed - current) * monthlyUsd; // D20e
   return { kind: "instances", current, needed, scaleDown: needed < current, monthlyCostDeltaUsd };
 }

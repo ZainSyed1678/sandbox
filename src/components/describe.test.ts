@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { analyze } from "../engine/analyze";
+import type { SizedNode } from "../engine/figures";
 import type { AnalysisResult, Edge, Model, ModelNode, Size } from "../engine/types";
-import { afterFixes, delta, downTime, droppedText, fixGroups, headline, latencyText, levelOf, lost, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
+import { afterFixes, assumptionSum, changedText, delta, downTime, droppedText, fixGroups, headline, latencyText, levelOf, lost, ms, num, pct, share, spofLines, usd, verdict, workedLines } from "./describe";
 
 // Every client here sends 6 requests per user per minute, 80% reads: users ÷ 10 req/s.
 const client: ModelNode = { id: "client1", type: "client", params: { userShare: 1, requestsPerUserPerMin: 6, readRatio: 0.8 } };
@@ -255,5 +256,31 @@ describe("the results graphs", () => {
   it("has nothing to apply when no fix is recommended", () => {
     const { model, r } = threeTier(6000);
     expect(afterFixes(model, { ...r, nodes: Object.fromEntries(Object.entries(r.nodes).map(([id, n]) => { const { recommendation: _, ...rest } = n; return [id, rest]; })) })).toBeNull();
+  });
+});
+
+describe("assumptions (D40b)", () => {
+  const own = (node: ModelNode, assumptions: object) => ({ ...node, params: { ...node.params, assumptions } }) as ModelNode;
+
+  const sum = (node: ModelNode) => assumptionSum(node as SizedNode);
+
+  it("shows the capacity as a sum", () => {
+    expect(sum(api("api1"))).toBe("2 cores × 1,000 ÷ 4 ms = 500 a second");
+    expect(sum(api("api1", 3, "S"))).toBe("1 core × 1,000 ÷ 4 ms = 250 a second"); // each instance
+    expect(sum(own(api("api1"), { workMs: 0.3 }))).toBe("2 cores × 1,000 ÷ 0.3 ms = 6,667 a second");
+    expect(sum({ id: "cdn1", type: "cdn", params: { instances: 1, size: "L", hitRate: 0.9 } })).toBe("4 × 50,000 = 200,000 a second");
+  });
+
+  it("says what was changed, and from what", () => {
+    expect(changedText(api("api1"))).toBeNull();
+    expect(changedText(own(api("api1"), { workMs: 8, pricePerUnit: 80 }))).toBe("work per request 8 ms (default 4 ms), price per core $80 (default $50)");
+    expect(changedText(own({ id: "queue1", type: "queue", params: { instances: 1, size: "M" } }, { limitPerUnit: 300 }))).toBe("limit per unit 300 a second (default 5,000 a second)");
+  });
+
+  it("the worked line under a card uses the changed capacity: 600 ÷ 250 = 240%", () => {
+    const { model, r } = run(6000, [client, own(api("api1"), { workMs: 8 }), sql("M")], [edge("client1", "api1"), edge("api1", "db1")]);
+    expect(workedLines(model, r, "api1")[0]).toBe("600 ÷ 250 = 240%");
+    const slowDb = run(6000, [client, api("api1", 2), own(sql("M", 1), { workMs: 4 })], [edge("client1", "api1"), edge("api1", "db1")]);
+    expect(workedLines(slowDb.model, slowDb.r, "db1")[0]).toBe("primary 120 ÷ 500 = 24%");
   });
 });

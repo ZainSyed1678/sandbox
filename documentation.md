@@ -1290,3 +1290,23 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - CPU on the live Worker (free limit 10 ms a request): 4 ms for that AI call, 5 ms for a refused bot check. One sample of each; long chats not measured.
 - Found, not fixed: that draft passes every check but doesn't suit the job. A converter needs file storage and a queue with workers; the checks test capacity, failures and cost, not whether the parts fit the description.
 - Left: the rights to the tour character and the stone sound.
+
+## Phase 14 planned: D40 written (Proposed)
+- User decision (2026-12-23): add search, external services, pub/sub, a rate limiter and SQL sharding before M35, with figures calculated from visible, editable assumptions instead of a fixed table.
+- D40 holds the rules, golden numbers, sources and limits; the roadmap has M51–M57.
+- Checked with a throwaway test (deleted): the proposed inputs reproduce today's capacity, latency and price for all 10 parts and 3 sizes exactly. The examples today's engine can run agree with it; the rest are by hand only.
+- Three rules weren't in the interview and need the user's review: marked (new) in D40.
+- Nothing built yet.
+
+## M51: calculated figures (D40b)
+- User accepted D40, with its three (new) rules, and asked for M51 (2026-12-23).
+- `src/engine/figures.ts`: capacity, latency and price from cores and work per request, or from a provider's limit. It replaces the fixed `REGISTRY` table; the inputs are `ASSUMPTIONS` in `registry.ts`. Analysis, cost, recommendations, the worked sums, the tutor's facts and the draft prompt all use it.
+- `params.assumptions` on a node holds only changed values; checked in `schema.ts`; saved, exported and shared with the design.
+- Panel: a closed **Assumptions** section with the sum, the inputs and Reset; locked in scenarios and read-only designs. A changed part says "edited" on its card.
+- Tutor: told what was changed and the defaults. Draft a design can't set assumptions (tested).
+- Added while building, accepted by the user (2026-12-23): outer limits on the inputs, and refusing another part's input (D40b).
+- Tests first: 28 engine tests and 11 for the store, share links, wording, tutor and drafts, failing before the code except the share link, draft and what-if ones. 1,039 tests, both typechecks and the build pass. Benchmark 68 ms median (limit 100).
+- Unchanged designs: every template, scenario (start and solution) and lesson, at three user counts each, and the AI prompts, compared before and after: byte-identical (throwaway test, deleted).
+- In the browser: api1 at 8 ms shows 240%, 41% succeed, db1 25%, $300, as in D40(j); kept after a reload; Reset; locked in Cut the bill.
+- Real GLM, once each: a question about the changed assumption (right, shown as written) and the blog draft (passed after 2 calls).
+- Not verified: light mode, a screen reader, opening a real share link with changed assumptions in the browser (unit-tested), the live site.

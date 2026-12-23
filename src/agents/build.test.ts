@@ -138,3 +138,11 @@ describe("layout (D38b)", () => {
     });
   });
 });
+
+describe("assumptions (D40h)", () => {
+  it("the AI can't set them, at the top level or inside params", () => {
+    const api = { id: "api1", type: "api", size: "M", assumptions: { pricePerUnit: 0 }, workMs: 0.1, params: { assumptions: { pricePerUnit: 0 } } };
+    const node = built({ ...small, nodes: [client, api, small.nodes[2]] }).model.nodes.find((n) => n.id === "api1")!;
+    expect(node.params).toEqual({ instances: 1, size: "M" });
+  });
+});

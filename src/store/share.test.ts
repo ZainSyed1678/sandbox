@@ -70,3 +70,15 @@ describe("D27b: damaged or hostile links list their problem", () => {
     expect(codes(await decodeShare(bomb))).toEqual(["TOO_LARGE"]);
   });
 });
+
+describe("changed assumptions (D40b)", () => {
+  it("travel with a share link", async () => {
+    const api = { id: "api1", type: "api", params: { instances: 1, size: "M", assumptions: { workMs: 8 } } };
+    const parsed = parseDocument(JSON.stringify({ version: 1, model: { settings: { totalUsers: 1, hopMs: 1, fastFailMs: 1 }, nodes: [api], edges: [] }, layout: {} }));
+    if (!parsed.ok) throw new Error("document did not parse");
+    const encoded = await encodeShare(parsed.doc);
+    if (!encoded.ok) throw new Error("not encoded");
+    const decoded = await decodeShare(encoded.payload);
+    expect(decoded.ok && decoded.doc.model.nodes).toEqual([api]);
+  });
+});

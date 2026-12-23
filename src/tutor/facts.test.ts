@@ -290,3 +290,28 @@ describe("naming the fix in an exercise (M34)", () => {
     expect(namesAFix("Try adding a second API server.")).toEqual(["adding a second API server"]);
   });
 });
+
+describe("changed assumptions (D40h)", () => {
+  const changed = () => {
+    const m = template("monolith");
+    return at({ ...m, nodes: m.nodes.map((n) => (n.id === "api1" ? ({ ...n, params: { ...n.params, assumptions: { workMs: 8, pricePerUnit: 80 } } } as typeof n) : n)) });
+  };
+
+  it("are listed with their defaults, and the capacity follows them", () => {
+    const s = changed();
+    const { text, figures } = contextFor(s);
+    expect(text).toContain("The student changed api1's assumptions: work per request 8 ms (default 4 ms), price per core $80 (default $50).");
+    expect(text).toMatch(/api1 .*load 240% of capacity, OVERLOADED.*can handle 250/);
+    expect(text).toContain("$360 a month");
+    expect(checkAnswer("api1 spends 8 ms on each request instead of 4 ms, so it can handle only 250 a second.", figures, s.model.nodes, "")).toEqual([]);
+    expect(checkAnswer("api1 spends 9 ms on each request.", figures, s.model.nodes, "")).not.toEqual([]);
+  });
+
+  it("aren't mentioned when nothing was changed", () => {
+    expect(contextFor(at(template("monolith"))).text).not.toContain("assumptions");
+  });
+
+  it("stay in force in a what-if: 2 × 250 for 600 requests is 120%", () => {
+    expect(rows(test(changed(), { instances: [{ id: "api1", count: 2 }] }))["api1 load"]).toEqual(["240%", "120%"]);
+  });
+});

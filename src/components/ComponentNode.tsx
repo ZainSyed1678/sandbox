@@ -5,7 +5,7 @@ import { createContext, useContext } from "react";
 import type { ModelNode } from "../engine/types";
 import { useAnalysis } from "../store/useDesign";
 import { CATALOG, configLine } from "./catalog";
-import { levelOf, num, pct, total, workedLines, type Level } from "./describe";
+import { changedText, levelOf, num, pct, total, workedLines, type Level } from "./describe";
 import { LoadBar, toneOf, Txt } from "./Figures";
 import { ComponentIcon } from "./icons";
 
@@ -43,6 +43,7 @@ export function ComponentNode({ data, selected }: NodeProps<CardNode>) {
   }
   const showBar = r && res && !isClient && node.type !== "dns";
   const lines = r && res ? workedLines(model, r, node.id) : [];
+  const changed = changedText(node);
   const type = level === "down" ? "down" : node.type;
   const layer = "card-face absolute inset-0 rounded-sheet border";
 
@@ -63,9 +64,13 @@ export function ComponentNode({ data, selected }: NodeProps<CardNode>) {
           <ComponentIcon type={node.type} down={level === "down"} />
           <span className="name text-[16px] font-bold leading-5">{node.id}</span>
         </div>
-        <p className="mt-1 text-[12px] leading-4 text-pencil">
-          {info.label}
-          {"hitRate" in node.params && ` · ${Math.round(node.params.hitRate * 100)}% hits`}
+        <p className="mt-1 flex justify-between gap-1 whitespace-nowrap text-[12px] leading-4 text-pencil">
+          <span className="truncate">
+            {info.label}
+            {"hitRate" in node.params && ` · ${Math.round(node.params.hitRate * 100)}% hits`}
+          </span>
+          {/* D40b: its figures aren't the defaults, in shared designs too. */}
+          {changed && <span className="font-semibold text-ink" title={`Assumptions changed: ${changed}`}>edited</span>}
         </p>
         <p className="truncate font-figures text-[12px] leading-4" title={configLine(node)}>{configLine(node)}</p>
         {row && (

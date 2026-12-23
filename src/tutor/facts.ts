@@ -2,9 +2,9 @@
 // Everything is a short sentence built here, because the model misreads raw engine results (D34g).
 import { z } from "zod";
 import { CATALOG, configLine } from "../components/catalog";
-import { afterFixes, capacityOf, fixGroups, latencyText, lost, num, pct, share, total, usd } from "../components/describe";
+import { afterFixes, capacityOf, changedText, fixGroups, latencyText, lost, num, pct, share, total, usd } from "../components/describe";
 import { analyze } from "../engine/analyze";
-import { REGISTRY } from "../engine/registry";
+import { figuresOf } from "../engine/figures";
 import type { AnalysisResult, Model, ModelNode, NodeResult, Result } from "../engine/types";
 import { review } from "../review/review";
 import { figuresIn, type Figure } from "./check";
@@ -139,7 +139,7 @@ const handles = (node: ModelNode, res: NodeResult) => {
 export function nodeLine(node: ModelNode, res: NodeResult): Line {
   if (node.type === "sql" && res.status !== "down") {
     const load = res.pools?.replicas ? `primary load ${pct(res.pools.primary.offeredLoad)}, read replicas load ${pct(res.pools.replicas.offeredLoad)}` : `load ${pct(res.offeredLoad)} of capacity`;
-    return [`- ${node.id} (${CATALOG.sql.label}, ${configLine(node)}): ${load}${(res.offeredLoad ?? 0) > 1 ? ", OVERLOADED" : ""}. Gets ${num(total(res.offered))} requests a second. Each copy can handle ${num(REGISTRY.sql.capacityPerInstance[node.params.size])}.`, [node.id]];
+    return [`- ${node.id} (${CATALOG.sql.label}, ${configLine(node)}): ${load}${(res.offeredLoad ?? 0) > 1 ? ", OVERLOADED" : ""}. Gets ${num(total(res.offered))} requests a second. Each copy can handle ${num(figuresOf(node).capacity)}.`, [node.id]];
   }
   const cap = node.type === "sql" ? null : capacityOf(node);
   const load = loadText(node, res);
@@ -177,6 +177,10 @@ export function contextFor({ model, result, goals }: Situation): Told {
     [`Average latency: ${latencyText(r.overall)}. Cost: ${usd(r.cost.monthlyUsd)} a month (example prices, not a real cloud's).`],
     ...parts.filter((n) => n.type === "client").map((n): Line => [`- ${n.id} (Client): ${configLine(n)}.`]),
     ...parts.filter((n) => n.type !== "client").map((n) => nodeLine(n, r.nodes[n.id]!)),
+    ...parts.flatMap((n): Line[] => {
+      const changed = changedText(n);
+      return changed ? [[`The student changed ${n.id}'s assumptions: ${changed}.`, [n.id]]] : [];
+    }),
     [`Single points of failure: ${spofs(r)}.`],
     ...some(r.warnings).map((w): Line => [`Warning: ${w.message}`, w.nodeIds]),
     ...some(review(model)).map((f): Line => [`Review: ${f.title} (${f.nodeIds.join(", ")}).${goals ? "" : ` ${f.why}`}`, f.nodeIds]),

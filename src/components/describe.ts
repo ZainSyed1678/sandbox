@@ -1,6 +1,6 @@
 // Results as a student reads them: formatted figures, worked lines and plain sentences.
 // Pure functions over the engine's Result; the engine never rounds, so all rounding happens here.
-import { REGISTRY } from "../engine/registry";
+import { assumptionsFor, changedAssumptions, figuresOf, isSized, UNITS, type AssumptionKey, type SizedNode } from "../engine/figures";
 import { analyze } from "../engine/analyze";
 import type { AnalysisResult, Flow, Model, ModelNode, NodeResult, Outcome } from "../engine/types";
 import { CATALOG } from "./catalog";
@@ -38,8 +38,53 @@ export function levelOf(res: NodeResult): Level {
 /** Requests/sec the node can take (a SQL node: its primary). null: clients and DNS have no limit. */
 export function capacityOf(node: ModelNode): number | null {
   if (node.type === "client" || node.type === "dns") return null;
-  if (node.type === "sql") return REGISTRY.sql.capacityPerInstance[node.params.size];
-  return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
+  if (node.type === "sql") return figuresOf(node).capacity;
+  return node.params.instances * figuresOf(node).capacity;
+}
+
+// ---- assumptions (D40b) ----
+/** An input as typed: 0.04, 5,000. Not rounded like a result. */
+const exact = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 6 });
+const onMachine = (node: SizedNode) => assumptionsFor(node.type).workMs !== undefined;
+
+/** Name, explanation and format of one input, for the panel and the tutor. */
+export function assumptionLabel(node: SizedNode, key: AssumptionKey): { label: string; hint: string; show: (x: number) => string } {
+  switch (key) {
+    case "workMs":
+      return { label: "Work per request", hint: "Milliseconds a core is busy", show: (x) => `${exact(x)} ms` };
+    case "waitMs":
+      return { label: "Waiting per request", hint: "Milliseconds; keeps no core busy", show: (x) => `${exact(x)} ms` };
+    case "limitPerUnit":
+      return { label: "Limit per unit", hint: "Requests a second the provider allows", show: (x) => `${exact(x)} a second` };
+    case "latencyMs":
+      return { label: "Time per request", hint: "Milliseconds", show: (x) => `${exact(x)} ms` };
+    case "pricePerUnit":
+      return { label: `Price per ${onMachine(node) ? "core" : "unit"}`, hint: "Dollars a month", show: (x) => `$${exact(x)}` };
+  }
+}
+
+/** Where one instance's capacity comes from: "2 cores × 1,000 ÷ 4 ms = 500 a second". */
+export function assumptionSum(node: SizedNode): string {
+  const a = assumptionsFor(node.type, node.params.assumptions);
+  const units = UNITS[node.params.size];
+  const { capacity } = figuresOf(node);
+  const result = `${capacity < 10 ? capacity.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : num(capacity)} a second`;
+  if (a.workMs === undefined) return `${units} × ${exact(a.limitPerUnit!)} = ${result}`;
+  return `${units} ${units === 1 ? "core" : "cores"} × 1,000 ÷ ${exact(a.workMs)} ms = ${result}`;
+}
+
+/** What the student changed, with the defaults; null when nothing is changed. */
+export function changedText(node: ModelNode): string | null {
+  const keys = changedAssumptions(node);
+  if (!isSized(node) || keys.length === 0) return null;
+  const now = assumptionsFor(node.type, node.params.assumptions);
+  const usual = assumptionsFor(node.type);
+  return keys
+    .map((k) => {
+      const { label, show } = assumptionLabel(node, k);
+      return `${label[0]!.toLowerCase()}${label.slice(1)} ${show(now[k]!)} (default ${show(usual[k]!)})`;
+    })
+    .join(", ");
 }
 
 function usersOf(model: Model, clientId: string): number {
@@ -98,7 +143,7 @@ export function workedLines(model: Model, r: AnalysisResult, id: string): string
   const lead = promoted(node) ? ["primary down: a replica took over"] : [];
   if (node.type === "sql" && res.pools?.replicas) {
     const { primary, replicas } = res.pools;
-    const cap = REGISTRY.sql.capacityPerInstance[node.params.size];
+    const cap = figuresOf(node).capacity;
     return [
       ...lead,
       primary.status === "down" ? "primary: down, writes fail" : `primary ${num(total(primary.offered))} ÷ ${num(cap)} = ${pct(primary.offeredLoad)}`,

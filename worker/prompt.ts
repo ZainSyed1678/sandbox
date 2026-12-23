@@ -1,6 +1,7 @@
 // D34b–c: the model, the system prompts and the tools. The browser can't send or change any of them.
 // The browser runs the tools (src/tutor/facts.ts, src/agents/); the Worker only describes them to the model.
-import { REGISTRY } from "../src/engine/registry";
+import { figures, type SizedType } from "../src/engine/figures";
+import { ASSUMPTIONS } from "../src/engine/registry";
 
 /** Hosted models get retired: change it here. */
 export const MODEL = "@cf/zai-org/glm-4.7-flash";
@@ -28,11 +29,11 @@ export type Mode = keyof typeof STYLE | "draft";
 
 const n = (x: number) => x.toLocaleString("en-US");
 const SIZES = ["S", "M", "L"] as const;
-const PARTS = Object.entries(REGISTRY)
-  .map(([type, r]) => `- ${type}: ${SIZES.map((z) => `${z} ${n(r.capacityPerInstance[z])}`).join(", ")} requests a second; ${SIZES.map((z) => `${z} $${n(r.monthlyCostPerInstance[z])}`).join(", ")} a month`)
+const PARTS = (Object.keys(ASSUMPTIONS) as SizedType[])
+  .map((type) => `- ${type}: ${SIZES.map((z) => `${z} ${n(figures(type, z).capacity)}`).join(", ")} requests a second; ${SIZES.map((z) => `${z} $${n(figures(type, z).monthlyUsd)}`).join(", ")} a month`)
   .join("\n");
 
-/** D38(b): the design generator. Capacities and prices come from the engine's registry, so they match the checks. */
+/** D38(b): the design generator. Capacities and prices come from the engine's figures, so they match the checks. */
 const DRAFT = `You design architectures for System Design Sandbox. An engine calculates each design's load, failures and cost, and code checks it. Answer only by calling submit_design with the whole design.
 
 Traffic: one client, client1, is all the users. It sends users ÷ 10 requests a second, 80% reads and 20% writes. A part that gets more than its capacity drops the rest.
@@ -96,7 +97,7 @@ const SUBMIT = {
             type: "object",
             properties: {
               id: { type: "string", description: "Short and unique, such as api1. The client is client1." },
-              type: { type: "string", enum: ["client", "dns", ...Object.keys(REGISTRY)] },
+              type: { type: "string", enum: ["client", "dns", ...Object.keys(ASSUMPTIONS)] },
               size: { type: "string", enum: SIZES },
               instances: { type: "integer", minimum: 1 },
               hitRate: { type: "number", minimum: 0, maximum: 1, description: "cache and cdn only." },

@@ -207,6 +207,8 @@ User decision, 2026-12-15: the agents and the fine-tuned models come first. Mile
 2. **M35–M36** fine-tuned explainer: dataset, then training and comparison (Phase 9).
 3. **M46–M47** fine-tuned design assistant, with two jobs until M38's notes exist (Phase 13).
 
+**M51–M57 come before M35** (user, 2026-12-23): see Phase 14 below.
+
 Everything else waits, in its old order, under "Waiting" below: M37, M38–M39, M41, M42–M45, M48–M49.
 
 ## Phase 11: Agents
@@ -214,6 +216,18 @@ Everything else waits, in its old order, under "Waiting" below: M37, M38–M39, 
   - Describe an app; the AI drafts a design; code checks it; a failed check goes back with the engine's reason, up to 3 repairs. The result opens as a preview to accept or reject. If it still fails, the best attempt is shown with what is wrong.
   - Checks: loads through `parseDocument` with no engine errors; at least 99% of requests succeed at the users asked for; no single point of failure if high availability was asked for; within the budget if one was given; not oversized (no component could lose an instance and still pass the other checks).
   - Accept: a passing and a failing test for every check, hand-calculated; on about 30 fixed descriptions, at least 70% pass on the first draft and 90% after repairs.
+
+## Phase 14: New building blocks
+Rules, golden numbers and the user's choices: D40 (accepted 2026-12-23). Before M35; the rest of version 1 stays open alongside.
+
+Every milestone: golden tests first; existing templates, scenarios, lessons and links unchanged; typecheck clean; build passes; benchmark ≤ 100 ms; checked in the browser; tutor and Draft a design support, tried once each on the real model; one commit, live before the next. M52–M56 each add one lesson.
+- **M51:** Built 2026-12-23, waiting for review and commit. Calculated figures (D40b): capacity, latency and price from cores and work per request, and an Assumptions section in the panel, locked in scenarios.
+- **M52:** Search index (D40c).
+- **M53:** External service (D40d).
+- **M54:** Pub/sub topic (D40e).
+- **M55:** Rate limiter, with throttled apart from failed (D40f).
+- **M56:** SQL sharding (D40g).
+- **M57:** The Flash sale challenge, and the full tutor and draft evals on the new parts.
 
 ## Phase 9: Fine-tuned explainer
 One narrow job: turn engine results into a clear explanation of why a design broke. Not a general system design expert. Python code lives in `training/`, separate from the app and its build; weights go on Hugging Face, not in git.

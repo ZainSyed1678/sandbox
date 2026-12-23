@@ -4,12 +4,13 @@ import { nodeCost } from "./cost";
 import { effectiveRatios, fallingBack, rolesOf } from "./effective";
 import { outgoingEdges } from "./order";
 import { clientDemand } from "./demand";
+import { figuresOf } from "./figures";
 import { forwardPass } from "./forward";
 import { potentialPass } from "./potential";
 import { recommendationFor } from "./recommend";
 import { latencyPass } from "./latency";
 import { topoOrder } from "./order";
-import { is, REGISTRY } from "./registry";
+import { is } from "./registry";
 import { validateSchema } from "./schema";
 import { validateStructure } from "./structure";
 import { backlogWarnings, lintWarnings, replicaWarnings } from "./warnings";
@@ -113,7 +114,7 @@ function prepare(model: Model) {
     const entries = entriesFor(node);
     capacity[node.id] = entries.capacity;
     if (entries.sql) sql[node.id] = entries.sql;
-    baseMs[node.id] = is(node, "source") || is(node, "resolver") ? 0 : REGISTRY[node.type].baseLatencyMs; // D7: no DNS wait
+    baseMs[node.id] = is(node, "source") || is(node, "resolver") ? 0 : figuresOf(node).latencyMs; // D7: no DNS wait
     if (is(node, "source")) clients[node.id] = node.params;
   }
   return {
@@ -211,8 +212,8 @@ function withRetries(design: ReturnType<typeof prepare>, capacity: Record<string
 
 function capacityOf(node: ModelNode): number {
   if (is(node, "source") || is(node, "resolver")) return Infinity; // internal only: clients accept all their demand; DNS lookups are cached (D7, D17a)
-  if (is(node, "sqlStore")) return REGISTRY[node.type].capacityPerInstance[node.params.size]; // one instance; replicas handled by sqlAccept (D16)
-  return node.params.instances * REGISTRY[node.type].capacityPerInstance[node.params.size];
+  if (is(node, "sqlStore")) return figuresOf(node).capacity; // one instance; replicas handled by sqlAccept (D16)
+  return node.params.instances * figuresOf(node).capacity;
 }
 
 interface Population {

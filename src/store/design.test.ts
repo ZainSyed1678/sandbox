@@ -249,3 +249,36 @@ describe("D24c: notes", () => {
     expect(s.getState().readOnly).toBe(false);
   });
 });
+
+describe("assumptions (D40b)", () => {
+  const withApi = () => {
+    const s = createDesignStore();
+    s.getState().addNode("api", at);
+    return { s, params: () => s.getState().nodes[0]!.params };
+  };
+
+  it("saves only what differs from the default, and drops the key when nothing does", () => {
+    const { s, params } = withApi();
+    s.getState().setAssumption("api1", "workMs", 8);
+    s.getState().setAssumption("api1", "pricePerUnit", 80);
+    expect(params()).toEqual({ instances: 1, size: "M", assumptions: { workMs: 8, pricePerUnit: 80 } });
+    s.getState().setAssumption("api1", "workMs", 4);
+    expect(params()).toEqual({ instances: 1, size: "M", assumptions: { pricePerUnit: 80 } });
+    s.getState().setAssumption("api1", "pricePerUnit", 50);
+    expect(params()).toEqual({ instances: 1, size: "M" });
+  });
+
+  it("Reset puts every default back", () => {
+    const { s, params } = withApi();
+    s.getState().setAssumption("api1", "workMs", 8);
+    s.getState().resetAssumptions("api1");
+    expect(params()).toEqual({ instances: 1, size: "M" });
+  });
+
+  it("is a design edit: refused while read-only", () => {
+    const { s, params } = withApi();
+    s.getState().setReadOnly(true);
+    s.getState().setAssumption("api1", "workMs", 8);
+    expect(params()).toEqual({ instances: 1, size: "M" });
+  });
+});

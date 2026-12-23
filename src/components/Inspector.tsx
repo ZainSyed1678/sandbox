@@ -2,9 +2,12 @@
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { ScenarioPanel } from "./ScenarioPanel";
+import { assumptionsFor, changedAssumptions, isSized, type AssumptionKey, type SizedNode } from "../engine/figures";
 import type { Carries, ModelNode } from "../engine/types";
 import { designStore, useAnalysis, useDesign } from "../store/useDesign";
+import { useScenario } from "../store/useScenario";
 import { CATALOG } from "./catalog";
+import { assumptionLabel, assumptionSum } from "./describe";
 import { EdgeReport, NodeReport, Overview } from "./Results";
 import { Tutor } from "./Tutor";
 
@@ -33,7 +36,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
  * It keeps its own text while typing ("1" then "12"), and follows the store when the value changes elsewhere.
  */
 export function NumberInput({ value, min, max, step = 1, onChange, className = input, label, ids }: {
-  value: number; min: number; max?: number; step?: number; onChange: (v: number) => void; className?: string; label?: string; ids?: ControlIds;
+  value: number; min: number; max?: number; step?: number | "any"; onChange: (v: number) => void; className?: string; label?: string; ids?: ControlIds;
 }) {
   const [text, setText] = useState(String(value));
   useEffect(() => {
@@ -59,7 +62,7 @@ export function NumberInput({ value, min, max, step = 1, onChange, className = i
 }
 
 function NumberField({ label, hint, value, min, max, step = 1, onChange }: {
-  label: string; hint?: string; value: number; min: number; max?: number; step?: number; onChange: (v: number) => void;
+  label: string; hint?: string; value: number; min: number; max?: number; step?: number | "any"; onChange: (v: number) => void;
 }) {
   return (
     <Field label={label} {...(hint ? { hint } : {})}>
@@ -119,6 +122,38 @@ function NodeFields({ node }: { node: ModelNode }) {
       )}
       {node.type === "dns" && <p className="py-1.5 text-pencil">Nothing to configure: DNS splits by the weights on its edges.</p>}
     </>
+  );
+}
+
+/** D40b: where a part's capacity, time and price come from. Closed until asked for; locked in a scenario, where a $0 price would meet a cost goal. */
+function Assumptions({ node, readOnly }: { node: SizedNode; readOnly: boolean }) {
+  const inScenario = useScenario((s) => s.active !== null);
+  const values = assumptionsFor(node.type, node.params.assumptions);
+  const { setAssumption, resetAssumptions } = designStore.getState();
+  const changed = changedAssumptions(node).length > 0;
+  return (
+    <details className="mt-2 border-t border-rule pt-3">
+      <summary className="cursor-pointer font-semibold">
+        Assumptions{changed && <span className="font-normal text-pencil"> (edited)</span>}
+      </summary>
+      <p className="mt-2 font-figures text-[12px] leading-4">{assumptionSum(node)}</p>
+      <p className="mt-1 text-[12px] leading-4 text-pencil">
+        {node.type === "sql" ? "For each copy" : "For each instance"}. Round estimates, not a provider&apos;s figures.
+        {inScenario && " Locked while you play a scenario."}
+      </p>
+      <fieldset disabled={readOnly || inScenario} className="mt-1">
+        {(Object.keys(values) as AssumptionKey[]).map((key) => {
+          const { label, hint } = assumptionLabel(node, key);
+          const divides = key === "workMs" || key === "limitPerUnit"; // above 0 (D40b)
+          return <NumberField key={key} label={label} hint={hint} value={values[key]!} min={divides ? 1e-6 : 0} max={1e9} step="any" onChange={(v) => setAssumption(node.id, key, v)} />;
+        })}
+        {changed && (
+          <button type="button" onClick={() => resetAssumptions(node.id)} className="mt-1 h-[30px] rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink">
+            Reset to defaults
+          </button>
+        )}
+      </fieldset>
+    </details>
   );
 }
 
@@ -221,6 +256,7 @@ export function Inspector({ withTutor = false }: { withTutor?: boolean }) {
           <fieldset disabled={readOnly} className="border-t border-rule pt-2">
             <NodeFields node={node} />
           </fieldset>
+          {isSized(node) && <Assumptions key={node.id} node={node} readOnly={readOnly} />}
           {node.type !== "client" && <FailureControls node={node} />}
           {r && <NodeReport model={model} r={r} id={node.id} />}
           {!readOnly && (

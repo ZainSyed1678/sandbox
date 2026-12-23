@@ -1989,3 +1989,177 @@ Report: `groq-2026-12-23-run2.md` (13 of the 21 questions left, then the day's q
 
 ### Open questions
 - Whether the live app may send messages from students under 18 to Groq (l): the user's decision, before switching on.
+
+---
+
+## D40 — Calculated figures and five new building blocks
+
+**Status:** Accepted (M51–M57), 2026-12-23. The user's choices from the planning interview are marked **(choice)**. Rules the interview didn't cover are marked **(new)**; the user accepted them with the rest.
+
+### (a) Scope
+- **(choice)** Five additions: search index, external service, pub/sub topic, rate limiter, and sharding as a setting on the SQL database.
+- **(choice)** Before M35, so the fine-tuning dataset knows the new parts. The rest of version 1 (Groq evals, draft quality, character and sound rights) stays open alongside.
+- **(choice)** Every existing template, scenario, lesson, saved design and share link analyses identically. Each milestone has a test for it. All new keys are optional; absent means today's behaviour.
+- Not in this upgrade: WebSockets, serverless, data warehouse, scheduler, vector database, autoscaling.
+- Supersedes: D8's deferral of the rate limiter and search, D15(a)'s deferral of pub/sub, the "needs write sharding, not modelled" result of D10(d) and D21(c), and "the registry is a table of capacities" (D8, D20a).
+
+### (b) Calculated figures (M51)
+Sizes S, M and L have **1, 2 and 4 units**. For parts that run on a machine, a unit is a core.
+
+**Parts with cores:**
+```
+capacity per instance = units × 1000 ÷ workMs
+base latency S (D4)   = workMs + waitMs
+price per instance    = units × pricePerUnit
+```
+| Part | workMs | waitMs | pricePerUnit |
+|---|---|---|---|
+| api | 4 | 1 | 50 |
+| worker | 20 | 30 | 50 |
+| lb | 0.2 | 0.8 | 20 |
+| gateway | 0.4 | 1.6 | 30 |
+| cache | 0.04 | 0.46 | 40 |
+| sql | 2 | 8 | 100 |
+| nosql | 0.5 | 4.5 | 80 |
+| search | 5 | 5 | 80 |
+
+**Rented parts**, where the provider gives a limit, not a machine:
+```
+capacity per instance = units × limitPerUnit
+base latency S        = latencyMs
+price per instance    = units × pricePerUnit
+```
+| Part | limitPerUnit | latencyMs | pricePerUnit |
+|---|---|---|---|
+| queue, topic | 5,000 | 5 | 30 |
+| cdn | 50,000 | 1 | 50 |
+| objectStorage | 20,000 | 20 | 20 |
+
+- The external service and the rate limiter have no size or instances: see (d) and (f). DNS and clients are unchanged.
+- The defaults for existing parts were worked back from today's table, so waitMs is only what is left over. Checked in code: all 10 parts × 3 sizes give exactly today's capacity, latency and price.
+- **Overrides:** a node may have `params.assumptions` with any of its part's inputs. Only changed values are saved. workMs and limitPerUnit must be above 0; the others 0 or more; otherwise `INVALID_FIELD`.
+- **(new, added while building M51; accepted by the user, 2026-12-23)** So that no result can overflow to infinity (D11), "above 0" means at least 0.000001, and no input may be over 1,000,000,000. An input that belongs to the other kind of part (a `limitPerUnit` on an API server) is also `INVALID_FIELD`, not ignored.
+- One lookup gives a node's capacity, latency and price. Analysis, cost, recommendations, the panel's worked sums, the tutor's facts and the draft checks all use it, so an override can't be missed in one of them.
+- **Limits:** one workMs for reads and writes; cores scale perfectly; time spent waiting on another part doesn't use up a core.
+
+**Panel (choice):** a closed **Assumptions** section shows the sum ("2 cores × 1,000 ÷ 4 ms = 500 a second"), the inputs and Reset. A changed part carries a mark on the pad, in shared designs too. **Locked in scenarios (choice)**, so "Cut the bill" can't be passed with a price of $0.
+
+### (c) Search index `search` (M52)
+- Behaviour `store`, like NoSQL: takes reads and writes, spread evenly over its instances; connections out of it ⇒ `EDGE_OUT_OF_STORE`.
+- Defaults (b): 200 / 400 / 800 a second, 10 ms, $80 / $160 / $320.
+- **Limits:** how far the index lags behind the database; the cost of different queries; index size.
+
+### (d) External service `external` (M53)
+- A new behaviour, `external`: a leaf the student doesn't run. Params: `limit` (a second, default 100), `latencyMs` (200), `monthlyUsd` (0).
+- Calls over the limit fail (D2). **(choice)** No price per call: traffic is constant here, so 10 calls a second would be about 26 million a month.
+- **(new)** Its latency is fixed: it doesn't grow with load (no D4 queueing) and is never "unbounded". The limit is a quota, not a server filling up.
+- No sizing recommendation. It is a bottleneck candidate, and always a single-point-of-failure candidate.
+- **(new)** Warning `EXTERNAL_OVER_LIMIT` whenever calls are refused, with how many a second. Needed because behind a queue the user's request already succeeded, so refused calls would otherwise show nowhere.
+- **Review (choice):** over the limit ⇒ suggest a cache if it is mostly reads, a queue if mostly writes. The queue's worker then sets the pace: a worker that does 100 jobs a second never sends more than 100.
+- **Limits:** no retries by the calling server; a slow provider doesn't tie up the server that calls it.
+
+### (e) Pub/sub topic `topic` (M54)
+- A new behaviour, `topic`. Every subscriber gets a copy: each connection out carries `accepted × ratio`, **not** split as a queue does (D15a).
+- **(choice)** The ratio is the share of messages that subscriber wants (default 1). The panel offers 0–100%.
+- Publishing succeeds once the topic accepts it: `s_topic = 1 − d_topic`. Its connections are async, as a queue's are: no latency or failure goes back to the publisher.
+- **(choice)** A dead subscriber keeps its share, which becomes its backlog; the others are unaffected. A queue would give its messages to the living workers (D18c).
+- `QUEUE_BACKLOG` covers a topic's subscribers too. Notice `TOPIC_NO_SUBSCRIBERS` (incomplete). A class that reaches a topic whose subscribers all exclude it ⇒ error `TOPIC_ROUTING_INVALID`.
+- Subscribers may be workers or queues. Other targets follow the queue's existing rules.
+
+### (f) Rate limiter `limiter` (M55)
+- A new behaviour, `limiter`: passes on `min(offered, limit)`, both classes cut equally (D2), along every connection as a gateway does. Params: `limit` (a second, default 1,000), `latencyMs` (1), `monthlyUsd` (20).
+- **Throttled is separate from failed (choice), and neither is a success.** For each client and class:
+```
+s         = success as today (D2), with the limiter's drops counted
+s′        = the same pass at the same loads, with live limiters dropping nothing
+throttled = s′ − s
+failed    = 1 − s′
+```
+  The three always add up to 1. With retries (D30), s and s′ each go through `1 − (1 − s)^(R+1)` first.
+- A **stopped** limiter doesn't throttle: everything through it fails.
+- Goals (D28), draft checks (D38c) and the headline keep using success, so nobody passes by turning everyone away.
+- **(new)** Its latency is fixed and it is never saturated. Otherwise a limiter doing its job would always make latency "unbounded". A throttled request costs `fastFailMs`.
+- **(new)** It isn't a bottleneck candidate: its limit is chosen.
+- **(choice)** The potential pass (D10a) keeps its limit, so parts behind it are sized for the traffic it lets through.
+- **(choice)** Clients with retries retry throttled requests too (D30 unchanged).
+- **What it teaches (choice):** in this engine an overloaded server still completes what it can, so a limiter never raises success. It trades a few more refusals for a quick answer to everyone else.
+- No sizing recommendation; always a single-point-of-failure candidate.
+- **Limits:** one total limit, not one per user; no bursts.
+
+### (g) SQL sharding (M56)
+- `params.shards`: a whole number 1–100; absent ⇒ 1. Each shard has its own primary and R replicas, and data and traffic split evenly.
+- With n shards every D16 pool is n times as large: primary `n × cap`, replicas `n × R × cap`. Replication traffic is unchanged, since each write goes to its own shard's R replicas. Cost: `n × (1 + R) × price`.
+- **Recommendation (choice):** shards only when writes don't fit the largest size. D21 runs first at the current n. If `D_w > τ × n × cap(L)`: size L and the fewest shards for which D21's rule finds replicas that meet τ. Shards are never lowered.
+- **(choice)** "Stop primary" stops every shard's primary.
+- **Limits:** uneven ("hot") shards, one shard failing alone, queries that need several shards, moving data to add a shard.
+
+### (h) AI (every milestone)
+- **Tutor:** facts and `what_if` cover the new parts and `shards`. Facts list changed assumptions, and throttled apart from failed.
+- **Draft a design:** can use the new parts and `shards`. **(choice)** It can't set assumptions, or an external service's or limiter's figures: `buildDraft` drops those keys. The part list still comes from the engine.
+- **Finished (choice)** means: engine rules with golden tests, icon, panel, review findings, tutor and draft support, and one lesson.
+
+### (i) Teaching content (choice)
+| Milestone | Lesson |
+|---|---|
+| M52 | Text search moved off the main database |
+| M53 | A slow payment provider, moved behind a queue |
+| M54 | One order, three subscribers, one of them dead |
+| M55 | The limiter's trade: more refusals, quick answers |
+| M56 | Writes that outgrow the largest database |
+
+M57: the **Flash sale** challenge: a shop with a traffic spike, a payment provider with a fixed limit, and orders that must reach email, stock and analytics. Its designs and goals are worked out by hand at the start of M57.
+
+### (j) Golden checks (hand-calculated; hop 1 ms, fast fail 1 ms)
+"Engine" marks figures also confirmed on today's engine.
+
+**M51, assumptions**
+- Defaults: every part and size as today (engine).
+- Monolith, 6,000 users, api1 workMs 8: capacity 2 × 1000 ÷ 8 = **250**; load 600 ÷ 250 = **240%**; success 250 ÷ 600 = **41.67%**; db1 gets 250 ⇒ **25%**; cost still **$300**.
+- The same at 2,000 users: load 80%; latency 1 + 9 ÷ 0.2 + 1 + 10 ÷ 0.8 = **59.5 ms**, against 1 + 5 ÷ 0.6 + 1 + 12.5 = **22.83 ms** with the defaults (engine for the second).
+- api1 pricePerUnit 80 ⇒ api1 **$160**, total **$360**.
+
+**M52, search**
+- 280 reads and 20 writes a second on 1 × M: 300 ÷ 400 = **75%**; W = 10 ÷ 0.25 = **40 ms**; $160. On 2 × M: **37.5%**, **16 ms**, $320.
+
+**M53, external** (Monolith with api1 at 2 × M; api1 → ext1 carries writes)
+- 3,000 users: 60 calls a second ⇒ **60%**, latency 200 ms.
+- 6,000 users: 120 calls ⇒ **120%**; writes succeed 100 ÷ 120 = **83.33%**, reads 100%, together **96.67%** (engine, with a 100-a-second stand-in). `EXTERNAL_OVER_LIMIT`: 20 a second. Its latency is still 200 ms.
+- Behind a queue with worker1 at 1 × M: users **100%**; worker1 at 120%, backlog 20 a second; ext1 gets 100 ⇒ **100%**, no warning. With worker1 at 2 × M: no backlog; ext1 at 120% and the warning, users still 100%.
+
+**M54, topic** (80 writes a second into topic1; email1 and stock1 at 1 × M, ratio 1; analytics1 at 1 × M, ratio 0.2)
+- email1 **80%**, stock1 **80%**, analytics1 16 a second ⇒ **16%**; publisher 100%.
+- stock1 stopped: its backlog grows **80 a second**; email1 still 80%; publisher 100%.
+- For contrast, a queue feeding email1 and stock1 sends each 40 a second; with stock1 stopped, email1 gets all 80.
+
+**M55, limiter** (Monolith, 6,000 users = 600 a second)
+| | Succeed | Throttled | Failed | api1 | db1 | Latency | Cost |
+|---|---|---|---|---|---|---|---|
+| None (engine) | 83.33% | 0 | 16.67% | 120% | 50% | unbounded | $300 |
+| limiter1 at 450 | 75% | 25% | 0 | 90% | 45% | **54.64 ms** | $320 |
+| limiter1 at 550 | 83.33% | 8.33% | 8.33% | 110% | 50% | unbounded | $320 |
+- Latency at 450: from the limiter on, 1 + 1 + 50 + 1 + 18.18 = 71.18; from the client, 1 + 0.75 × 71.18 + 0.25 × 1 = 54.64.
+- limiter1 stopped ⇒ throttled 0, failed 100%.
+- api1's recommendation at a limit of 450: 450 ÷ (500 × 0.7) ⇒ **2** instances (the same as for 600).
+- At 6,000 users with a limit of 300: 300 ÷ 350 ⇒ **1**, so no recommendation, where 600 would need 2.
+
+**M56, sharding**
+- 2,400 writes a second on one L: **120%**, $400. Two shards: **60%**, $800.
+- 1,600 writes and 400 reads on one L with no replicas: writes are over 0.7 × 2,000 = 1,400 ⇒ L, **2 shards**, 0 replicas (2,000 ≤ 2,800), **+$400**.
+- 1,600 writes and 6,400 reads: 2 shards, replicas ⌈6,400 ÷ (2,800 − 1,600)⌉ = **6** ⇒ 2 × 7 × $400 = **$5,600**.
+
+**Always:** every existing template, scenario and lesson is unchanged; the 200-node benchmark stays at or under 100 ms.
+
+### (k) Where the figures come from (looked up 2026-12-23)
+- **External limit, 100 a second:** Stripe's documented live-mode limit ([docs.stripe.com/rate-limits](https://docs.stripe.com/rate-limits)). The same page gives 25 a second for most single endpoints.
+- **Topic:** AWS allows up to 30,000 messages a second in its largest region ([SNS quotas](https://docs.aws.amazon.com/general/latest/gr/sns.html)); our L is 20,000.
+- **Search, 5 ms of work:** no published figure per core was found. Simple queries measured 3–4 ms ([Arm's test](https://learn.arm.com/learning-paths/servers-and-cloud-computing/elasticsearch-on-azure/benchmarking/)); heavy ones take far longer.
+- **Limiter, 1 ms:** Redis describes its decisions as taking under a millisecond ([Redis docs](https://redis.io/docs/latest/develop/use-cases/rate-limiter/)): a vendor's claim, not a benchmark.
+- **Not sourced:** the external service's 200 ms (Stripe publishes no figure) and every price. They stay round estimates, and the panel says so.
+- Read from search results, not from the full pages: each page is opened and checked when its milestone starts.
+
+### (l) Steps and testing
+- Milestones M51–M57 in the roadmap, in order: tests first, green, typecheck, build, browser check, review, one commit, then live before the next one (choice).
+- **AI (choice):** free tests with a fake model, plus one real tutor question and one real draft per milestone. The full tutor and draft evals run once, at M57 (about 2,000 of the 10,000 free daily neurons).
+
+### Open questions
+- None. The rules marked **(new)** above were accepted by the user, 2026-12-23, including the input limits in (b).

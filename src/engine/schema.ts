@@ -22,30 +22,37 @@ const fallback = z.boolean().optional();
 // D9a/D18a: kill switch on every non-client node; absent ⇒ false. Parameters stay untouched.
 const killed = z.boolean().optional();
 
+// D40b: a node's own values for its part's assumptions; absent ⇒ the default. Another part's input is refused.
+// The outer limits keep every result finite.
+const amount = z.number().min(0).max(1e9);
+const divisor = z.number().min(1e-6).max(1e9);
+const cores = z.strictObject({ workMs: divisor.optional(), waitMs: amount.optional(), pricePerUnit: amount.optional() }).optional();
+const rented = z.strictObject({ limitPerUnit: divisor.optional(), latencyMs: amount.optional(), pricePerUnit: amount.optional() }).optional();
+
 const NODE_SCHEMAS = {
   client: z.object({ id, type: z.literal("client"), params: ClientParamsSchema }),
-  api: z.object({ id, type: z.literal("api"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
-  lb: z.object({ id, type: z.literal("lb"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
-  queue: z.object({ id, type: z.literal("queue"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
-  worker: z.object({ id, type: z.literal("worker"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  api: z.object({ id, type: z.literal("api"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores }) }),
+  lb: z.object({ id, type: z.literal("lb"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores }) }),
+  queue: z.object({ id, type: z.literal("queue"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: rented }) }),
+  worker: z.object({ id, type: z.literal("worker"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores }) }),
   // D7/D17: transparent resolver, nothing to configure.
   dns: z.object({ id, type: z.literal("dns"), killed, params: z.object({}).default({}) }),
   // D5d: evenly sharded, so instances add capacity.
-  nosql: z.object({ id, type: z.literal("nosql"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  nosql: z.object({ id, type: z.literal("nosql"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores }) }),
   // D22b: Phase 1b components take the parameters of their behaviour twin.
-  gateway: z.object({ id, type: z.literal("gateway"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
-  objectStorage: z.object({ id, type: z.literal("objectStorage"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema }) }),
+  gateway: z.object({ id, type: z.literal("gateway"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores }) }),
+  objectStorage: z.object({ id, type: z.literal("objectStorage"), killed, params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: rented }) }),
   cdn: z.object({
     id,
     type: z.literal("cdn"),
     killed,
-    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1), fallback }),
+    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: rented, hitRate: z.number().min(0).max(1), fallback }),
   }),
   cache: z.object({
     id,
     type: z.literal("cache"),
     killed,
-    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, hitRate: z.number().min(0).max(1), fallback }),
+    params: z.object({ instances: z.number().int().min(1), size: SizeSchema, assumptions: cores, hitRate: z.number().min(0).max(1), fallback }),
   }),
   sql: z.object({
     id,
@@ -55,6 +62,7 @@ const NODE_SCHEMAS = {
     // D5c: R = 0 ⇒ primary only. replicationCost: replica work per replicated write (1 = same as the write).
     params: z.object({
       size: SizeSchema,
+      assumptions: cores,
       readReplicas: z.number().int().min(0).default(0),
       replicationCost: z.number().min(0).default(1),
       failover: z.boolean().optional(), // D31a: a killed primary promotes a replica; absent ⇒ false

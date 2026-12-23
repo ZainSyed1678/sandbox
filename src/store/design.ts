@@ -1,4 +1,5 @@
 import { createStore } from "zustand/vanilla";
+import { changedAssumptions, isSized, type AssumptionKey, type Assumptions } from "../engine/figures";
 import type { Carries, Edge, Model, ModelNode, Settings } from "../engine/types";
 
 export type NodeType = ModelNode["type"];
@@ -50,6 +51,14 @@ function withFlag(node: ModelNode, flag: "killed" | "primaryKilled", on: boolean
   return (on ? { ...rest, [flag]: true } : rest) as ModelNode;
 }
 
+/** D40b: the node with only the assumptions that differ from its part's defaults; the key goes when none do. */
+function withAssumptions(node: ModelNode, own: Assumptions): ModelNode {
+  if (!isSized(node)) return node;
+  const { assumptions: _old, ...params } = node.params;
+  const changed = changedAssumptions({ ...node, params: { ...params, assumptions: own } } as ModelNode);
+  return { ...node, params: changed.length ? { ...params, assumptions: Object.fromEntries(changed.map((k) => [k, own[k]])) } : params } as ModelNode;
+}
+
 /** A fresh node of each type: one medium instance, a typical client, a primary-only database. */
 export function defaults(type: NodeType, id: string): ModelNode {
   switch (type) {
@@ -88,6 +97,9 @@ export interface DesignState {
   addNode: (type: NodeType, at: Point) => string | null;
   moveNode: (id: string, to: Point) => void;
   updateNode: (id: string, patch: Record<string, number | string | boolean>) => void;
+  /** D40b: one of a part's assumptions; back at its default, it is no longer saved. */
+  setAssumption: (id: string, key: AssumptionKey, value: number) => void;
+  resetAssumptions: (id: string) => void;
   deleteNode: (id: string) => void;
   /** Returns the new edge id, or null for a self-edge, a duplicate source → target, or read-only. */
   connect: (source: string, target: string) => string | null;
@@ -145,6 +157,9 @@ export const createDesignStore = () =>
     moveNode: (id, to) => edit((s) => ({ positions: { ...s.positions, [id]: to } })),
     updateNode: (id, patch) =>
       edit((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? ({ ...n, params: { ...n.params, ...patch } } as ModelNode) : n)) })),
+    setAssumption: (id, key, value) =>
+      edit((s) => ({ nodes: s.nodes.map((n) => (n.id === id && isSized(n) ? withAssumptions(n, { ...n.params.assumptions, [key]: value }) : n)) })),
+    resetAssumptions: (id) => edit((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? withAssumptions(n, {}) : n)) })),
     deleteNode: (id) =>
       edit((s) => {
         const { [id]: _gone, ...positions } = s.positions;
