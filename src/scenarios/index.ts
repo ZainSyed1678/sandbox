@@ -186,4 +186,70 @@ const backlog: Scenario = {
   ],
 };
 
-export const SCENARIOS: Scenario[] = [firstSteps, scaleMonolith, tooManyReaders, cutTheBill, backlog];
+/** D40m: one request in ten is an order, so 40 orders a second on a normal day and 200 in the sale. */
+const shopper = { ...client, params: { ...client.params, readRatio: 0.9 } };
+const provider = { id: "pay1", type: "external", params: { limit: 100, latencyMs: 200, monthlyUsd: 0 } };
+const services = ["email1", "stock1", "analytics1"];
+const serviceNodes = services.map((id) => ({ id, type: "worker", params: { instances: 1, size: "S" } }));
+const salePositions = { client1: { x: 0, y: 200 }, api1: { x: 260, y: 200 }, db1: { x: 840, y: 0 }, email1: { x: 840, y: 200 }, stock1: { x: 840, y: 400 }, analytics1: { x: 840, y: 600 } };
+
+/** Wider than the other scenarios, so it opens zoomed out. */
+const saleLayout = (more: Record<string, { x: number; y: number }>) => ({ ...layout({ ...salePositions, ...more }), viewport: { x: 24, y: 24, zoom: 0.65 } });
+
+const flashSale: Scenario = {
+  id: "flash-sale",
+  title: "Flash sale",
+  kind: "challenge",
+  brief: "A shop with 4,000 users on a normal day gets 20,000 for a short sale. Its payment provider takes 100 calls a second and won't raise that. Payments and emails may finish after the sale, but none may be refused, and email, stock and analytics each need every order.",
+  start: {
+    version: 1,
+    model: {
+      settings: settings(20000),
+      nodes: [shopper, { id: "api1", type: "api", params: M(2) }, { id: "db1", type: "sql", params: sql("M", 0) }, provider, { id: "queue1", type: "queue", params: M(1) }, ...serviceNodes],
+      edges: [edge("client1", "api1"), edge("api1", "db1"), edge("api1", "pay1", "writes"), edge("api1", "queue1", "writes"), ...services.map((id) => edge("queue1", id))],
+    },
+    layout: saleLayout({ pay1: { x: 570, y: 520 }, queue1: { x: 570, y: 320 } }),
+  },
+  solution: {
+    version: 1,
+    model: {
+      settings: settings(20000),
+      nodes: [
+        shopper,
+        { id: "api1", type: "api", params: M(5) },
+        { id: "cache1", type: "cache", params: { ...M(1), hitRate: 0.8 } },
+        { id: "db1", type: "sql", params: sql("M", 0) },
+        { id: "topic1", type: "topic", params: M(1) },
+        { id: "worker1", type: "worker", params: M(1) },
+        provider,
+        ...serviceNodes,
+      ],
+      edges: [
+        edge("client1", "api1"), edge("api1", "cache1", "reads"), edge("cache1", "db1", "reads"), edge("api1", "db1", "writes"),
+        edge("api1", "topic1", "writes"), ...services.map((id) => edge("topic1", id)), edge("topic1", "worker1"), edge("worker1", "pay1"),
+      ],
+    },
+    layout: saleLayout({ cache1: { x: 560, y: 0 }, topic1: { x: 570, y: 360 }, worker1: { x: 840, y: 800 }, pay1: { x: 1100, y: 800 } }),
+  },
+  steps: [
+    {
+      title: "Survive the sale",
+      instruction: "At 20,000 users at least 99% of requests succeed and pay1 refuses nothing. On a normal day every service gets every order and keeps up. At most $1,100 a month.",
+      goals: [
+        { kind: "success", users: 20000, atLeast: 99 },
+        { kind: "noRefused", users: 20000 },
+        { kind: "delivered", users: 4000, to: ["pay1", ...services] },
+        { kind: "noBacklog", users: 4000 },
+        { kind: "cost", atMost: 1100 },
+      ],
+      hints: [
+        "In the sale api1 gets 2,000 req/s and handles 1,000. db1 handles 1,000 too, and 1,800 of the 2,000 are reads: a cache is cheaper than a bigger database.",
+        "The sale brings 200 orders a second and pay1 takes 100. If api1 doesn't wait for pay1, a worker can call it at a steady pace and finish after the sale. A medium worker does 100 a second.",
+        "queue1 gives each order to only one of email1, stock1 and analytics1. A pub/sub topic gives every subscriber its own copy.",
+        "One way: api1 with 5 instances; cache1 for reads; topic1 instead of queue1, feeding email1, stock1, analytics1 and a new medium worker1; worker1 calls pay1, and api1 no longer does.",
+      ],
+    },
+  ],
+};
+
+export const SCENARIOS: Scenario[] = [firstSteps, scaleMonolith, tooManyReaders, cutTheBill, backlog, flashSale];

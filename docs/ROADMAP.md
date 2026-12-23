@@ -222,12 +222,13 @@ Rules, golden numbers and the user's choices: D40 (accepted 2026-12-23). Before 
 
 Every milestone: golden tests first; existing templates, scenarios, lessons and links unchanged; typecheck clean; build passes; benchmark ≤ 100 ms; checked in the browser; tutor and Draft a design support, tried once each on the real model; one commit, live before the next. M52–M56 each add one lesson.
 - **M51:** Done 2026-12-23 (`a7099b2`). Calculated figures (D40b): capacity, latency and price from cores and work per request, and an Assumptions section in the panel, locked in scenarios.
-- **M52:** Built 2026-12-23, previewed and approved by the user, waiting for commit. Search index (D40c).
-- **M53:** Built 2026-12-23, previewed and approved by the user, waiting for commit. External service (D40d).
-- **M54:** Built 2026-12-23, previewed and approved by the user, waiting for commit. Pub/sub topic (D40e). The real model has not drafted one yet: it picks a queue.
-- **M55:** Built 2026-12-23, previewed and approved by the user, waiting for commit. Rate limiter, with throttled apart from failed (D40f).
-- **M56:** Built 2026-12-23, previewed and approved by the user, waiting for commit. SQL sharding (D40g). The real draft that needs shards adds them but runs out of tries.
-- **M57:** The Flash sale challenge, and the full tutor and draft evals on the new parts.
+- **M52:** Done 2026-12-23 (`8a76d4b`), live. Search index (D40c).
+- **M53:** Done 2026-12-23 (`8a76d4b`), live. External service (D40d).
+- **M54:** Done 2026-12-23 (`8a76d4b`), live. Pub/sub topic (D40e). The real model has not drafted one yet: it picks a queue.
+- **M55:** Done 2026-12-23 (`8a76d4b`), live. Rate limiter, with throttled apart from failed (D40f).
+- **M56:** Done 2026-12-23 (`8a76d4b`), live. SQL sharding (D40g). The real draft that needs shards adds them but runs out of tries.
+- **App lessons (D41):** Built 2026-12-23, accepted by the user, waiting for commit. Ten popular apps on the Learn page, asked for by the user before M57.
+- **M57:** Built 2026-12-23, waiting for the user's review and commit. The Flash sale challenge (D40m), and the full tutor and draft evals on the new parts (D40n): tutor safety targets met; drafts fell to 76% after repairs on the same 30 (target 90%).
 
 ## Phase 9: Fine-tuned explainer
 One narrow job: turn engine results into a clear explanation of why a design broke. Not a general system design expert. Python code lives in `training/`, separate from the app and its build; weights go on Hugging Face, not in git.

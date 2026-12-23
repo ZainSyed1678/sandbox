@@ -12,7 +12,11 @@ export type Check =
   | { kind: "cost"; atMost: number }
   | { kind: "noSpof"; users: number }
   | { kind: "noBacklog"; users: number }
-  | { kind: "uses"; type: NodeType };
+  | { kind: "uses"; type: NodeType }
+  /** D40m: no EXTERNAL_OVER_LIMIT. Behind a queue, refused calls show in no other goal. */
+  | { kind: "noRefused"; users: number }
+  /** D40m: each named component is sent every order (a client's write); a queue shared by several gives each only a part. */
+  | { kind: "delivered"; users: number; to: string[] };
 
 export interface Step {
   title: string;
@@ -61,6 +65,10 @@ export function goalText(check: Check): string {
       return `No queue backlog grows at ${num(check.users)} users`;
     case "uses":
       return `The design has ${aComponent(check.type)}`;
+    case "noRefused":
+      return `No outside service refuses calls at ${num(check.users)} users`;
+    case "delivered":
+      return `Every order reaches ${and(check.to)} at ${num(check.users)} users`;
   }
 }
 
@@ -119,6 +127,29 @@ export function checkGoal(model: Model, check: Check): Graded {
       });
       return { pass: false, detail: lines.join(" ") };
     }
+    case "noRefused": {
+      const ids = r.warnings.filter((w) => w.code === "EXTERNAL_OVER_LIMIT").flatMap((w) => w.nodeIds ?? []);
+      if (ids.length === 0) return { pass: true, detail: "Every call is within its limit." };
+      const lines = ids.map((id) => {
+        const n = r.nodes[id]!;
+        return `${id} refuses ${num(total(n.offered) - total(n.accepted))} calls a second.`;
+      });
+      return { pass: false, detail: lines.join(" ") };
+    }
+    case "delivered": {
+      const missing = check.to.filter((id) => !r.nodes[id]);
+      if (missing.length) return { pass: false, detail: missing.map((id) => `${id} isn't in the design.`).join(" ") };
+      const orders = model.nodes.filter((n) => n.type === "client").reduce((sum, n) => sum + r.nodes[n.id]!.offered.writes, 0);
+      if (orders === 0) return { pass: false, detail: `No orders are made at ${num(check.users)} users.` };
+      const short = check.to.filter((id) => total(r.nodes[id]!.offered) < orders * (1 - 1e-9));
+      if (short.length) return { pass: false, detail: short.map((id) => `${id} gets ${share(total(r.nodes[id]!.offered) / orders)} of the orders.`).join(" ") };
+      // Extra copies can make the amounts add up, but a queue still hands each message to only one of its consumers.
+      for (const q of model.nodes.filter((n) => n.type === "queue")) {
+        const fed = check.to.filter((id) => model.edges.some((e) => e.source === q.id && e.target === id && e.ratio > 0));
+        if (fed.length > 1) return { pass: false, detail: `${q.id} gives each order to only one of ${and(fed)}.` };
+      }
+      return { pass: true, detail: "Every order reaches them." };
+    }
   }
 }
 
@@ -144,6 +175,7 @@ export function validateScenario(s: Scenario): string[] {
       if ("users" in g && !(Number.isInteger(g.users) && g.users > 0)) problems.push(`${at}: users must be a whole number above 0.`);
       if (g.kind === "success" && !(Number.isInteger(g.atLeast) && g.atLeast >= 1 && g.atLeast <= 100)) problems.push(`${at}: atLeast must be a whole percent from 1 to 100.`);
       if (g.kind === "cost" && !(Number.isFinite(g.atMost) && g.atMost >= 0)) problems.push(`${at}: atMost must be a number of dollars, 0 or more.`);
+      if (g.kind === "delivered" && g.to.length === 0) problems.push(`${at}: delivered must name at least one component.`);
       if (g.kind === "uses" && !(g.type in CATALOG)) problems.push(`${at}: "${g.type}" isn't a component type.`);
     }
   });

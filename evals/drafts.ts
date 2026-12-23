@@ -1,4 +1,4 @@
-// D38(g): 30 fixed descriptions for the design generator. Each carries a reference design, in the
+// D38(g), D40m: 35 fixed descriptions for the design generator. Each carries a reference design, in the
 // submit_design format, that passes every check (evals/drafts.test.ts), so no target is impossible.
 // Traffic is code's: users ÷ 10 req/s, 80% reads (D38a). Capacities and prices: the registry.
 import type { Wanted } from "../src/agents/checks";
@@ -12,6 +12,7 @@ interface Node {
   readReplicas?: number;
   failover?: boolean;
   fallback?: boolean;
+  shards?: number;
 }
 interface Link {
   from: string;
@@ -77,6 +78,23 @@ export const DRAFTS: DraftCase[] = [
   { id: "docs", description: "A documentation site with lots of static pages and a small feedback form", wanted: plain(30000), reference: throughCdn(part("cdn1", "cdn", "S", { hitRate: 0.9 }), "api1", [api("L"), db("M")], [link("api1", "db1")]) },
   { id: "shortener", description: "A URL shortener that turns long links into short ones and redirects visitors", wanted: plain(2000), reference: { nodes: [client, part("dns1", "dns", undefined), api("S"), db("S")], edges: [link("client1", "dns1"), link("dns1", "api1"), link("api1", "db1")] } },
   { id: "mobile", description: "The back end of a fitness app, with one entry point for the phone app", wanted: plain(10000), reference: { nodes: [client, part("gw1", "gateway", "S"), api("L"), db("M")], edges: [link("client1", "gw1"), link("gw1", "api1"), link("api1", "db1")] } },
+
+  // The parts added in M52 to M56 (D40m). Default limits: ext1 100 a second, limiter1 1,000.
+  { id: "jobs", description: "A job board where people mostly search thousands of job ads by keyword", wanted: plain(6000), reference: { nodes: [client, api("L"), part("search1", "search", "L"), db("S")], edges: [link("client1", "api1"), link("api1", "search1", { carries: "reads" }), link("api1", "db1", { carries: "writes" })] } },
+  {
+    id: "payments",
+    description: "A shop that charges cards through an outside payment provider",
+    wanted: plain(6000),
+    reference: { nodes: [client, api("L"), db("M"), part("queue1", "queue", "S"), part("worker1", "worker", "M"), part("ext1", "external", undefined)], edges: [link("client1", "api1"), link("api1", "db1"), link("api1", "queue1", { carries: "writes", ratio: 0.5 }), link("queue1", "worker1"), link("worker1", "ext1")] },
+  },
+  {
+    id: "subscribers",
+    description: "An order service where the email, stock and analytics services must each get every order",
+    wanted: plain(3000),
+    reference: { nodes: [client, api("M"), db("S"), part("topic1", "topic", "S"), ...["email1", "stock1", "analytics1"].map((id) => part(id, "worker", "M"))], edges: [link("client1", "api1"), link("api1", "db1"), link("api1", "topic1", { carries: "writes" }), ...["email1", "stock1", "analytics1"].map((id) => link("topic1", id))] },
+  },
+  { id: "limited", description: "A public API with a rate limiter in front, so no rush of callers can swamp it", wanted: plain(6000), reference: { nodes: [client, part("limiter1", "limiter", undefined), api("L"), db("M")], edges: [link("client1", "limiter1"), link("limiter1", "api1"), link("api1", "db1")] } },
+  { id: "sensors", description: "A sensor platform that stores more writes than one database can take, so its data has to be split", wanted: plain(120000), reference: cached([], [link("client1", "api1")], api("L", 12), cache(), part("db1", "sql", "L", { shards: 3 })) },
 
   // High availability: nothing may be a single point of failure.
   { id: "ha-tool", description: "An internal tool for a small company that must keep working if a server fails", wanted: available(1000), reference: ha(api("S", 2), "S") },

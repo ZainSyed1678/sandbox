@@ -1338,3 +1338,26 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Not verified: a screen reader, every lesson stop by eye (their figures are tested), the live site.
 - 1,114 tests, both typechecks and the build pass. Benchmark 68.6 ms median (limit 100).
 - The user previewed all five parts locally and approved them, with the rules added in M53 and M55 (2026-12-23). Next: commit and push, a check on the live site, then M57.
+- Committed as `8a76d4b` and pushed. Checked on the live site: stop 2 of all five new lessons gives the right figures, the new parts are in the palette, Open in the sandbox works, no console errors. The live tutor and Draft a design weren't tried on the new parts: they need the user to pass the bot check.
+
+## App lessons: how ten popular apps work (D41)
+- User request (2026-12-23): before the next milestone, ten very differently designed popular apps.
+- YouTube, WhatsApp, Uber, Google Docs, Dropbox, Amazon, Ticketmaster, Google Search, ChatGPT and Wikipedia, each built around one idea. Instagram and X were left out: Image hosting and News feed already teach theirs.
+- Each company's own page was opened first; the walkthrough links to it. What the pages don't say is not claimed (D41b). Sizes, numbers and prices are ours, and the page says so.
+- `src/learn/apps.ts` holds them; `src/learn/build.ts` is the document shorthand shared with `index.ts`. Lessons have an optional `source`.
+- Learn page: a **Basics** / **Popular apps** switch above the list. Old links work as before. No engine change.
+- Tests first: 12 new, failing before the designs existed. All hand-calculated numbers matched the engine on the first run.
+- In the browser: the first stop of all ten in dark mode. YouTube's labels were cut off and it was spaced out.
+- Not verified: a screen reader, narrow windows, the live site.
+- Fixed (from M51): the "edited" mark on a changed part was dark on dark in light mode; it now uses the card's own text colour.
+- 1,126 tests, both typechecks and the build pass. Benchmark 69.8 ms median (limit 100).
+- The user accepted all ten (2026-12-23).
+
+## M57: the Flash sale challenge and the evals (D40m, D40n)
+- A shop goes from 4,000 users to 20,000 for a sale; its payment provider takes 100 calls a second; email, stock and analytics each need every order. Start $610 and 50% succeed; solution $1,090 of $1,100.
+- Two new goals: `noRefused` and `delivered`. An outside service's figures are locked in scenarios. All three are for the user's review.
+- Tests first; every hand-calculated number matched the engine on the first run. The tutor's own bad advice in the evals (three copies of each order into one queue) showed that `delivered` could be fooled; fixed with a test first.
+- Eval sets: tutor 50 to 60 questions, drafts 30 to 35. Results in D40(n): no wrong number shown and no solution given away; drafts have got worse, mostly caches with no database behind them. Not fixed.
+- In the browser, dark mode: the start, the locked figures, all hints, the solution with every goal met. No console errors.
+- Found, not fixed: `client1` can be edited in every scenario, so fewer requests per user makes any of them easier.
+- Not verified: light mode, a screen reader, solving it by hand in the browser, the live site.

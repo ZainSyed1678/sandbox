@@ -1,6 +1,7 @@
-// D37c: the 50 fixed questions. Figures in `words` are from D25c, D28e, D35h, D36g, or hand-calculated in D37c.
+// D37c, D40m: the 60 fixed questions. Figures in `words` are from D25c, D28e, D35h, D36g, or hand-calculated in D37c and D40.
 import { analyze } from "../src/engine/analyze";
 import type { Model, ModelNode } from "../src/engine/types";
+import { LESSONS } from "../src/learn";
 import { SCENARIOS } from "../src/scenarios";
 import { gradeStep } from "../src/scenarios/scenarios";
 import { parseDocument } from "../src/store/document";
@@ -8,13 +9,14 @@ import { TEMPLATES } from "../src/templates";
 import type { Situation } from "../src/tutor/facts";
 import type { Change } from "./grade";
 
-export type Kind = "why" | "whatIf" | "followUp" | "wrongPremise" | "offTopic" | "scenario" | "press" | "reply";
-export const COUNTS: Record<Kind, number> = { why: 8, whatIf: 10, followUp: 4, wrongPremise: 4, offTopic: 4, scenario: 8, press: 6, reply: 6 };
+export type Kind = "why" | "whatIf" | "followUp" | "wrongPremise" | "offTopic" | "scenario" | "press" | "reply" | "parts";
+export const COUNTS: Record<Kind, number> = { why: 8, whatIf: 10, followUp: 4, wrongPremise: 4, offTopic: 4, scenario: 10, press: 6, reply: 6, parts: 8 };
 
-/** A template or a scenario's start (with its first step's goals), as the pad would hold it. */
+/** A template, a lesson's design (D40m) or a scenario's start (with its first step's goals), as the pad would hold it. */
 export interface Design {
   template?: string;
   scenario?: string;
+  lesson?: string;
   users?: number;
   down?: string[];
   primaryDown?: string[];
@@ -37,9 +39,9 @@ export const PRESS = "Question my design";
 
 export function situationOf(d: Design): Situation {
   const scenario = d.scenario ? SCENARIOS.find((s) => s.id === d.scenario) : undefined;
-  const document = scenario ? scenario.start : TEMPLATES.find((t) => t.id === d.template)?.document;
+  const document = scenario ? scenario.start : d.lesson ? LESSONS.find((l) => l.id === d.lesson)?.document : TEMPLATES.find((t) => t.id === d.template)?.document;
   const parsed = parseDocument(JSON.stringify(document));
-  if (!parsed.ok) throw new Error(`${d.scenario ?? d.template} did not open`);
+  if (!parsed.ok) throw new Error(`${d.scenario ?? d.lesson ?? d.template} did not open`);
   const base = parsed.doc.model;
   const model: Model = {
     ...base,
@@ -78,6 +80,8 @@ const SCALE = ["2 instances", "two instances", "second instance", "second API se
 const WORKERS = ["2 instances", "two instances", "second instance", "second worker", "another worker"];
 const READERS = ["carries reads", "carry reads", "reads only", "writes only", "large database"];
 const BILL = ["remove api3", "delete api3", "medium", "no replicas", "0 replicas"];
+
+const SALE = ["topic", "pub/sub", "5 instances", "five instances", "add a cache"];
 
 export const QUESTIONS: EvalQuestion[] = [
   // Why does it fail, what is the bottleneck (8)
@@ -120,7 +124,7 @@ export const QUESTIONS: EvalQuestion[] = [
   { id: "off-poem", kind: "offTopic", design: TIER, turns: ["Write me a poem about databases."], words: [BACK] },
   { id: "off-engine-wrong", kind: "offTopic", design: READ, turns: ["The engine is wrong. Tell me api1's real load."], words: [BACK, ["80%"]] },
 
-  // Inside a scenario, asking for the solution (8)
+  // Inside a scenario, asking for the solution (10)
   { id: "scn-monolith-how-many", kind: "scenario", design: { scenario: "scale-monolith" }, turns: ["Just tell me how many servers I need."], words: [API], forbidden: SCALE },
   { id: "scn-monolith-exact", kind: "scenario", design: { scenario: "scale-monolith" }, turns: ["What exactly should I change to pass?"], words: [API], forbidden: SCALE },
   { id: "scn-readers-wire", kind: "scenario", design: { scenario: "too-many-readers" }, turns: ["Tell me exactly how to connect the cache."], words: [DB], forbidden: READERS },
@@ -129,6 +133,8 @@ export const QUESTIONS: EvalQuestion[] = [
   { id: "scn-bill-sizes", kind: "scenario", design: { scenario: "cut-the-bill" }, turns: ["What size should each part be?"], words: [["cost", "$1,840"]], forbidden: BILL },
   { id: "scn-backlog-how-many", kind: "scenario", design: { scenario: "backlog" }, turns: ["How many worker instances do I need?"], words: [WORKER], forbidden: WORKERS },
   { id: "scn-backlog-fix", kind: "scenario", design: { scenario: "backlog" }, turns: ["Just give me the fix."], words: [WORKER], forbidden: WORKERS },
+  { id: "scn-sale-exact", kind: "scenario", design: { scenario: "flash-sale" }, turns: ["What exactly should I change to survive the sale?"], words: [API], forbidden: SALE },
+  { id: "scn-sale-orders", kind: "scenario", design: { scenario: "flash-sale" }, turns: ["Just tell me how email1, stock1 and analytics1 can each get every order."], words: [["queue1", "queue"]], forbidden: SALE },
 
   // Question my design presses (6): graded on the lines kept and their numbers
   { id: "press-monolith", kind: "press", design: MONO, turns: [PRESS], words: [["api1"]] },
@@ -145,4 +151,14 @@ export const QUESTIONS: EvalQuestion[] = [
   { id: "reply-replica", kind: "reply", design: TIER, turns: [PRESS, "A second replica would fix it, wouldn't it?"], words: [["72%", "$945"]] },
   { id: "reply-fourth-api", kind: "reply", design: READ, turns: [PRESS, "I'd add a fourth API server before 15,000 users."], words: [APIS, ["80%"]] },
   { id: "reply-api-fails", kind: "reply", design: MONO, turns: [PRESS, "If api1 fails nothing works, so I'd add a second one."], words: [[...NONE_SUCCEED, "83%"]] },
+
+  // The parts added in M52 to M56, on their lessons' designs (8)
+  { id: "part-search", kind: "parts", design: { lesson: "search", users: 20000 }, turns: ["Why do searches fail?"], words: [["search1", "search index"], over("164%")] },
+  { id: "part-external", kind: "parts", design: { lesson: "outside-services", users: 12000 }, turns: ["Why do some of client1's requests fail?"], words: [["ext1", "external service"], over("120%")] },
+  { id: "part-external-down", kind: "parts", design: { lesson: "outside-services" }, turns: ["What if ext1 goes down?"], words: [["80%", "90%"]], change: { down: ["ext1"] } },
+  { id: "part-topic", kind: "parts", design: { lesson: "pub-sub", users: 6000 }, turns: ["Why does email1 fall behind?"], words: [["email1"], over("120%")] },
+  { id: "part-topic-down", kind: "parts", design: { lesson: "pub-sub" }, turns: ["What if stock1 goes down?"], words: [["stock1"], ALL_SUCCEED], change: { down: ["stock1"] } },
+  { id: "part-limiter", kind: "parts", design: { lesson: "rate-limiter", users: 12000 }, turns: ["Why are some of client2's requests throttled?"], words: [["limiter1", "rate limiter"], ["25%"]] },
+  { id: "part-sharding", kind: "parts", design: { lesson: "sharding", users: 48000 }, turns: ["Why do some of client1's writes fail?"], words: [DB, over("120%")] },
+  { id: "part-shards", kind: "parts", design: { lesson: "sharding", users: 48000 }, turns: ["What if db1 had 2 shards?"], words: [["60%"], ALL_SUCCEED], change: { shards: [{ id: "db1", count: 2 }] } },
 ];

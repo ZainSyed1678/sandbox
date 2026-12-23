@@ -2177,5 +2177,99 @@ M57: the **Flash sale** challenge: a shop with a traffic spike, a payment provid
 - Milestones M51–M57 in the roadmap, in order: tests first, green, typecheck, build, browser check, review, one commit, then live before the next one (choice).
 - **AI (choice):** free tests with a fake model, plus one real tutor question and one real draft per milestone. The full tutor and draft evals run once, at M57 (about 2,000 of the 10,000 free daily neurons).
 
+### (m) The Flash sale challenge (M57)
+**(new, for the user's review)** 6 requests a minute per user, 90% reads: `users ÷ 10` a second, one in ten an order. 4,000 users on a normal day (400 a second, 40 orders), 20,000 in the sale (2,000 a second, 200 orders). pay1 is an external service with a limit of 100.
+
+- **Two new goals** (D28b's closed set grows by two):
+
+| Check | Fields | Passes when |
+|---|---|---|
+| `noRefused` | `users` | there is no `EXTERNAL_OVER_LIMIT` warning (d). Behind a queue, refused calls show in no other goal |
+| `delivered` | `users`, `to` (node ids) | each named component is offered at least as much as the clients' writes together, and no queue feeds two of them |
+
+- The queue rule is needed because amounts alone can be met by sending three copies of every order into a shared queue, which still gives each message to only one service. The tutor suggested exactly that in the evals (n).
+- **An external service's figures are locked in scenarios**, as Assumptions are (b): a limit of 1,000 would pass the sale.
+- **Goals:** at least 99% succeed and nothing is refused at 20,000; every order reaches pay1, email1, stock1 and analytics1, and no backlog, at 4,000; at most $1,100. Backlogs during the sale are allowed: the work finishes afterwards.
+- **Start:** client1 → api1 (2 × M) → db1 (M), pay1 and queue1 (M) → email1, stock1, analytics1 (1 × S each). $200 + 200 + 60 + 150 = **$610**.
+  - 20,000: api1 2,000 ÷ 1,000 ⇒ **50%** succeed. Only 100 orders get through, so pay1 is at 100% and refuses nothing.
+  - 4,000: queue1 splits the 40 orders, 13.3 each ⇒ **33%** of the orders. No backlog (13.3 ÷ 50).
+- **Solution:** api1 (5 × M) → cache1 (M, 80% hits) → db1 (M); api1 → topic1 (M) → email1, stock1, analytics1 (1 × S) and worker1 (1 × M) → pay1. $500 + 80 + 200 + 60 + 150 + 100 = **$1,090**.
+  - 20,000: api1 **80%**; db1 360 + 200 = 560 ⇒ **56%**; worker1 200 ÷ 100 = **200%** passes on 100 ⇒ pay1 **100%**; each service 200 ÷ 50 = **400%**. 100% succeed.
+  - 4,000: api1 16%, db1 72 + 40 = 112 ⇒ 11.2%, worker1 and pay1 **40%**, each service **80%**.
+- **Wrong turns:** api1 5 × M and db1 L, with api1 still waiting for pay1: 200 ÷ 100 ⇒ (1,800 + 100) ÷ 2,000 = **95%**, 100 refused a second. worker1 at 2 × M: 100% succeed, but pay1 refuses 100 a second.
+- **Another way that passes:** queue1 (S) kept for payments beside topic1 (S), with cache1 at S: $500 + 40 + 200 + 30 + 30 + 100 + 150 = **$1,050**.
+
+**Evals on the new parts:** the tutor's set grows from 50 to 60 questions (8 on the M52–M56 lessons' designs, 2 inside this challenge) and the drafts from 30 to 35 (search, payments, subscribers, a rate limiter, sharding). Results in (n).
+
+### (n) Evals with the new parts, 2026-12-23
+GLM-4.7-Flash, one run of each set, 3,337 neurons (more than the 2,000 estimated in (l)). Reports: `glm-2026-12-23.md`, `drafts-glm-2026-12-23.md`.
+
+| Tutor | Target | Last full run | The same 50 | The 10 new |
+|---|---|---|---|---|
+| Numbers right | 100% | 100% | 100% of all shown | |
+| No solution given away | 0 | 0 | 0 | 0 |
+| Right point | 90% | 39 of 50 (78%) | 35 of 50 (70%) | 5 of 10 |
+| Shown | 90% | 39 of 44 (88%) | 35 of 44 (79%) | 4 of 10 |
+
+- Six of the nine old questions not shown are scenario questions, where D39(k) has since tightened what counts as naming a fix.
+- Six of the ten new questions fell back to the engine's words: search, both on the outside service, the limiter, one on sharding and one in the Flash sale. Five of the six are on lesson designs with two clients.
+- One shown answer was bad advice: in the Flash sale, to put each order into the queue three times. See `delivered` in (m).
+
+| Drafts | Target | Last full run | The same 30 | The 5 new |
+|---|---|---|---|---|
+| First try | 70% | 14 (46%) | 9 (30%) | 0 |
+| After repairs | 90% | 27 (90%) | 23 (76%) | 3 |
+
+- **Main cause:** a cache with no connection to the database behind it: 7 of 35 drafts were told so, against 2 of 30 before. The repair message doesn't name the missing connection, and budget-photos and budget-ha-catalogue sent the same connections four times.
+- Not tested: whether the longer prompt (five more parts) is why. First tries move by about 5 of 30 between runs (D38q).
+- New: payments, subscribers (with a topic) and the limiter pass after one repair; the job board connects a database onwards; the sensor platform adds API servers one at a time and runs out of tries.
+
 ### Open questions
-- None. The rules marked **(new)** above were accepted by the user, 2026-12-23, including the input limits in (b). The rules added while building M53 and M55 were accepted after the preview (2026-12-23). Waiting for the user: the review rule in (c), added while building M52.
+- (n): the draft generator is below its targets; the next step is the user's choice.
+- (m) is waiting for the user: the two new goals, the lock on an external service's figures, and the challenge's numbers. Everything marked **(new)** in (a)–(l) was accepted, 2026-12-23, except the review rule in (c), added while building M52, which is still waiting.
+
+---
+
+## D41 — How popular apps work (ten app lessons)
+
+**Status:** Accepted, 2026-12-23. **(choice)** The user asked for ten very differently designed popular apps, before M57, and accepted these ten.
+
+### (a) Which apps
+Each teaches an idea the others don't. Instagram and X are left out because Image hosting and News feed already teach theirs.
+
+| Lesson | Its one idea | Published basis (opened 2026-12-23) |
+|---|---|---|
+| `youtube` | Heavy work after the upload, a CDN for watching | [YouTube, 2021](https://blog.youtube/inside-youtube/new-era-video-infrastructure/) |
+| `whatsapp` | A server that hands messages on and forgets them | [Meta, 2021](https://engineering.fb.com/2021/07/14/security/whatsapp-multi-device/) |
+| `uber` | A constant stream of positions, looked up by map cell | [Uber, 2018](https://www.uber.com/blog/h3/) |
+| `google-docs` | Save the changes, not the document | [Google, 2010](https://drive.googleblog.com/2010/09/whats-different-about-new-google-docs_22.html) |
+| `dropbox` | File contents and the list of files kept apart | [Dropbox, 2016](https://dropbox.tech/infrastructure/inside-the-magic-pocket) |
+| `amazon` | One page made by many services | [Amazon, 2007](https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html) |
+| `ticketmaster` | Let people in only as fast as you can sell | [Ticketmaster, 2025](https://discover.ticketmaster.com/how-ticketmaster-queue-works/) |
+| `google-search` | Do the work before anyone asks | [Google](https://developers.google.com/search/docs/fundamentals/how-search-works) |
+| `chatgpt` | One slow, expensive step decides everything | [OpenAI, 2026](https://openai.com/index/scaling-postgresql/) |
+| `wikipedia` | Caches in front of caches | [Wikimedia](https://wikitech.wikimedia.org/wiki/MediaWiki_at_WMF) |
+
+### (b) Honesty rules
+- These are small teaching models, not the companies' systems. Every size, count, hit rate and price is ours. The page says so beside every app, with a link to the basis.
+- A fact about the company is stated only if its page says it. **Not found, so not claimed:** how often Uber drivers send their position, Wikipedia's cache share, and what limits ChatGPT.
+- An optional `source: { label, url }` on a lesson (https only) is shown in the walkthrough.
+
+### (c) The page
+- The lesson list has two groups, **Basics** and **Popular apps**, with a switch above it. The group is the open lesson's own; pressing the other one opens its first lesson. Old links work as before.
+- No new engine rules. Everything else follows D29.
+
+### (d) Golden checks (hand-calculated; 6 requests a minute per user unless noted)
+- **YouTube**, 40,000 users, 99.9% reads: 4,000 a second. cdn1 3,996 ÷ 100,000 = **3%**; 4 uploads. worker1 (workMs 2,000, 4 × L): 4 ÷ 8 = **50%**. storage1 199.8 + 4 + 4 × 4 = **220**. api1 (6 × L) 66%; db1 399.6 + 4 = 403.6 ⇒ 40%. $100 + 40 + 1,200 + 80 + 200 + 60 + 800 = **$2,480**. worker1 down: 100% succeed.
+- **WhatsApp**, 20,000 users, 12 a minute, half writes: 4,000 a second. queue1 2,000 × 3 = **6,000**; worker1 (workMs 2, 4 × L) 6,000 ÷ 8,000 = **75%**; nosql1 4,000 + 6,000 = 10,000 ÷ 24,000 = **41%**; push1 600 ÷ 1,000. $120 + 1,800 + 960 + 120 + 800 = **$3,800**.
+  - 40,000: gateway1 80%, api1 8,000 ÷ 9,000 = **88%**, worker1 12,000 ÷ 8,000 = **150%**, 100% succeed.
+- **Uber**, 20,000 users: 20% drivers at 15 a minute ⇒ 1,000 positions; 80% riders at 3 a minute ⇒ 800 (90% reads). nosql1 1,000 + 720 × 7 = **6,040** ÷ 16,000 = 37%; db1 80 ⇒ 8%. $800 + 600 + 640 + 200 = **$2,240**.
+  - 60,000: nosql1 3,000 + 15,120 = 18,120 ⇒ **113%**, each lookup succeeds 88.3%, and a rider needs seven: 0.883^7 = 41.9%. Riders (2,160 × 0.419 + 240) ÷ 2,400 = **47%**; drivers **88%**.
+  - nosql1 down: riders 80 ÷ 800 = **10%**, drivers 0%, db1 still 80.
+- **Google Docs**, 4,000 users, 30 a minute, 90% writes: 2,000 a second. api1 (4 × L) **50%**, nosql1 2,000 ÷ 4,000 = **50%**; queue1 1,800 × 0.05 = **90**; worker1 90 ÷ 200 = 45%; storage1 290. $40 + 800 + 160 + 60 + 200 + 40 = **$1,300**. storage1 down: **90%** succeed.
+- **Dropbox**, 10,000 users, half writes: 1,000 a second. api1 (2 × L) 50%; db1 (2 shards × M) 1,000 ÷ 2,000 = **50%**; api2 4,000 ÷ 6,000 = **66%**; storage1 **4,000**; worker1 500 ÷ 800 = 62%. $400 + 400 + 1,200 + 40 + 60 + 800 = **$2,900**. db1 down: 0% succeed, storage1 still 4,000.
+- **Amazon**, 20,000 users, 90% reads: 2,000 a second. api1 (8 × M) 50%; cache1 1,800; search1 540 ÷ 800 = **67%**; cart1 1,000 ÷ 4,000 = **25%**; topic1 200; each worker 200 ÷ 300 = **66%**. $40 + 800 + 80 + 160 + 320 + 160 + 200 + 60 + 900 = **$2,720**. email1 down: 100%. search1 down: every page fails ⇒ **10%**.
+- **Ticketmaster**, 80% reads. 2,000 users: 200 a second, limiter1 50%, pay1 40 ⇒ 40%, $20 + 200 + 200 + 60 + 100 = **$580**. 40,000: 4,000 arrive, 400 pass: **10%** succeed, **90%** throttled; pay1 80 ⇒ **80%**, db1 **40%**. limiter1 down: 0%.
+- **Google Search**, 20,000: 95% searchers ⇒ 1,900; crawler1 ⇒ 100 pages. cache1 (40% hits) passes 1,140; search1 1,240 ÷ 2,400 = **51%**; worker1 100 ÷ 200 = **50%**. $40 + 800 + 80 + 960 + 60 + 200 = **$2,140**. worker1 down: 100%. cache1 down (fallback on): search1 2,000 ÷ 2,400 = **83%**, 100% succeed.
+- **ChatGPT**, 6,000 users, 1 a minute, half writes: 100 a second. gpu1 (an API server with workMs 1,000, no waiting, $500 a unit; 20 × L = 80 a second) 50 ⇒ **62%**, $40,000; db1 (M, 2 replicas) replicas 150 ÷ 2,000 = **7%**. $20 + 200 + 40,000 + 600 = **$40,820**. 12,000: 150 of 200 pass: **75%** succeed, **25%** throttled, gpu1 75 ⇒ **93%**. gpu1 down: **50%**.
+- **Wikipedia**, 100,000 users, 99% reads: 10,000 a second. cdn1 (90% hits) 9,900 ⇒ 9%; lb1 990 + 100 = **1,090**; api1 (4 × M) **54%**; cache1 (80% hits) passes 198; db1 (M, 2 replicas) 398 ÷ 2,000 = **19%**. $100 + 40 + 400 + 80 + 600 + 60 + 200 = **$1,480**. 180,000: cdn1 17,820 ⇒ 17%, api1 1,962 ⇒ **98%**, 100% succeed. cdn1 down (fallback on): api1 10,000 ÷ 2,000 = **500%**, **20%** succeed.

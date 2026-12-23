@@ -97,6 +97,7 @@ function SizeField({ value, onChange }: { value: string; onChange: (v: string) =
 function NodeFields({ node }: { node: ModelNode }) {
   const set = (patch: Record<string, number | string | boolean>) => designStore.getState().updateNode(node.id, patch);
   const p = node.params as Record<string, number | string>;
+  const inScenario = useScenario((s) => s.active !== null);
   return (
     <>
       {node.type === "client" && (
@@ -114,12 +115,13 @@ function NodeFields({ node }: { node: ModelNode }) {
         <CheckField label="Fall back" hint="If it's down, requests go straight to its origin" checked={node.params.fallback === true} onChange={(v) => set({ fallback: v })} />
       )}
       {node.type === "external" && (
-        <>
+        // D40m: locked in a scenario, where raising the provider's limit would pass the Flash sale.
+        <fieldset disabled={inScenario}>
           <NumberField label="Limit" hint="Calls a second it allows" value={node.params.limit} min={1e-6} max={1e9} step="any" onChange={(v) => set({ limit: v })} />
           <NumberField label="Time per call" hint="Milliseconds, however busy it is" value={node.params.latencyMs} min={0} max={1e9} step="any" onChange={(v) => set({ latencyMs: v })} />
           <NumberField label="Monthly price" hint="Dollars; a flat fee, not per call" value={node.params.monthlyUsd} min={0} max={1e9} step="any" onChange={(v) => set({ monthlyUsd: v })} />
-          <p className="text-[12px] leading-4 text-pencil">Round estimates: use your provider&apos;s own figures.</p>
-        </>
+          <p className="text-[12px] leading-4 text-pencil">{inScenario ? "The provider sets these. Locked while you play a scenario." : <>Round estimates: use your provider&apos;s own figures.</>}</p>
+        </fieldset>
       )}
       {node.type === "limiter" && (
         <>

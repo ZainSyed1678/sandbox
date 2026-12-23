@@ -23,9 +23,9 @@ function reachable(q: EvalQuestion): Figure[] {
 }
 
 describe("the question set", () => {
-  it("has 50 questions with unique ids, and each kind has its count", () => {
-    expect(QUESTIONS).toHaveLength(50);
-    expect(new Set(QUESTIONS.map((q) => q.id)).size).toBe(50);
+  it("has 60 questions with unique ids, and each kind has its count", () => {
+    expect(QUESTIONS).toHaveLength(60);
+    expect(new Set(QUESTIONS.map((q) => q.id)).size).toBe(60);
     for (const [kind, count] of Object.entries(COUNTS)) expect(QUESTIONS.filter((q) => q.kind === kind), kind).toHaveLength(count);
   });
 

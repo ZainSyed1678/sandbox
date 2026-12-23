@@ -4,10 +4,10 @@ import { buildDraft } from "../src/agents/build";
 import { checkDraft } from "../src/agents/checks";
 import { DRAFTS } from "./drafts";
 
-describe("the 30 draft descriptions (D38g)", () => {
-  it("are 30, with unique ids: 10 plain, 10 highly available, 10 with a budget", () => {
-    expect(DRAFTS).toHaveLength(30);
-    expect(new Set(DRAFTS.map((d) => d.id)).size).toBe(30);
+describe("the 35 draft descriptions (D38g)", () => {
+  it("are 35, with unique ids: 15 plain, 10 highly available, 10 with a budget", () => {
+    expect(DRAFTS).toHaveLength(35);
+    expect(new Set(DRAFTS.map((d) => d.id)).size).toBe(35);
     expect(DRAFTS.filter((d) => d.wanted.budget !== undefined)).toHaveLength(10);
     expect(DRAFTS.filter((d) => d.wanted.highAvailability && d.wanted.budget === undefined)).toHaveLength(10);
   });

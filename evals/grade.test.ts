@@ -121,6 +121,13 @@ describe("the tool was called with the expected change", () => {
     expect(changeTested(['{"down":["db1"]}'], { down: ["api1"] })).toBe(false);
   });
 
+  it("checks shards (D40m)", () => {
+    const want = { shards: [{ id: "db1", count: 2 }] };
+    expect(changeTested(['{"shards":[{"id":"db1","count":2}]}'], want)).toBe(true);
+    expect(changeTested(['{"shards":[{"id":"db1","count":3}]}'], want)).toBe(false);
+    expect(changeTested(['{"instances":[{"id":"db1","count":2}]}'], want)).toBe(false);
+  });
+
   it("fails arguments that aren't JSON", () => {
     expect(changeTested(["users=12000"], { users: 12000 })).toBe(false);
   });

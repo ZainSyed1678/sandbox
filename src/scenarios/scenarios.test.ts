@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Edge, Model, ModelNode } from "../engine/types";
 import { parseDocument, type SavedDocument } from "../store/document";
 import { TEMPLATES } from "../templates";
-import { checkGoal, goalText, gradeStep, validateScenario, type Check, type Scenario } from "./scenarios";
+import { analyseAt, checkGoal, goalText, gradeStep, validateScenario, type Check, type Scenario } from "./scenarios";
 
 const docOf = (id: string): SavedDocument => {
   const parsed = parseDocument(JSON.stringify(TEMPLATES.find((t) => t.id === id)!.document));
@@ -186,7 +186,7 @@ describe("M22 scenarios (D28e, hand-calculated)", () => {
     if (!s) throw new Error(`no scenario ${id}`);
     return s;
   };
-  it("five scenarios ship, both kinds, in menu order", async () => {
+  it("six scenarios ship, both kinds, in menu order", async () => {
     const { SCENARIOS } = await import("./index");
     expect(SCENARIOS.map((s) => [s.id, s.kind])).toEqual([
       ["first-steps", "guided"],
@@ -194,6 +194,7 @@ describe("M22 scenarios (D28e, hand-calculated)", () => {
       ["too-many-readers", "guided"],
       ["cut-the-bill", "challenge"],
       ["backlog", "challenge"],
+      ["flash-sale", "challenge"],
     ]);
   });
   it("Too many readers: start 50% at 20,000 with no cache; solution 100% at 20,000 and 40,000", async () => {
@@ -237,6 +238,101 @@ describe("M22 scenarios (D28e, hand-calculated)", () => {
       { goal: "At least 99% of requests succeed at 9,000 users", pass: true, detail: "100% succeed at 9,000 users." },
       { goal: "Costs at most $700 a month", pass: true, detail: "It costs $660 a month." },
     ]);
+  });
+});
+
+describe("Flash sale (D40m, hand-calculated)", () => {
+  const open = async () => {
+    const s = (await import("./index")).SCENARIOS.find((x) => x.id === "flash-sale");
+    if (!s) throw new Error("no flash-sale scenario");
+    const model = (d: unknown) => {
+      const parsed = parseDocument(JSON.stringify(d));
+      if (!parsed.ok) throw new Error("did not parse");
+      return parsed.doc.model;
+    };
+    return { s, step: s.steps[0]!, start: model(s.start), solution: model(s.solution) };
+  };
+  const withParams = (m: Model, id: string, params: object): Model => ({ ...m, nodes: m.nodes.map((n) => (n.id === id ? ({ ...n, params: { ...n.params, ...params } } as ModelNode) : n)) });
+
+  it("start: half the sale fails, and one queue gives each service a third of the orders", async () => {
+    const { step, start } = await open();
+    // api1 2,000 ÷ 1,000 drops half, so only 100 orders a second reach pay1: exactly its limit.
+    expect(gradeStep(start, step).results).toEqual([
+      { goal: "At least 99% of requests succeed at 20,000 users", pass: false, detail: "50% succeed at 20,000 users." },
+      { goal: "No outside service refuses calls at 20,000 users", pass: true, detail: "Every call is within its limit." },
+      { goal: "Every order reaches pay1, email1, stock1 and analytics1 at 4,000 users", pass: false, detail: "email1 gets 33% of the orders. stock1 gets 33% of the orders. analytics1 gets 33% of the orders." },
+      { goal: "No queue backlog grows at 4,000 users", pass: true, detail: "Every queue's consumers keep up." },
+      { goal: "Costs at most $1,100 a month", pass: true, detail: "It costs $610 a month." },
+    ]);
+  });
+  it("solution: passes every goal for $1,090, with the loads worked out in D40m", async () => {
+    const { step, solution } = await open();
+    expect(gradeStep(solution, step).results.map((r) => [r.pass, r.detail])).toEqual([
+      [true, "100% succeed at 20,000 users."],
+      [true, "Every call is within its limit."],
+      [true, "Every order reaches them."],
+      [true, "Every queue's consumers keep up."],
+      [true, "It costs $1,090 a month."],
+    ]);
+    const loads = (users: number) => {
+      const r = analyseAt(solution, users);
+      if ("pass" in r) throw new Error(r.detail);
+      return Object.fromEntries(["api1", "db1", "worker1", "pay1", "email1"].map((id) => [id, r.nodes[id]!.offeredLoad]));
+    };
+    const close = (got: Record<string, number | null>, want: Record<string, number>) => {
+      for (const [id, x] of Object.entries(want)) expect(got[id], id).toBeCloseTo(x, 9);
+    };
+    close(loads(20000), { api1: 0.8, db1: 0.56, worker1: 2, pay1: 1, email1: 4 });
+    close(loads(4000), { api1: 0.16, db1: 0.112, worker1: 0.4, pay1: 0.4, email1: 0.8 });
+  });
+  it("bigger servers and database alone: api1 waits for pay1, which refuses 100 a second", async () => {
+    const { step, start } = await open();
+    const bigger = withParams(withParams(start, "api1", { instances: 5 }), "db1", { size: "L" });
+    expect(gradeStep(bigger, step).results.slice(0, 2).map((r) => [r.pass, r.detail])).toEqual([
+      [false, "95% succeed at 20,000 users."],
+      [false, "pay1 refuses 100 calls a second."],
+    ]);
+  });
+  it("a payment worker that is too fast is caught, although every customer is happy", async () => {
+    const { step, solution } = await open();
+    const r = gradeStep(withParams(solution, "worker1", { instances: 2 }), step).results;
+    expect(r[0]!.pass).toBe(true);
+    expect([r[1]!.pass, r[1]!.detail]).toEqual([false, "pay1 refuses 100 calls a second."]);
+  });
+  it("leaving out a service fails", async () => {
+    const { step, solution } = await open();
+    const without: Model = { ...solution, nodes: solution.nodes.filter((n) => n.id !== "stock1"), edges: solution.edges.filter((e) => e.target !== "stock1") };
+    expect(gradeStep(without, step).results[2]).toMatchObject({ pass: false, detail: "stock1 isn't in the design." });
+  });
+  it("a topic subscription that wants only half the orders fails", async () => {
+    const { step, solution } = await open();
+    const half: Model = { ...solution, edges: solution.edges.map((e) => (e.target === "email1" ? { ...e, ratio: 0.5 } : e)) };
+    expect(gradeStep(half, step).results[2]).toMatchObject({ pass: false, detail: "email1 gets 50% of the orders." });
+  });
+  it("three copies of each order into a shared queue fail: each service gets enough orders, but not every one", async () => {
+    const { step, start } = await open();
+    const copies: Model = { ...start, edges: start.edges.map((e) => (e.target === "queue1" ? { ...e, ratio: 3 } : e)) };
+    expect(gradeStep(copies, step).results[2]).toMatchObject({ pass: false, detail: "queue1 gives each order to only one of email1, stock1 and analytics1." });
+  });
+  it("keeping a queue for payments beside the topic passes too: $1,050", async () => {
+    const { step, solution } = await open();
+    const S1 = { instances: 1, size: "S" as const };
+    const other: Model = {
+      ...withParams(withParams(solution, "cache1", { size: "S" }), "topic1", { size: "S" }),
+      edges: [
+        ...solution.edges.filter((e) => e.target !== "worker1"),
+        { id: "api1->queue1", source: "api1", target: "queue1", ratio: 1, carries: "writes" },
+        { id: "queue1->worker1", source: "queue1", target: "worker1", ratio: 1, carries: "both" },
+      ],
+    };
+    const model: Model = { ...other, nodes: [...other.nodes, { id: "queue1", type: "queue", params: S1 }] };
+    const g = gradeStep(model, step);
+    expect(g.results.map((r) => r.detail)).toContain("It costs $1,050 a month.");
+    expect(g.done).toBe(true);
+  });
+  it("a goal naming no service is invalid content", async () => {
+    const { s, step } = await open();
+    expect(validateScenario({ ...s, steps: [{ ...step, goals: [{ kind: "delivered", users: 4000, to: [] }] }] })).toEqual([`Step 1 (${step.title}): delivered must name at least one component.`]);
   });
 });
 

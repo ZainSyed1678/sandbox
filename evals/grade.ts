@@ -9,6 +9,7 @@ export interface Change {
   down?: string[];
   primaryDown?: string[];
   instances?: { id: string; count: number }[];
+  shards?: { id: string; count: number }[];
 }
 
 const plain = (text: string) => text.replace(/[*_`]+/g, "").replace(/[‘’]/g, "'").replace(/\u2011/g, "-").replace(/(\d)\s+%/g, "$1%"); // gpt-oss writes "20 %" with a narrow space
@@ -64,7 +65,8 @@ export function changeTested(calls: string[], change: Change): boolean {
       (change.users === undefined || a.users === change.users) &&
       (change.down ?? []).every((id) => a.down?.includes(id)) &&
       (change.primaryDown ?? []).every((id) => a.primaryDown?.includes(id)) &&
-      (change.instances ?? []).every((i) => a.instances?.some((x) => x.id === i.id && x.count === i.count))
+      (change.instances ?? []).every((i) => a.instances?.some((x) => x.id === i.id && x.count === i.count)) &&
+      (change.shards ?? []).every((i) => a.shards?.some((x) => x.id === i.id && x.count === i.count))
     );
   });
 }
