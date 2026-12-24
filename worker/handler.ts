@@ -11,8 +11,12 @@ const STATUS = {
   SESSION_EXPIRED: 401,
   SIGNED_OUT: 401,
   BOT_CHECK_FAILED: 403,
+  NOT_FOUND: 404,
+  CONFLICT: 409,
+  DESIGN_LIMIT: 409,
   TOO_LARGE: 413,
   PERSON_LIMIT: 429,
+  SAVE_LIMIT: 429,
   AI_UNAVAILABLE: 502,
   QUOTA_USED: 503,
   STORAGE_UNAVAILABLE: 503,
@@ -78,13 +82,13 @@ const Reply = z.object({
 });
 
 /** Reads at most the limit, so an oversized body is never held in memory. */
-async function readBody<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+export async function readBody<T>(request: Request, schema: z.ZodType<T>, limit = MAX_BODY_BYTES): Promise<T> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   const reader = request.body?.getReader();
   for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
     size += part.value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
       await reader?.cancel();
       throw new Refusal("TOO_LARGE");
     }

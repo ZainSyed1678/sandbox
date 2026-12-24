@@ -233,8 +233,8 @@ Every milestone: golden tests first; existing templates, scenarios, lessons and 
 ## Phase 15: Accounts, cloud saves and progress
 Asked for by the user (2026-12-24). Rules, limits and golden checks: D42 (accepted 2026-12-24).
 - **M58:** Built 2026-12-24, waiting for the user's review. Lesson progress in the browser, with ticks and counts. No account needed.
-- **M59:** Optional GitHub sign-in on Cloudflare D1, sign-out, delete my account. Built 2026-12-24, waiting for the user's review and a real GitHub sign-in.
-- **M60:** Named designs in the cloud, and progress that follows the account.
+- **M59:** Optional GitHub sign-in on Cloudflare D1, sign-out, delete my account. Done 2026-12-24, live.
+- **M60:** Named designs in the cloud, and progress that follows the account. Built 2026-12-24, waiting for the user's review.
 - Accept, each: D42(h)'s checks written first; everything works signed out as before; typecheck clean; build passes; checked in the browser; one commit.
 
 ## Phase 9: Fine-tuned explainer

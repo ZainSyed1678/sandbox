@@ -1442,3 +1442,15 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - In the browser (local Worker, made-up user, since deleted): failed and cancelled messages, the menu, Escape, delete declined and accepted, dark and light. GitHub's login page opens from the redirect.
 - Not verified: a complete sign-in with a real GitHub account, sign-out by its button (its route is tested), a screen reader, the live site.
 - Before the live deploy: `npx wrangler d1 migrations apply sandbox --remote`. Without the tables the button shows but sign-in fails.
+
+## M60: cloud saves and synced progress (D42d-h)
+- M59 is pushed and live; the user's own GitHub sign-in worked on the local Worker.
+- `worker/migrations/0002_designs_progress.sql`: `designs`, `progress`, and the day's save count on `users`.
+- `worker/saves.ts`: `GET/POST /api/designs`, `GET/PUT/DELETE /api/designs/:id`, `POST /api/progress`. Each limit is part of one SQL statement, so requests sent together can't pass it.
+- `src/store/account.ts` (who is signed in, merging progress, signing out), `src/store/cloud.ts` (which cloud design the pad came from), `src/components/CloudDesigns.tsx` (Save, My designs, the newer-copy question).
+- Lessons sync from the Learn page and the sandbox; scenarios from the sandbox.
+- Signing out clears finished progress from the browser once the account has it. The design on the pad stays, as D42(f) names only progress.
+- Tests first: 30 new (14 Worker, 15 account and cloud, 1 lessons). 1,301 tests, both typechecks and the build pass. No engine change.
+- In the browser (local Worker, made-up user, since deleted): merge at sign-in, save, save again, conflict and replace, reload, New, open, declined open, delete, a lesson finished on Learn, sign-out. Below about 1,200px the bar takes one more row when signed in.
+- Not verified: two real computers (the second was simulated), a screen reader, the live site.
+- Before pushing: `npx wrangler d1 migrations apply sandbox --remote`.

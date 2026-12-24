@@ -1,5 +1,5 @@
 // D42(h): sign-in, sign-out and account deletion, with a fake GitHub and clock, and the real tables in SQLite.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { type AccountDeps, handleAccount } from "./account";
@@ -13,6 +13,7 @@ function fakeD1(sqlite: DatabaseSync) {
   const statement = (sql: string, args: (string | number)[] = []) => ({
     bind: (...a: (string | number)[]) => statement(sql, a),
     first: async () => sqlite.prepare(sql).get(...args) ?? null,
+    all: async () => ({ results: sqlite.prepare(sql).all(...args) }),
     run: async () => sqlite.prepare(sql).run(...args),
     exec: () => sqlite.prepare(sql).run(...args),
   });
@@ -34,7 +35,8 @@ function fakeD1(sqlite: DatabaseSync) {
 
 function setup() {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(new URL("./migrations/0001_accounts.sql", import.meta.url), "utf8"));
+  const folder = new URL("./migrations/", import.meta.url);
+  for (const file of readdirSync(folder).sort()) sqlite.exec(readFileSync(new URL(file, folder), "utf8"));
   const seen = { clock: NOON, calls: [] as { url: string; init: RequestInit }[], logs: [] as unknown[] };
   const github = { person: { id: 7, login: "ada", name: "Ada L" as string | null, email: "ada@x.test" }, tokenReply: { access_token: "gho_secret" } as object, status: 200 };
   const deps: AccountDeps = {
@@ -244,7 +246,180 @@ describe("when something is missing", () => {
 
   it("refuses an unknown route, and never lets an answer be cached", async () => {
     const s = setup();
-    expect((await handleAccount(get("/api/auth/other"), s.deps)).status).toBe(400);
+    const { cookie } = await signIn(s);
+    expect((await handleAccount(get("/api/auth/other", cookie), s.deps)).status).toBe(400);
     expect((await handleAccount(get("/api/account"), s.deps)).headers.get("Cache-Control")).toBe("no-store");
+  });
+});
+
+/** A signed-in person's calls. */
+async function person(s: Setup, id = 7, login = "ada") {
+  s.github.person = { id, login, name: login, email: "" };
+  const { cookie } = await signIn(s);
+  const call = async (method: string, path: string, body?: unknown, origin = SITE) =>
+    read(
+      await handleAccount(
+        new Request(SITE + path, { method, headers: { Cookie: cookie, ...(method === "GET" ? {} : { Origin: origin }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+        s.deps,
+      ),
+    );
+  const save = (name: string, document = "{}") => call("POST", "/api/designs", { name, document });
+  return { cookie, call, save };
+}
+const refused = (status: number, error: string) => ({ status, body: { error } });
+
+describe("cloud designs", () => {
+  it("saves, lists newest first, opens, replaces and deletes", async () => {
+    const s = setup();
+    const ada = await person(s);
+    expect(await ada.save(" Shop ", '{"a":1}')).toEqual({ status: 200, body: { id: 1, name: "Shop", revision: 1 } });
+    s.seen.clock += 1000;
+    await ada.save("Chat");
+    expect(await ada.call("GET", "/api/designs")).toEqual({
+      status: 200,
+      body: { designs: [{ id: 2, name: "Chat", revision: 1, updated: NOON + 1000 }, { id: 1, name: "Shop", revision: 1, updated: NOON }] },
+    });
+    expect(await ada.call("PUT", "/api/designs/1", { revision: 1, document: '{"a":2}' })).toEqual({ status: 200, body: { id: 1, name: "Shop", revision: 2 } });
+    expect(await ada.call("GET", "/api/designs/1")).toEqual({ status: 200, body: { id: 1, name: "Shop", revision: 2, document: '{"a":2}' } });
+    expect((await ada.call("DELETE", "/api/designs/1")).status).toBe(200);
+    expect(await ada.call("GET", "/api/designs/1")).toEqual(refused(404, "NOT_FOUND"));
+  });
+
+  it("holds 20: the 21st is DESIGN_LIMIT, and replacing one of the 20 still works", async () => {
+    const s = setup();
+    const ada = await person(s);
+    for (let i = 1; i <= 20; i++) expect((await ada.save(`d${i}`)).status).toBe(200);
+    expect(await ada.save("d21")).toEqual(refused(409, "DESIGN_LIMIT"));
+    expect((await ada.call("PUT", "/api/designs/3", { revision: 1, document: "{}" })).status).toBe(200);
+    expect((await (await person(s, 8, "bob")).save("bob's")).status).toBe(200);
+    expect(s.count("designs")).toBe(21);
+  });
+
+  it("takes 102,400 bytes and refuses 102,401, counting bytes and not characters", async () => {
+    const ada = await person(setup());
+    const sized = (bytes: number, fill = "x") => JSON.stringify(fill.repeat((bytes - 2) / new TextEncoder().encode(fill).length));
+    expect((await ada.save("fits", sized(102_400))).status).toBe(200);
+    expect(await ada.save("over", sized(102_401))).toEqual(refused(413, "TOO_LARGE"));
+    expect((await ada.save("fits", sized(102_400, "é"))).status).toBe(200);
+    expect(await ada.save("over", sized(102_402, "é"))).toEqual(refused(413, "TOO_LARGE"));
+    expect((await ada.save("escapes", JSON.stringify(Array(34_132).fill("")))).status).toBe(200); // nearly all quotes: doubled in the request
+    expect(await ada.call("PUT", "/api/designs/1", { revision: 1, document: sized(102_401) })).toEqual(refused(413, "TOO_LARGE"));
+  });
+
+  it("allows 200 saves a day, refuses 201, and starts again at 00:00 UTC", async () => {
+    const s = setup();
+    const ada = await person(s);
+    await ada.save("d");
+    for (let revision = 1; revision <= 199; revision++) expect((await ada.call("PUT", "/api/designs/1", { revision, document: "{}" })).status).toBe(200);
+    expect(await ada.call("PUT", "/api/designs/1", { revision: 200, document: "{}" })).toEqual(refused(429, "SAVE_LIMIT"));
+    expect(await ada.save("new")).toEqual(refused(429, "SAVE_LIMIT"));
+    s.seen.clock = Date.UTC(2026, 11, 25) - 1;
+    expect(await ada.save("new")).toEqual(refused(429, "SAVE_LIMIT"));
+    s.seen.clock += 1;
+    expect((await ada.save("new")).status).toBe(200);
+  });
+
+  it("two computers from revision 3: the first makes 4, the second gets CONFLICT and 4 is unchanged", async () => {
+    const ada = await person(setup());
+    await ada.save("d");
+    for (const revision of [1, 2]) await ada.call("PUT", "/api/designs/1", { revision, document: "{}" });
+    expect((await ada.call("PUT", "/api/designs/1", { revision: 3, document: '"first"' })).body).toMatchObject({ revision: 4 });
+    expect(await ada.call("PUT", "/api/designs/1", { revision: 3, document: '"second"' })).toEqual(refused(409, "CONFLICT"));
+    expect((await ada.call("GET", "/api/designs/1")).body).toMatchObject({ revision: 4, document: '"first"' });
+  });
+
+  it("never uses a deleted design's id again", async () => {
+    const ada = await person(setup());
+    await ada.save("old");
+    await ada.call("DELETE", "/api/designs/1");
+    expect((await ada.save("new")).body).toMatchObject({ id: 2 });
+    expect(await ada.call("PUT", "/api/designs/1", { revision: 1, document: "{}" })).toEqual(refused(404, "NOT_FOUND"));
+  });
+
+  it("answers NOT_FOUND for someone else's design, and leaves it alone", async () => {
+    const s = setup();
+    const ada = await person(s);
+    await ada.save("Shop", '"mine"');
+    const bob = await person(s, 8, "bob");
+    expect(await bob.call("GET", "/api/designs/1")).toEqual(refused(404, "NOT_FOUND"));
+    expect(await bob.call("PUT", "/api/designs/1", { revision: 1, document: "{}" })).toEqual(refused(404, "NOT_FOUND"));
+    expect(await bob.call("DELETE", "/api/designs/1")).toEqual(refused(404, "NOT_FOUND"));
+    expect((await bob.call("GET", "/api/designs")).body).toEqual({ designs: [] });
+    expect((await ada.call("GET", "/api/designs/1")).body).toMatchObject({ revision: 1, document: '"mine"' });
+  });
+
+  it("refuses a bad name, text that isn't JSON, extra fields and odd ids", async () => {
+    const ada = await person(setup());
+    for (const body of [{ name: "  ", document: "{}" }, { name: "x".repeat(81), document: "{}" }, { name: "d", document: "{" }, { name: "d", document: {} }, { name: "d", document: "{}", user_id: 9 }, { name: "d" }]) {
+      expect(await ada.call("POST", "/api/designs", body)).toEqual(refused(400, "BAD_REQUEST"));
+    }
+    expect((await ada.save("x".repeat(80))).status).toBe(200);
+    for (const id of ["abc", "-1", "1/2", ""]) expect((await ada.call("GET", `/api/designs/${id}`)).status).toBe(400);
+  });
+});
+
+describe("progress", () => {
+  const sync = (p: Awaited<ReturnType<typeof person>>, lesson: string[], scenario: string[] = []) => p.call("POST", "/api/progress", { scenario, lesson });
+
+  it("merges {a, b} with {b, c} into {a, b, c}; merging again changes nothing", async () => {
+    const s = setup();
+    const ada = await person(s);
+    await sync(ada, ["b", "c"]);
+    const merged = { status: 200, body: { scenario: ["s1"], lesson: ["a", "b", "c"] } };
+    expect(await sync(ada, ["a", "b"], ["s1"])).toEqual(merged);
+    expect(await sync(ada, ["a", "b"], ["s1"])).toEqual(merged);
+    expect(await sync(ada, [])).toEqual(merged);
+    expect(s.count("progress")).toBe(4);
+    expect((await sync(await person(s, 8, "bob"), [])).body).toEqual({ scenario: [], lesson: [] });
+  });
+
+  it("refuses items that can't be ids, and can't be filled without end", async () => {
+    const s = setup();
+    const ada = await person(s);
+    for (const bad of ["", "x".repeat(61), "a b", "<b>"]) expect((await sync(ada, [bad])).status).toBe(400);
+    const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => `l${from + i}`);
+    expect((await sync(ada, many(0, 101))).status).toBe(400);
+    for (let i = 0; i < 10; i++) await sync(ada, many(i * 100, 100));
+    expect(s.count("progress")).toBe(200);
+  });
+});
+
+describe("saves and progress need an account", () => {
+  const ROUTES = [["GET", "/api/designs"], ["POST", "/api/designs"], ["GET", "/api/designs/1"], ["PUT", "/api/designs/1"], ["DELETE", "/api/designs/1"], ["POST", "/api/progress"]] as const;
+
+  it("answers SIGNED_OUT without one", async () => {
+    const s = setup();
+    for (const [method, path] of ROUTES) expect(await read(await handleAccount(change(method, path), s.deps)), `${method} ${path}`).toEqual(SIGNED_OUT);
+  });
+
+  it("refuses changes from another origin", async () => {
+    const s = setup();
+    const ada = await person(s);
+    await ada.save("Shop");
+    for (const [method, path] of ROUTES.filter(([m]) => m !== "GET")) {
+      expect((await ada.call(method, path, { name: "x", document: "{}", revision: 1 }, "https://evil.test")).status).toBe(400);
+    }
+    expect((await ada.call("GET", "/api/designs/1")).body).toMatchObject({ revision: 1 });
+  });
+
+  it("deleting an account removes its designs and progress, and nobody else's", async () => {
+    const s = setup();
+    const ada = await person(s);
+    const bob = await person(s, 8, "bob");
+    for (const p of [ada, bob]) {
+      await p.save("Shop");
+      await p.call("POST", "/api/progress", { scenario: ["s1"], lesson: ["a"] });
+    }
+    await ada.call("DELETE", "/api/account");
+    expect(["users", "sessions", "designs", "progress"].map(s.count)).toEqual([1, 1, 1, 2]);
+    expect((await bob.call("GET", "/api/designs")).body).toMatchObject({ designs: [{ name: "Shop" }] });
+  });
+
+  it("logs no design or name when the database fails", async () => {
+    const s = setup();
+    const ada = await person(s);
+    s.sqlite.exec("DROP TABLE designs");
+    expect(await ada.save("Secret shop", '"secret"')).toEqual(refused(503, "STORAGE_UNAVAILABLE"));
+    expect(s.seen.logs).toEqual([{ event: "STORAGE_UNAVAILABLE" }]);
   });
 });

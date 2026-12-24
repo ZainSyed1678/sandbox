@@ -6,7 +6,8 @@ import { LESSONS } from "../learn";
 import { lessonFromHash, padAt, situation, type Lesson } from "../learn/lessons";
 import { parseDocument } from "../store/document";
 import { sendToSandbox } from "../store/handoff";
-import { countText, finishLesson, readLessons } from "../store/lessonProgress";
+import { addLessons, clearLessons, countText, finishLesson, readLessons } from "../store/lessonProgress";
+import { account } from "../store/useAccount";
 import { designStore } from "../store/useDesign";
 import { Highlighted } from "./ComponentNode";
 import { Canvas } from "./Editor";
@@ -75,6 +76,17 @@ function LearnPage() {
   useEffect(() => {
     if (last && pad.ok) setProgress((p) => finishLesson(() => localStorage, lesson.id, p.finished, LESSON_IDS));
   }, [last, pad, lesson]);
+  // D42f: progress follows the account. This page only shows lessons; scenarios are merged when the sandbox opens.
+  useEffect(() => {
+    account.follow({
+      read: () => ({ scenario: [], lesson: readLessons(() => localStorage, LESSON_IDS) }),
+      add: ({ lesson }) => setProgress((p) => addLessons(() => localStorage, lesson, p.finished, LESSON_IDS)),
+      clear: () => void clearLessons(() => localStorage),
+    });
+    void account.load();
+    return () => account.follow(null);
+  }, []);
+  useEffect(() => void account.sync(), [progress.finished]);
   const highlighted = useMemo(() => new Set(stop.highlight), [stop]);
 
   const openInSandbox = () => {

@@ -13,6 +13,9 @@ import type { Scenario } from "../scenarios/scenarios";
 import { designStore } from "../store/useDesign";
 import type { Template } from "../templates";
 import { asDraft, draftStore } from "../agents/useDraft";
+import { addLessons, clearLessons, readLessons } from "../store/lessonProgress";
+import { LINK_KEY, parseLink } from "../store/cloud";
+import { account, cloud } from "../store/useAccount";
 
 const SAVE_DELAY_MS = 400;
 const HOME = { x: 0, y: 0, zoom: 1 };
@@ -70,11 +73,13 @@ export function Autosave() {
   useEffect(() => {
     if (!viewportInitialized) return; // before this, React Flow drops the saved view
     const saved = readSaved(() => localStorage);
+    const link = readSaved(() => localStorage, LINK_KEY);
     if (!saved.ok) designStore.getState().setProblem(SAVE_REFUSED); // D23c: storage turned off ⇒ empty pad, said once
     else if (saved.text !== null) {
       const parsed = parseDocument(saved.text);
       if (parsed.ok) {
         designStore.getState().load(parsed.doc);
+        if (link.ok) cloud.opened(parseLink(link.text)); // D42e: Save still goes to the same cloud design after a reload
         if (parsed.doc.layout.viewport) void setViewport(parsed.doc.layout.viewport);
       } else {
         designStore.getState().setProblem({ title: "Your saved design couldn't be opened, so the pad starts empty. It is kept until you change something.", errors: parsed.errors.map((e) => e.message) });
@@ -86,6 +91,21 @@ export function Autosave() {
     const saveProgress = createSaver(() => localStorage, SCENARIO_KEY);
     const unsubscribeProgress = scenarioStore.subscribe(({ active, finished }) => {
       if (saveProgress(JSON.stringify({ active, finished })) === "failed") designStore.getState().setProblem(SAVE_REFUSED);
+      void account.sync();
+    });
+    const saveLink = createSaver(() => localStorage, LINK_KEY);
+    const unsubscribeLink = cloud.store.subscribe((s) => void saveLink(JSON.stringify(s.link)));
+    // D42f: progress follows the account, now that this browser's own has been read.
+    account.follow({
+      read: () => ({ scenario: scenarioStore.getState().finished, lesson: readLessons(() => localStorage) }),
+      add: ({ scenario, lesson }) => {
+        scenarioStore.setState((s) => ({ finished: SCENARIOS.map((x) => x.id).filter((id) => s.finished.includes(id) || scenario.includes(id)).sort() }));
+        addLessons(() => localStorage, lesson, []);
+      },
+      clear: () => {
+        scenarioStore.setState({ finished: [] });
+        clearLessons(() => localStorage);
+      },
     });
     // D27b, D29d: a share link or a lesson opens after the saved design has been read, so the question can name what it replaces.
     openFromLesson(setViewport);
@@ -106,6 +126,8 @@ export function Autosave() {
       clearTimeout(timer);
       unsubscribe();
       unsubscribeProgress();
+      unsubscribeLink();
+      account.follow(null);
       window.removeEventListener("hashchange", onHash);
     };
   }, [setViewport, viewportInitialized]);
@@ -141,6 +163,16 @@ export function useDocumentActions() {
       const parsed = parseDocument(await file.text());
       if (parsed.ok) open(parsed.doc);
       else designStore.getState().setProblem({ title: `${file.name} couldn't be imported. Your design is unchanged.`, errors: parsed.errors.map((e) => e.message) });
+    },
+    /** D42e: a design from the account, read like any untrusted file. */
+    openCloud(name: string, document: string): "opened" | "declined" | "refused" {
+      const s = designStore.getState();
+      const hasDesign = s.nodes.length > 0 || s.notes.length > 0;
+      if (hasDesign && !window.confirm(`Open “${name}”? The design on your pad will be replaced. Save or export it first if you want to keep a copy.`)) return "declined";
+      const parsed = parseDocument(document);
+      if (parsed.ok) open(parsed.doc);
+      else s.setProblem({ title: `“${name}” couldn't be opened. Your design is unchanged.`, errors: parsed.errors.map((e) => e.message) });
+      return parsed.ok ? "opened" : "refused";
     },
     /** D25a: a template is a saved document; it replaces the design (after a confirmation if there is one) and opens editable. */
     openTemplate(template: Template) {

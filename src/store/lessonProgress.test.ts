@@ -1,6 +1,6 @@
 // D42f (M58): finished lessons, kept in this browser.
 import { describe, expect, it } from "vitest";
-import { countText, finishLesson, LESSONS_KEY, readLessons } from "./lessonProgress";
+import { addLessons, clearLessons, countText, finishLesson, LESSONS_KEY, readLessons } from "./lessonProgress";
 
 const KNOWN = ["a", "b", "c"];
 
@@ -47,6 +47,16 @@ describe("finishLesson", () => {
     const s = fakeStorage();
     s.refuse = true;
     expect(finishLesson(() => s, "b", ["a"], KNOWN)).toEqual({ finished: ["a", "b"], saved: false });
+  });
+});
+
+describe("without the list of lessons (the sandbox)", () => {
+  it("keeps anything shaped like an id and drops the rest", () => {
+    const s = fakeStorage('["c","new-one",7,"","a b"]');
+    expect(readLessons(() => s)).toEqual(["c", "new-one"]);
+    expect(addLessons(() => s, ["a"], [])).toEqual({ finished: ["a", "c", "new-one"], saved: true });
+    clearLessons(() => s);
+    expect(readLessons(() => s)).toEqual([]);
   });
 });
 

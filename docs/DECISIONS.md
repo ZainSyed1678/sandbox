@@ -2629,12 +2629,13 @@ Each teaches an idea the others don't. Instagram and X are left out because Imag
 ### (d) What is stored
 | Table | Columns |
 |---|---|
-| `users` | id, provider and provider id (unique together), name, created |
+| `users` | id, provider and provider id (unique together), name, created, the day's saves (for the limit of 200) |
 | `sessions` | token hash, user, expires |
 | `designs` | id, user, name, document, revision, updated |
 | `progress` | user, kind (`scenario` or `lesson`), item; unique together |
 
 - No email address and no IP address.
+- Design ids are never used again, so an old tab can't save over a newer design. An account stops taking new progress at about 200 items, far above what the app has.
 - **Delete my account** removes every row of that user in one step, after a confirmation. It can't be undone.
 - Every query on designs, progress and sessions includes the user's id. Someone else's design answers `NOT_FOUND`, the same as one that doesn't exist.
 
@@ -2644,6 +2645,8 @@ Each teaches an idea the others don't. Instagram and X are left out because Imag
 - **Two computers:** a save sends the revision it started from. If the cloud copy is newer, the answer is `CONFLICT`, and the student chooses: replace it, or save as a new design. Nothing is overwritten silently.
 - The Worker checks size, name and that the text is JSON. The browser reads a cloud design through `parseDocument` (D23b), like any untrusted file.
 - Opening a cloud design over a pad with a design asks first. It ends any scenario (D28d).
+- The browser remembers which cloud design the pad came from, also after a reload. When anything else takes the pad (a template, a draft, a scenario's solution), that is forgotten and the next Save asks for a name.
+- Every attempt that reaches the database counts towards the 200, also one refused as `CONFLICT` or `DESIGN_LIMIT`.
 - A failed save says so and leaves the pad and the browser copy as they are.
 
 ### (f) Progress

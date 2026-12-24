@@ -73,7 +73,7 @@ export function TopBar() {
             className="no-spin h-[30px] w-[88px] rounded-sheet border border-pencil bg-sheet px-2 text-right font-figures text-[14px] font-semibold text-ink hover:border-ink"
           />
         </div>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {offered && (
             <button
               type="button"

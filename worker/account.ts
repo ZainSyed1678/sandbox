@@ -1,6 +1,7 @@
 // D42: optional accounts. GitHub sign-in, sign-out and account deletion. The database, clock and GitHub come in through AccountDeps.
 import { z } from "zod";
 import { type LogEntry, Refusal, refuse } from "./handler";
+import { handleSaves } from "./saves";
 
 /** The only sites a sign-in may return to. Anything else has no accounts. */
 const SITES = ["https://sandbox.sysdesign.workers.dev", "http://localhost:8787"];
@@ -127,20 +128,21 @@ export async function handleAccount(request: Request, deps: AccountDeps | null):
       return reply({ user: user && { name: user.name } });
     }
 
-    // Everything below changes something, so it must come from the site's own pages.
-    if (request.headers.get("Origin") !== site) throw new Refusal("BAD_REQUEST");
+    // A change must come from the site's own pages.
+    if (request.method !== "GET" && request.headers.get("Origin") !== site) throw new Refusal("BAD_REQUEST");
     if (route === "POST /api/auth/signout") {
       await deps.db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(readCookie(request, SESSION))).run();
       return reply({}, setCookie(SESSION, "", 0));
     }
+    // Everything below belongs to somebody.
+    const user = await currentUser(request, deps);
+    if (!user) throw new Refusal("SIGNED_OUT");
     if (route === "DELETE /api/account") {
-      const user = await currentUser(request, deps);
-      if (!user) throw new Refusal("SIGNED_OUT");
       // Every table that belongs to a user is ON DELETE CASCADE, so this one statement removes it all.
       await deps.db.prepare("DELETE FROM users WHERE id = ?").bind(user.id).run();
       return reply({}, setCookie(SESSION, "", 0));
     }
-    throw new Refusal("BAD_REQUEST");
+    return reply(await handleSaves(route, request, deps.db, user.id, deps.now()));
   } catch (e) {
     if (e instanceof Refusal) return refuse(e.code);
     deps?.log({ event: "STORAGE_UNAVAILABLE" });

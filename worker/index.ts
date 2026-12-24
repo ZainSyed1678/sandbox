@@ -45,7 +45,7 @@ export default {
   fetch(request, env) {
     const { SESSION_SECRET, TURNSTILE_SECRET, GROQ_API_KEY, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET } = env;
     const { pathname } = new URL(request.url);
-    if (pathname === "/api/account" || pathname.startsWith("/api/auth/")) {
+    if (/^\/api\/(account|auth|designs|progress)(\/|$)/.test(pathname)) {
       const ready = env.DB && GITHUB_CLIENT_ID && GITHUB_CLIENT_SECRET;
       return handleAccount(
         request,
