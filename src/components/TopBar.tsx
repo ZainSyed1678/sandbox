@@ -9,6 +9,7 @@ import { TEMPLATES } from "../templates";
 import { SCENARIOS } from "../scenarios";
 import { ThemeToggle } from "./ThemeToggle";
 import { useScenario } from "../store/useScenario";
+import { countText } from "../store/lessonProgress";
 import { draftOffered } from "../agents/store";
 import { draftStore, useDraft } from "../agents/useDraft";
 
@@ -110,7 +111,7 @@ export function TopBar() {
                 <option key={t.id} value={`t:${t.id}`}>{t.title}: {t.lesson}</option>
               ))}
             </optgroup>
-            <optgroup label="Scenarios">
+            <optgroup label={`Scenarios (${countText(finished, SCENARIOS.map((s) => s.id))})`}>
               {SCENARIOS.map((s) => (
                 <option key={s.id} value={`s:${s.id}`}>
                   {finished.includes(s.id) ? "✓ " : ""}{s.title} ({s.kind === "guided" ? "guided build" : "challenge"}){finished.includes(s.id) ? ", finished" : ""}

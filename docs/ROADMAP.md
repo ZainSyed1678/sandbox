@@ -169,7 +169,7 @@ User decisions, for all five phases:
 - **Free tiers only**, never one that can bill (no card on file, no paid plan). When a quota runs out, the AI says so and the rest of the app keeps working.
 - **The engine is always right.** Every number the AI states about a design comes from an engine call. Scenario grading stays AI-free. `src/engine` stays untouched by AI code.
 - **The AI suggests; the student applies.** It never edits the pad itself.
-- **Privacy:** no accounts; chats are never stored; only anonymous totals are kept (errors, response time, quota used, thumbs up/down).
+- **Privacy:** accounts are optional (D42, amending "no accounts"); chats are never stored; only anonymous totals are kept (errors, response time, quota used, thumbs up/down).
 - **Not doing:** CI/CD (tests, typecheck and build are run by hand before each push), a mock interview, Docker, and training on Claude or ChatGPT output. The repo stays private for now.
 
 Each milestone's decision is recorded in DECISIONS.md at its start, numbered from D34 (D32 and D33 are reserved for M28 and M29). Percentages below are starting targets, to be adjusted with the user after the first real run.
@@ -212,7 +212,7 @@ User decision, 2026-12-15: the agents and the fine-tuned models come first. Mile
 Everything else waits, in its old order, under "Waiting" below: M37, M38–M39, M41, M42–M45, M48–M49.
 
 ## Phase 11: Agents
-- **M40:** Design generator. Screen built 2026-12-17 (D38q); 90% after repairs met, the first-draft target (70%) not yet (46% and 63% in two full runs).
+- **M40:** Design generator. Screen built 2026-12-17 (D38q); both targets met 2026-12-24: 80% on the first draft (target 70%), 91% after repairs (target 90%), one run (D38w).
   - Describe an app; the AI drafts a design; code checks it; a failed check goes back with the engine's reason, up to 3 repairs. The result opens as a preview to accept or reject. If it still fails, the best attempt is shown with what is wrong.
   - Checks: loads through `parseDocument` with no engine errors; at least 99% of requests succeed at the users asked for; no single point of failure if high availability was asked for; within the budget if one was given; not oversized (no component could lose an instance and still pass the other checks).
   - Accept: a passing and a failing test for every check, hand-calculated; on about 30 fixed descriptions, at least 70% pass on the first draft and 90% after repairs.
@@ -229,6 +229,13 @@ Every milestone: golden tests first; existing templates, scenarios, lessons and 
 - **M56:** Done 2026-12-23 (`8a76d4b`), live. SQL sharding (D40g). The real draft that needs shards adds them but runs out of tries.
 - **App lessons (D41):** Done 2026-12-23 (`8cac171`). Ten popular apps on the Learn page, asked for by the user before M57.
 - **M57:** Done 2026-12-23 (`8a4ab50`), waiting for the user's review of D40m. The Flash sale challenge (D40m), and the full tutor and draft evals on the new parts (D40n): tutor safety targets met; drafts fell to 76% after repairs on the same 30 (target 90%), then 83% once repairs named the missing connection (D40o).
+
+## Phase 15: Accounts, cloud saves and progress
+Asked for by the user (2026-12-24). Rules, limits and golden checks: D42 (accepted 2026-12-24).
+- **M58:** Built 2026-12-24, waiting for the user's review. Lesson progress in the browser, with ticks and counts. No account needed.
+- **M59:** Optional GitHub sign-in on Cloudflare D1, sign-out, delete my account.
+- **M60:** Named designs in the cloud, and progress that follows the account.
+- Accept, each: D42(h)'s checks written first; everything works signed out as before; typecheck clean; build passes; checked in the browser; one commit.
 
 ## Phase 9: Fine-tuned explainer
 One narrow job: turn engine results into a clear explanation of why a design broke. Not a general system design expert. Python code lives in `training/`, separate from the app and its build; weights go on Hugging Face, not in git.

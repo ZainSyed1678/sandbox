@@ -6,6 +6,7 @@ import { LESSONS } from "../learn";
 import { lessonFromHash, padAt, situation, type Lesson } from "../learn/lessons";
 import { parseDocument } from "../store/document";
 import { sendToSandbox } from "../store/handoff";
+import { countText, finishLesson, readLessons } from "../store/lessonProgress";
 import { designStore } from "../store/useDesign";
 import { Highlighted } from "./ComponentNode";
 import { Canvas } from "./Editor";
@@ -13,6 +14,8 @@ import { ThemeToggle } from "./ThemeToggle";
 
 const secondary = "h-[30px] rounded-sheet border border-pencil bg-sheet px-3 text-[13px] font-semibold text-ink hover:border-ink disabled:cursor-not-allowed disabled:opacity-50";
 const primary = "h-[30px] rounded-sheet bg-pen px-3 text-[13px] font-semibold text-on-pen hover:bg-pen-deep disabled:cursor-not-allowed disabled:opacity-50";
+
+const LESSON_IDS = LESSONS.map((l) => l.id);
 
 /** D29f: lessons on the left, the read-only pad in the middle, the walkthrough on the right. */
 export function Learn() {
@@ -27,6 +30,7 @@ function LearnPage() {
   const [lesson, setLesson] = useState<Lesson>(LESSONS[0]!);
   const [index, setIndex] = useState(0);
   const [refused, setRefused] = useState(false);
+  const [progress, setProgress] = useState<{ finished: string[]; saved: boolean }>({ finished: [], saved: true });
   const { fitView, setViewport } = useReactFlow();
 
   // The open lesson lives in the URL fragment, so it can be linked and survives a reload (D29f).
@@ -62,8 +66,15 @@ function LearnPage() {
   }, [lesson, fitView, setViewport]);
 
   const apps = !!lesson.source; // D41c: the list shows the open lesson's group
+  const group = LESSONS.filter((l) => !!l.source === apps);
   const stop = lesson.stops[index]!;
   const last = index === lesson.stops.length - 1;
+
+  // D42f: opening the last stop finishes the lesson. Storage is only there in the browser, so it is read after the first paint.
+  useEffect(() => setProgress({ finished: readLessons(() => localStorage, LESSON_IDS), saved: true }), []);
+  useEffect(() => {
+    if (last && pad.ok) setProgress((p) => finishLesson(() => localStorage, lesson.id, p.finished, LESSON_IDS));
+  }, [last, pad, lesson]);
   const highlighted = useMemo(() => new Set(stop.highlight), [stop]);
 
   const openInSandbox = () => {
@@ -90,15 +101,20 @@ function LearnPage() {
             ))}
           </div>
           {apps && <p className="mb-3 text-[12px] leading-4 text-pencil">Small teaching models, based on what each company has published. The sizes, numbers and prices are ours, not theirs.</p>}
+          <p className="mb-2 text-[12px] leading-4 text-pencil" role="status">{countText(progress.finished, group.map((l) => l.id))}</p>
+          {!progress.saved && <p className="mb-2 text-[12px] leading-4" role="alert">This browser refused to save your progress (storage is full or turned off).</p>}
           <ul className="flex flex-col gap-1">
-            {LESSONS.filter((l) => !!l.source === apps).map((l) => (
+            {group.map((l) => (
               <li key={l.id}>
                 <a
                   href={`#${l.id}`}
                   aria-current={l.id === lesson.id ? "true" : undefined}
                   className={`block rounded-sheet border px-3 py-2 ${l.id === lesson.id ? "border-pen bg-sheet" : "border-transparent hover:border-rule"}`}
                 >
-                  <span className="block font-semibold">{l.title}</span>
+                  <span className="flex justify-between gap-2 font-semibold">
+                    {l.title}
+                    {progress.finished.includes(l.id) && <span className="text-pen"><span aria-hidden>✓</span><span className="sr-only">, finished</span></span>}
+                  </span>
                   <span className="block text-[12px] leading-4 text-pencil">{l.summary}</span>
                 </a>
               </li>

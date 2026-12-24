@@ -2081,7 +2081,7 @@ The prompt is part of the Worker, so the live site needs a deploy.
 - **The first draft is now the gap.** Its 15 failures: 8 a cache with nothing behind it, 6 a part without a second copy in a highly available design, 1 a load balancer with unlike targets.
 
 ### (u) Code connects a cache and adds second copies (2026-12-23)
-**Status:** Accepted by the user, both parts; built. Not yet rerun with the model. Amends (l), (r) and D40(o): so far every connection, and every copy high availability needs, was the model's to add.
+**Status:** Accepted by the user, both parts; built. Run with the model 2026-12-24: see (w). Amends (l), (r) and D40(o): so far every connection, and every copy high availability needs, was the model's to add.
 
 **Why.** In (t)'s run, 14 of the 15 drafts that failed on the first try made one of two mistakes: a cache with nothing behind it (8), or one copy of a part in a highly available design (6). In both, the engine already knows the repair and the feedback already spells it out, so a whole AI call goes on copying it.
 
@@ -2130,7 +2130,7 @@ Then shrink, trim (t) and check as now. The student sees each step under "Sized 
 **Built, 2026-12-23.** The finished code gives the same first-draft counts on the saved drafts as the table's last column, and changes none of the 35 reference designs. **Still to do:** the 35 drafts with the model, about 1,500 neurons, after midnight UTC: about 9,600 of the day's 10,000 are used.
 
 ### (v) Code fixes two wrong connections, and an app must read its data (2026-12-23)
-**Status:** Accepted by the user, both parts; built. Not yet run with the model. Amends (c), (l), (s) and (u). Part 1 takes connections from the model again, and part 2 makes a check stricter.
+**Status:** Accepted by the user, both parts; built. Run with the model 2026-12-24: see (w). Amends (c), (l), (s) and (u). Part 1 takes connections from the model again, and part 2 makes a check stricter.
 
 **Why.** (u) ended with two mistakes that make up most of the first drafts still failing, and said neither has one clear repair. Reading them again, most do: the feedback already names the exact change. (t) also left a gap: a design that never reads its database passes. Among first drafts that pass today, 12 of 128 do this, including two of the five link shorteners, which never look up a link, and a school portal that never reads a timetable.
 
@@ -2179,6 +2179,23 @@ Then shrink, trim (t) and check as now. The student sees each step under "Sized 
 - **budget-docs (t):** sql1 is now read too. Behind the CDN it gets 240 misses + 600 writes = 840 instead of 600, still an M ⇒ **$450**, unchanged.
 
 **Built, 2026-12-23.** The finished code gives the table's last column on the saved drafts (136 of 175 on Dec 23; 145 in some try) and changes none of the 35 reference designs. The user had (v) built before (u)'s rerun. Commit `cb5112b` holds (u) without (v), so the two can still be measured apart: the 35 drafts from that commit, then from the current code, about 1,500 neurons each.
+
+### (w) Both runs with the real model (2026-12-24)
+All 35 descriptions on GLM, once with (u) alone (commit `cb5112b`) and once with (u) and (v). No errors.
+
+| | (t), Dec 23 | (u) | (u) and (v) | Target |
+|---|---|---|---|---|
+| First draft | 20 (57%) | 26 (74%) | **28 (80%)** | 70% |
+| After repairs | 33 (94%) | 33 (94%) | **32 (91%)** | 90% |
+| Calls | not compared | 49 | 49 | |
+| Neurons | not compared | 1,108 | 1,144 | |
+
+- **Both targets are met, in both runs.** Each is one run: the difference between (u) and (v) is one or two drafts and may be chance. (v) also has a stricter check.
+- **All 3 that still fail are over budget:**
+  - `budget-ha-booking`, $1,060 against $700. The model added a search index ($320) and a queue with a worker ($260). No single change fits, so the feedback named none, and the model sent the same design three more times.
+  - `budget-docs`, $710 against $500. Told to put a CDN in front of api1, the model put it beside api1, behind the load balancer. After that the feedback had no suggestion left.
+  - `budget-ha-files`, $340 against $300. The feedback offered to leave out db1 or storage1; the model kept both for two tries, reasonably, since file sharing needs both.
+- **Possible next step, not decided:** when no single change fits, let the feedback offer two together.
 
 ## D39 — Groq as the fallback model
 
@@ -2578,3 +2595,90 @@ Each teaches an idea the others don't. Instagram and X are left out because Imag
 - **Google Search**, 20,000: 95% searchers ⇒ 1,900; crawler1 ⇒ 100 pages. cache1 (40% hits) passes 1,140; search1 1,240 ÷ 2,400 = **51%**; worker1 100 ÷ 200 = **50%**. $40 + 800 + 80 + 960 + 60 + 200 = **$2,140**. worker1 down: 100%. cache1 down (fallback on): search1 2,000 ÷ 2,400 = **83%**, 100% succeed.
 - **ChatGPT**, 6,000 users, 1 a minute, half writes: 100 a second. gpu1 (an API server with workMs 1,000, no waiting, $500 a unit; 20 × L = 80 a second) 50 ⇒ **62%**, $40,000; db1 (M, 2 replicas) replicas 150 ÷ 2,000 = **7%**. $20 + 200 + 40,000 + 600 = **$40,820**. 12,000: 150 of 200 pass: **75%** succeed, **25%** throttled, gpu1 75 ⇒ **93%**. gpu1 down: **50%**.
 - **Wikipedia**, 100,000 users, 99% reads: 10,000 a second. cdn1 (90% hits) 9,900 ⇒ 9%; lb1 990 + 100 = **1,090**; api1 (4 × M) **54%**; cache1 (80% hits) passes 198; db1 (M, 2 replicas) 398 ÷ 2,000 = **19%**. $100 + 40 + 400 + 80 + 600 + 60 + 200 = **$1,480**. 180,000: cdn1 17,820 ⇒ 17%, api1 1,962 ⇒ **98%**, 100% succeed. cdn1 down (fallback on): api1 10,000 ÷ 2,000 = **500%**, **20%** succeed.
+
+---
+
+## D42 — Accounts, cloud saves and progress
+
+**Status:** Accepted by the user, 2026-12-24, with the three answers at the end.
+
+**Amends:** "Privacy: no accounts" in the roadmap (Phases 8–13), and the roadmap's Later entry that left accounts until a free option was chosen. Chats are still never stored, and the tutor's daily limit still goes by address (D34d), so nothing links an account to a question.
+
+### (a) Scope
+- **An account is optional.** Signed out, everything works as today: the browser autosave (D23c), Export, share links, scenarios, lessons and the AI.
+- **An account adds two things:** named designs kept in the cloud, and progress that follows the student to another computer.
+- **Not included:** passwords, email, teams, public profiles, live collaboration, teacher views.
+- `src/engine` is untouched.
+
+### (b) Free options compared
+| | Where it runs | At the free limit |
+|---|---|---|
+| **Cloudflare D1 (proposed)** | Beside the Worker the app already has | Queries return errors until 00:00 UTC |
+| Supabase or Neon | A second company, with its own keys and limits | Not looked up |
+
+- D1's free plan: 5 million rows read and 100,000 rows written a day, 500 MB a database, 2 MB a row. Its docs describe errors at the limit and no charge; they don't say in so many words that a Free account can never be billed. The account must stay without a paid plan.
+- The Worker's free limits also apply: 100,000 requests a day, 10 ms of CPU each. So **the engine doesn't run in the Worker**.
+
+### (c) Sign-in: GitHub first
+- GitHub needs no review of the app and gives a public name and id without asking for any permission. Google reaches more students, but its pages didn't settle whether a public app with over 100 users needs verification. It can be added later: the user's key already names the provider.
+- **Flow:** authorization code with `state` and PKCE (S256), run by the Worker. No scope is requested. GitHub's access token is used once, to read the id and name, and is never stored.
+- **Session:** 32 random bytes in a cookie (`__Host-`, HttpOnly, Secure, SameSite=Lax) for 30 days. The database holds only its SHA-256 hash, so a leaked database can't be used to sign in.
+- **Changes are refused** unless the request's `Origin` is the site itself.
+- **Return address:** always the sandbox, never a value from the request. The live one is `https://sandbox.sysdesign.workers.dev/api/auth/callback` (site confirmed by the user, 2026-12-24); the local one is `http://localhost:8787/api/auth/callback`.
+
+### (d) What is stored
+| Table | Columns |
+|---|---|
+| `users` | id, provider and provider id (unique together), name, created |
+| `sessions` | token hash, user, expires |
+| `designs` | id, user, name, document, revision, updated |
+| `progress` | user, kind (`scenario` or `lesson`), item; unique together |
+
+- No email address and no IP address.
+- **Delete my account** removes every row of that user in one step, after a confirmation. It can't be undone.
+- Every query on designs, progress and sessions includes the user's id. Someone else's design answers `NOT_FOUND`, the same as one that doesn't exist.
+
+### (e) Cloud saves
+- **Saving is a button, not automatic.** The browser autosave stays as the safety net. This avoids most conflicts between two computers and keeps writes far below the daily limit.
+- **Limits:** 20 designs a person, 100 KB a design, 200 saves a day a person. A full 20 × 100 KB is 2 MB, so 500 MB holds 250 people at the very maximum. The app's four templates are 1–3 KB each.
+- **Two computers:** a save sends the revision it started from. If the cloud copy is newer, the answer is `CONFLICT`, and the student chooses: replace it, or save as a new design. Nothing is overwritten silently.
+- The Worker checks size, name and that the text is JSON. The browser reads a cloud design through `parseDocument` (D23b), like any untrusted file.
+- Opening a cloud design over a pad with a design asks first. It ends any scenario (D28d).
+- A failed save says so and leaves the pad and the browser copy as they are.
+
+### (f) Progress
+- **A scenario** is finished as today (D28d). **A lesson** is finished when its last stop has been opened.
+- Progress is kept in the browser first, so it also works signed out.
+- **Signing in merges:** the account gets everything finished in either place. Progress is only ever added.
+- **Shown** as ticks and "3 of 12" counts in the Learn list and the Open menu. No points, streaks or percentages of mastery: finishing isn't proof of understanding, and the page shouldn't suggest it.
+- The half-finished scenario (step, hints, kept design) stays in the browser.
+- **Signing out** on a shared computer clears finished progress from that browser once the account has it, so the next student doesn't inherit it. If it hasn't been saved yet, the student is told and asked.
+- The Worker can't check that a scenario was really solved. Progress is for the student only and must not be used as a grade.
+
+### (g) Errors
+Added to D34e's codes: `SIGNED_OUT` 401, `NOT_FOUND` 404, `CONFLICT` 409, `DESIGN_LIMIT` 409, `SAVE_LIMIT` 429, `STORAGE_UNAVAILABLE` 503. Without the GitHub secrets or the database, the sign-in button is hidden and the rest of the app is unaffected.
+
+### (h) Golden checks (written first, with a fake GitHub, clock and database)
+- Finished in the browser {a, b} and in the account {b, c} ⇒ **{a, b, c}** in both. Merging again changes nothing.
+- The 20th design saves and the 21st is `DESIGN_LIMIT`; replacing one of the 20 still works. 102,400 bytes pass and 102,401 fail.
+- Save 200 passes, save 201 is `SAVE_LIMIT`, and the first after 00:00 UTC passes.
+- Two computers open revision 3. The first save makes 4; the second gets `CONFLICT` and revision 4 is unchanged.
+- A session works at 30 days less a second and not at 30 days. A signed-out or altered cookie is `SIGNED_OUT`.
+- A wrong or missing `state`, or a sign-in finished after 10 minutes, creates no session.
+- User B reading, saving over or deleting user A's design gets `NOT_FOUND`, and the design is unchanged.
+- A change from another `Origin` is refused. Deleting an account leaves no row of that user in any table.
+- Nothing logged contains a name, a token or a design.
+
+### (i) Steps
+- **M58, progress in the browser:** lesson progress, ticks and counts. Needs no account and no setup.
+- **M59, sign-in:** the database, GitHub sign-in, sign-out, delete my account.
+- **M60, cloud saves and synced progress.**
+
+**The user's part, before M59:** create two GitHub OAuth apps (one for localhost, one for the live site), put the local keys in `.dev.vars` and the live ones in the Worker's secrets, and create the D1 database. Claude gives the exact commands and never sees the keys.
+
+### Settled by the user (2026-12-24)
+1. GitHub alone to start; Google can follow.
+2. Cloud designs are saved with a button.
+3. Opening a lesson's last stop finishes it.
+
+Sources, opened 2026-12-24: [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/), [D1 limits](https://developers.cloudflare.com/d1/platform/limits/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [GitHub OAuth](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps), [Google verification](https://support.google.com/cloud/answer/13464323).

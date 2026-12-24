@@ -1405,3 +1405,28 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Two older test designs never read their data and were given a reader, with new hand-calculated figures (D38v).
 - 1,248 tests and both typechecks pass; the build passes; benchmark median 70.0 ms. Checked in the browser with a faked AI reply, dark mode: an unread database is sent back, both wrong connections are fixed, $420 as calculated.
 - **Not done yet:** the 35 drafts with the real model, for (u) from `cb5112b` and for (v), after midnight UTC. Not checked: light mode, a screen reader, the live site.
+
+### Both draft runs done, targets met (D38w)
+- 35 drafts on GLM, 2026-12-24. With (u) alone (`cb5112b`): first draft 26 (74%), after repairs 33 (94%). With (u) and (v): first draft **28 (80%)**, after repairs **32 (91%)**. Targets are 70% and 90%. One run each.
+- 2,252 neurons for both. The 3 that still fail on the current code are over budget; reasons in D38(w). Not fixed.
+- No code changed. 1,248 tests and both typechecks pass (run before the docs were edited).
+- Not checked: the live site. (v) changed the Worker's prompt, so it needs a deploy.
+
+## Accounts, cloud saves and progress planned: D42 written (Proposed)
+- User request (2026-12-24): sign-in, cloud saves, progress tracking, and drafting.
+- D42: optional GitHub sign-in, Cloudflare D1, a Save button, progress that merges at sign-in. The roadmap has M58-M60.
+- It reverses the "no accounts" rule of Phases 8-13, so it waits for the user's review. Nothing is built.
+
+## M58: progress in the browser (D42f)
+- User accepted D42 and its three suggestions (2026-12-24): GitHub alone, a Save button, a lesson finished at its last stop.
+- `src/store/lessonProgress.ts`: finished lessons under `sds:lessons`, read leniently, only ever added to. It reads again before writing, so two tabs don't undo each other.
+- Learn list: a tick on each finished lesson and "1 of 14 finished", counted for Basics and Popular apps apart. The Open menu's heading says "Scenarios (2 of 6 finished)"; its ticks were there already.
+- If the browser refuses storage, the tick still shows until the page is closed, and the page says it isn't saved.
+- Tests first: 6 new, failing before the code. 1,254 tests, both typechecks and the build pass. No engine change.
+- In the browser (built page): no tick at stop 3, a tick at stop 4 of 4, kept after a reload, refused storage, both groups, the Open menu, dark and light. No console errors.
+- Not verified: a screen reader, the live site, two real tabs side by side (unit-tested).
+- Next: M59, sign-in. It needs the user's two GitHub apps and the D1 database first.
+
+## M59 setup: addresses settled
+- The user confirmed the live site is https://sandbox.sysdesign.workers.dev (2026-12-24); it answers 200. D42(c) now names both GitHub return addresses, live and local.
+- Setup steps given to the user: two GitHub OAuth apps, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `.dev.vars` and in the Worker's secrets, and a D1 database named `sandbox`. No sign-in code yet.
