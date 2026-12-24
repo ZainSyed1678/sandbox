@@ -1466,3 +1466,18 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - `click.mp3` and `whoosh.mp3`: the file names follow Pixabay's pattern (Universfield 351398, ribhavagrawal 230554). Pixabay's licence allows use and changes without credit, but not passing the files on unchanged. Their own pages weren't found, so the source rests on the names.
 - The live site and the public GitHub repo both serve the character and the stone sound; git history keeps them after a replacement.
 - User decision (2026-12-24), after seeing this: keep both as they are.
+
+## Groq switched off on the live site (2026-12-24)
+- User decision after a summary of Groq's terms (D39m). Checked: `GROQ_API_KEY` is gone from the live Worker's secrets, and the site answers.
+- When Cloudflare's daily allowance is used, the AI says so until 00:00 UTC, as before M50.
+- Left before switching on: 8 tutor questions, 30 drafts, and the under-18 question.
+
+## Groq evals finished for the tutor, drafts cut short (2026-12-24, D39n)
+- Tutor: 18 questions, no wrong number shown and no solution given away. Right point 9 of 18, shown 11 of 16.
+- Drafts: 18 of 35 passed; 17 got no answer because gpt-oss reasons past the 800-token answer limit. Two were replayed at 2,000 tokens and came back complete.
+- No code changed. Groq stays off on the live site. The local eval Worker is stopped.
+
+## Longer answers for Groq's drafts (2026-12-24, D39o)
+- Groq's drafts may use 2,000 tokens an answer; the tutor and Cloudflare stay at 800. Two tests added: 1,303 pass, both typechecks clean.
+- Rerun of the 17 unanswered drafts: 13 passed, 1 went over its budget, 3 are left because the day's allowance ran out. Both runs together: 31 of 32 pass.
+- Not deployed. Groq stays off on the live site.

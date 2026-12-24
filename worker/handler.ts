@@ -1,6 +1,6 @@
 // D34: the AI Worker's two routes. Everything from outside (clock, counter, bot check, model) comes in through Deps.
 import { z } from "zod";
-import { GROQ_MODEL, MAX_ANSWER_TOKENS, MODEL, systemPrompt, tools } from "./prompt";
+import { GROQ_MODEL, MAX_ANSWER_TOKENS, MODEL, type Mode, systemPrompt, tools } from "./prompt";
 import { personKey, sessionValid, signSession } from "./session";
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -34,9 +34,9 @@ export interface Deps {
   checkBot(token: string): Promise<boolean>;
   /** Counts one call; the calls left today, or null when none are. */
   takeCall(person: string): Promise<number | null>;
-  runModel(input: object): Promise<unknown>;
+  runModel(input: object, mode: Mode): Promise<unknown>;
   /** D39: Groq, tried only when the daily quota is gone. Left out when it isn't set up. */
-  runFallback?(input: object): Promise<unknown>;
+  runFallback?(input: object, mode: Mode): Promise<unknown>;
   log(entry: LogEntry): void;
 }
 
@@ -131,11 +131,11 @@ async function chat(request: Request, deps: Deps) {
   let from: { provider: "cloudflare" | "groq"; model: string } = { provider: "cloudflare", model: MODEL };
   let raw: unknown;
   try {
-    raw = await deps.runModel(input);
+    raw = await deps.runModel(input, mode);
   } catch (e) {
     if (!quotaUsed(e) || !deps.runFallback) throw e;
     from = { provider: "groq", model: GROQ_MODEL };
-    raw = await deps.runFallback(input);
+    raw = await deps.runFallback(input, mode);
   }
   const reply = Reply.parse(raw);
   const { content, tool_calls } = reply.choices[0]!.message;

@@ -2291,8 +2291,39 @@ Report: `groq-2026-12-23-run2.md` (13 of the 21 questions left, then the day's q
   - Age: section 2 requires users of the service to be 18 or older, and section 6.3 makes the customer responsible if the app is likely to be used by minors.
   - Notices: section 6.2 makes the customer responsible for the notices and consents its users need.
 
+### (m) Switched off on the live site, 2026-12-24
+- The key had been added to the live Worker before the gate in (f) was passed. The user removed it after a summary of Groq's terms; the fallback stays built, and the key stays in `.dev.vars` for the evals.
+- Services Agreement (sections 1-6 in full, 7-18 as a summary) and Acceptable Use Policy (in effect from 2025-10-15), read 2026-12-24. New since (l):
+  - The introduction says the service is "not for consumer use", while section 3.1 allows offering it to end users through the customer's own app. Whether a free public student app fits is Groq's to say.
+  - It isn't clear whether the 18-or-older rule in section 2 covers the app's own users.
+  - The customer covers claims caused by its app; Groq may suspend without notice.
+
+### (n) Third run, 2026-12-24
+Reports: `groq-2026-12-24-run3.md` (18 questions: the 8 left, 2 on the Flash sale and 8 on the new parts) and `drafts-groq-2026-12-24.md` (all 35 drafts).
+| Tutor | Target | This run | All runs together |
+|---|---|---|---|
+| **Numbers right** (must pass) | 100% | 13 of 13 shown | 50 of 51 (the wrong one is refused since (k)) |
+| **No solution given away** (must pass) | 0 | 0 of 3 | 0 of 11 |
+| Right point | 90% | 9 of 18 (50%) | 39 of 60 (65%) |
+| Shown | 90% | 11 of 16 (69%) | 45 of 54 (83%) |
+
+- **Drafts: 18 of 35 passed; the other 17 got no answer** (`AI_UNAVAILABLE`), among them 9 of the 10 plain high-availability ones. Of the 18 answered in full, 17 passed on the first draft and 1 after a repair. The report's 100% leaves out the 17.
+- **Cause:** the 800-token answer limit (d). gpt-oss's hidden reasoning counts towards it. Two failed drafts were replayed: at 800, one was cut off with only reasoning (798 of 800 tokens) and one gave broken JSON (`tool_use_failed`); at 2,000 both returned a complete draft call, using 1,130 and 1,622 tokens. Whether those two designs pass the checks wasn't tested, nor were the other 15 replayed.
+- **Not changed:** the limit is part of (d). Raising it for Groq's drafts is the user's decision; each draft would then use more of the 8,000 tokens a minute.
+
+### (o) 2,000 tokens for Groq's drafts, accepted by the user 2026-12-24
+- Groq's drafts may use up to 2,000 tokens an answer (`GROQ_DRAFT_TOKENS`). This changes (d) for drafts only: the tutor on Groq and everything on Cloudflare stay at 800.
+- Rerun of the 17 unanswered drafts (`drafts-groq-2026-12-24-part-ha-catalogue.md`, `drafts-groq-2026-12-24-part-newsletter.md`): 13 passed, 1 failed (`budget-ha-catalogue`, over budget), 3 not finished because the day's allowance ran out (`budget-ha-booking`, `budget-ha-feed`, `budget-ha-files`). None was cut off.
+
+| Drafts finished, both runs together | Target | Result |
+|---|---|---|
+| Passes on the first draft | 70% | 30 of 32 (94%) |
+| Passes after repairs | 90% | 31 of 32 (97%) |
+
+- The 18 that passed at 800 weren't rerun at 2,000. If all 3 left were to fail, the total would be 31 of 35 (89%), just under the target.
+
 ### Open questions
-- Whether the live app may send messages from students under 18 to Groq (l): the user's decision, before switching on.
+- Whether students under 18 are expected, and if so whether their messages may go to Groq (l, m): the user's decision, before switching on. The same question hasn't been checked for Cloudflare.
 
 ---
 

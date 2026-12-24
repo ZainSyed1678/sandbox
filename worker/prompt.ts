@@ -8,6 +8,8 @@ export const MODEL = "@cf/zai-org/glm-4.7-flash";
 /** D39: answers when Cloudflare's daily quota is used. */
 export const GROQ_MODEL = "openai/gpt-oss-120b";
 export const MAX_ANSWER_TOKENS = 800;
+/** D39(o): Groq's model reasons before it drafts, and that counts: 800 cut off half its drafts. */
+export const GROQ_DRAFT_TOKENS = 2000;
 
 const RULES = `You are the tutor in System Design Sandbox, where a student draws an architecture and an engine calculates its load, failures, latency and cost.
 

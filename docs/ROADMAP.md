@@ -198,7 +198,7 @@ Each milestone's decision is recorded in DECISIONS.md at its start, numbered fro
 User decision, 2026-12-15: the agents and the fine-tuned models come first. Milestone numbers are unchanged.
 
 **Version 1 first** (user, 2026-12-23): before M35, finish what makes the app live with a working AI tutor. M35 onwards is version 2, in the order below.
-- M50: the Groq evals left, Groq's Services Agreement read, the user's decision on switching it on.
+- M50: Groq is off on the live site (user, 2026-12-24) until the last 3 drafts have run (`budget-ha-booking`, `budget-ha-feed`, `budget-ha-files`) and the under-18 question is settled. The tutor evals are done: both safety targets met with today's number check. Drafts: 31 of 32 pass with the 2,000-token limit (D39o). Its agreement has been read (D39m).
 - Go live: the Turnstile site key in `src/tutor/botCheck.ts`, the Worker secrets, a deploy, then a check of the live site (tutor, Draft a design, CPU time on the free plan).
 - The tour character and the stone sound: no permission found for either; the user decided to keep both (2026-12-24).
 

@@ -251,6 +251,16 @@ describe("the Groq fallback (D39)", () => {
     expect(seen.logs).toEqual([{ event: "chat", provider: "groq", model: GROQ_MODEL, tokensIn: 900, tokensOut: 40 }]);
   });
 
+  it("is told when the request is a draft, and Cloudflare's own limit stays 800 (D39o)", async () => {
+    const modes: string[] = [];
+    const { deps, sent } = both(usedUp);
+    deps.runFallback = async (_, mode) => (modes.push(mode), ANSWER);
+    await chat(deps, [ask], { mode: "draft" });
+    await chat(deps);
+    expect(modes).toEqual(["draft", "sandbox"]);
+    expect(sent.cloudflare).toMatchObject([{ max_completion_tokens: 800 }, { max_completion_tokens: 800 }]);
+  });
+
   it("isn't asked while Cloudflare answers, or when Cloudflare is down", async () => {
     const fine = both(async () => ANSWER);
     expect((await chat(fine.deps)).status).toBe(200);
