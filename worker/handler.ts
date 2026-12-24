@@ -9,17 +9,19 @@ const MAX_MESSAGES = 40;
 const STATUS = {
   BAD_REQUEST: 400,
   SESSION_EXPIRED: 401,
+  SIGNED_OUT: 401,
   BOT_CHECK_FAILED: 403,
   TOO_LARGE: 413,
   PERSON_LIMIT: 429,
   AI_UNAVAILABLE: 502,
   QUOTA_USED: 503,
+  STORAGE_UNAVAILABLE: 503,
 } as const;
 export type ErrorCode = keyof typeof STATUS;
 
 export type LogEntry =
   | { event: "chat"; provider: "cloudflare" | "groq"; model: string; tokensIn: number; tokensOut: number }
-  | { event: "AI_UNAVAILABLE" | "QUOTA_USED" };
+  | { event: "AI_UNAVAILABLE" | "QUOTA_USED" | "SIGNIN_FAILED" | "STORAGE_UNAVAILABLE" };
 
 export interface Deps {
   secret: string;
@@ -39,6 +41,8 @@ export class Refusal extends Error {
     super(code);
   }
 }
+
+export const refuse = (code: ErrorCode) => Response.json({ error: code }, { status: STATUS[code] });
 
 const ToolCall = z.strictObject({
   id: z.string(),
@@ -149,6 +153,6 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     const code = e instanceof Refusal ? e.code : quotaUsed(e) ? "QUOTA_USED" : "AI_UNAVAILABLE";
     // Only the code: the error's own text could repeat what the student wrote.
     if (code === "AI_UNAVAILABLE" || code === "QUOTA_USED") deps.log({ event: code });
-    return Response.json({ error: code }, { status: STATUS[code] });
+    return refuse(code);
   }
 }

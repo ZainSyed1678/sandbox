@@ -1430,3 +1430,15 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 ## M59 setup: addresses settled
 - The user confirmed the live site is https://sandbox.sysdesign.workers.dev (2026-12-24); it answers 200. D42(c) now names both GitHub return addresses, live and local.
 - Setup steps given to the user: two GitHub OAuth apps, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `.dev.vars` and in the Worker's secrets, and a D1 database named `sandbox`. No sign-in code yet.
+
+## M59: GitHub sign-in (D42c, d, g)
+- The user created the D1 database `sandbox` and the GitHub keys. `wrangler.jsonc` has the binding `DB`; the tables are in `worker/migrations/`. M59 makes `users` and `sessions`; `designs` and `progress` come with M60.
+- `worker/account.ts`: `GET /api/auth/start`, `GET /api/auth/callback`, `GET /api/account`, `POST /api/auth/signout`, `DELETE /api/account`. The state and PKCE verifier wait in a 10-minute cookie, so starting a sign-in writes nothing to the database.
+- The return address is picked from two fixed sites (live and localhost:8787); on any other address accounts are off.
+- Signed out, `GET /api/account` answers `{ user: null }`, so an ordinary visit logs no error. `SIGNED_OUT` is for actions that need an account.
+- Deleting a user deletes everything of theirs through `ON DELETE CASCADE`; M60's tables must have it too.
+- `src/components/Account.tsx`: "Sign in" in the top bar, or the name with Sign out and Delete my account. Hidden without the Worker, the keys or the database.
+- Tests first: 17 new, run against real SQLite with the real migration file. 1,271 tests, both typechecks and the build pass. No engine change.
+- In the browser (local Worker, made-up user, since deleted): failed and cancelled messages, the menu, Escape, delete declined and accepted, dark and light. GitHub's login page opens from the redirect.
+- Not verified: a complete sign-in with a real GitHub account, sign-out by its button (its route is tested), a screen reader, the live site.
+- Before the live deploy: `npx wrangler d1 migrations apply sandbox --remote`. Without the tables the button shows but sign-in fails.

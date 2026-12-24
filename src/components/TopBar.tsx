@@ -7,6 +7,7 @@ import { NumberInput } from "./Inspector";
 import { useDocumentActions } from "./Persistence";
 import { TEMPLATES } from "../templates";
 import { SCENARIOS } from "../scenarios";
+import { Account } from "./Account";
 import { ThemeToggle } from "./ThemeToggle";
 import { useScenario } from "../store/useScenario";
 import { countText } from "../store/lessonProgress";
@@ -20,7 +21,7 @@ const nice = (x: number) => {
 };
 const setUsers = (totalUsers: number) => designStore.getState().setUsers(totalUsers);
 
-const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-2 text-[13px] font-semibold text-ink hover:border-ink";
+export const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-2 text-[13px] font-semibold text-ink hover:border-ink";
 
 /** Scenario bar: users (log slider from 100 to 10 million, plus an exact box), the design file actions, and the three headline results. Below about 1,400px the actions wrap to a second row. */
 export function TopBar() {
@@ -147,6 +148,7 @@ export function TopBar() {
           >
             <span aria-live="polite">{copied ? "Copied" : "Share"}</span>
           </button>
+          <Account />
           <ThemeToggle />
         </div>
       </div>
