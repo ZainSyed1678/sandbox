@@ -200,7 +200,7 @@ User decision, 2026-12-15: the agents and the fine-tuned models come first. Mile
 **Version 1 first** (user, 2026-12-23): before M35, finish what makes the app live with a working AI tutor. M35 onwards is version 2, in the order below.
 - M50: the Groq evals left, Groq's Services Agreement read, the user's decision on switching it on.
 - Go live: the Turnstile site key in `src/tutor/botCheck.ts`, the Worker secrets, a deploy, then a check of the live site (tutor, Draft a design, CPU time on the free plan).
-- The rights to the tour character and the stone sound settled, or both replaced.
+- The tour character and the stone sound: no permission found for either; the user decided to keep both (2026-12-24).
 
 1. **M40** design generator (Phase 11).
    - **M50** Groq fallback (D39, accepted 2026-12-17): Groq answers when Cloudflare's daily quota is used. Built 2026-12-23; the evals (two days) and the user's switch-on are left. Before M35.
@@ -234,7 +234,7 @@ Every milestone: golden tests first; existing templates, scenarios, lessons and 
 Asked for by the user (2026-12-24). Rules, limits and golden checks: D42 (accepted 2026-12-24).
 - **M58:** Built 2026-12-24, waiting for the user's review. Lesson progress in the browser, with ticks and counts. No account needed.
 - **M59:** Optional GitHub sign-in on Cloudflare D1, sign-out, delete my account. Done 2026-12-24, live.
-- **M60:** Named designs in the cloud, and progress that follows the account. Built 2026-12-24, waiting for the user's review.
+- **M60:** Named designs in the cloud, and progress that follows the account. Done 2026-12-24 (`5e56bda`), live.
 - Accept, each: D42(h)'s checks written first; everything works signed out as before; typecheck clean; build passes; checked in the browser; one commit.
 
 ## Phase 9: Fine-tuned explainer

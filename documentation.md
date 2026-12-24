@@ -1454,3 +1454,15 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - In the browser (local Worker, made-up user, since deleted): merge at sign-in, save, save again, conflict and replace, reload, New, open, declined open, delete, a lesson finished on Learn, sign-out. Below about 1,200px the bar takes one more row when signed in.
 - Not verified: two real computers (the second was simulated), a screen reader, the live site.
 - Before pushing: `npx wrangler d1 migrations apply sandbox --remote`.
+
+## M60 live (2026-12-24)
+- Pushed as `5e56bda`; the live database has all four tables. Signed out, every design and progress route answers `SIGNED_OUT`, and a change from another site is refused.
+- The user signed in with GitHub on the live site, saved a design, saw it under My designs and opened it again with its parts.
+- Not verified live: progress following the account (no lesson finished while signed in yet), the newer-copy question between two real computers, a screen reader.
+
+## Rights check: tour character and sounds (2026-12-24)
+- Character: Agnes Tachyon from *Uma Musume Pretty Derby* (Cygames), cut from a picture that carried someone else's watermark. No permission found. The official fan-work guideline doesn't mention reusing pictures, or websites and apps; the game's terms keep all image rights with Cygames or others. The arms, legs and faces in `Guide.tsx` are redrawn as her too.
+- `stone.mp3`: from "Moving Stone Meme Sound Effect #sfx", tagged "Crazy SFX". No source page or licence found.
+- `click.mp3` and `whoosh.mp3`: the file names follow Pixabay's pattern (Universfield 351398, ribhavagrawal 230554). Pixabay's licence allows use and changes without credit, but not passing the files on unchanged. Their own pages weren't found, so the source rests on the names.
+- The live site and the public GitHub repo both serve the character and the stone sound; git history keeps them after a replacement.
+- User decision (2026-12-24), after seeing this: keep both as they are.
