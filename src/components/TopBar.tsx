@@ -1,18 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import { designStore, useAnalysis, useDesign } from "../store/useDesign";
 import { latencyText, num, share, total, usd } from "./describe";
 import { NumberInput } from "./Inspector";
-import { useDocumentActions } from "./Persistence";
-import { TEMPLATES } from "../templates";
-import { SCENARIOS } from "../scenarios";
-import { Account } from "./Account";
-import { ThemeToggle } from "./ThemeToggle";
-import { useScenario } from "../store/useScenario";
-import { countText } from "../store/lessonProgress";
-import { draftOffered } from "../agents/store";
-import { draftStore, useDraft } from "../agents/useDraft";
+import { BarMenu } from "./BarMenu";
 
 /** 1,234 ⇒ 1,200: two significant figures, so the slider lands on round numbers. */
 const nice = (x: number) => {
@@ -23,24 +14,19 @@ const setUsers = (totalUsers: number) => designStore.getState().setUsers(totalUs
 
 export const button = "h-[30px] whitespace-nowrap rounded-sheet border border-pencil bg-sheet px-2 text-[13px] font-semibold text-ink hover:border-ink";
 
-/** Scenario bar: users (log slider from 100 to 10 million, plus an exact box), the design file actions, and the three headline results. Below about 1,400px the actions wrap to a second row. */
+/** Scenario bar: the menu (D43), users (log slider from 100 to 10 million, plus an exact box) and the three headline results. */
 export function TopBar() {
   const users = useDesign((s) => s.settings.totalUsers);
-  const readOnly = useDesign((s) => s.readOnly);
   const { result } = useAnalysis();
   const r = result.status === "invalid" ? null : result;
   const demand = r ? Object.values(r.clients).reduce((s, c) => s + total(c.demand), 0) : null;
   const s = r?.overall.successCombined ?? null;
   const latency = r ? latencyText(r.overall) : "n/a";
-  const { exportDesign, importFile, newDesign, openTemplate, openScenario, shareLink } = useDocumentActions();
-  const finished = useScenario((s) => s.finished);
-  const offered = useScenario((s) => draftOffered(s.active));
-  const drafting = useDraft((s) => s.open);
-  const [copied, setCopied] = useState(false);
 
   return (
     <header className="title-block flex min-w-0 items-stretch border-b border-rule bg-pad-raised">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-1.5">
+        <BarMenu />
         <div className="whitespace-nowrap">
           <h1 className="text-[16px] font-bold leading-5">System Design Sandbox</h1>
           <p className="flex gap-3 text-[13px] font-semibold leading-5 text-pen">
@@ -72,84 +58,6 @@ export function TopBar() {
             onChange={(v) => setUsers(Math.round(v))}
             className="no-spin h-[30px] w-[88px] rounded-sheet border border-pencil bg-sheet px-2 text-right font-figures text-[14px] font-semibold text-ink hover:border-ink"
           />
-        </div>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-          {offered && (
-            <button
-              type="button"
-              aria-pressed={drafting}
-              title="Describe an app; an AI drafts a design and the engine checks it"
-              className={`${button} ${drafting ? "border-pen bg-pen-soft text-pen-deep" : ""}`}
-              onClick={() => draftStore.getState().toggle()}
-            >
-              Draft a design
-            </button>
-          )}
-          <button
-            type="button"
-            aria-pressed={readOnly}
-            title={readOnly ? "Editing is locked. Users and failures still work." : "Lock editing: users and failures still work"}
-            className={`${button} ${readOnly ? "border-pen bg-pen-soft text-pen-deep" : ""}`}
-            onClick={() => designStore.getState().setReadOnly(!readOnly)}
-          >
-            {readOnly && <span aria-hidden>✓ </span>}Read-only
-          </button>
-          <select
-            aria-label="Open a template or scenario"
-            className={`${button} w-[92px] pr-1`}
-            value=""
-            onChange={(e) => {
-              const [group, id] = e.currentTarget.value.split(":");
-              const template = group === "t" && TEMPLATES.find((t) => t.id === id);
-              const scenario = group === "s" && SCENARIOS.find((s) => s.id === id);
-              if (template) openTemplate(template);
-              if (scenario) openScenario(scenario);
-            }}
-          >
-            <option value="" disabled>Open…</option>
-            <optgroup label="Templates">
-              {TEMPLATES.map((t) => (
-                <option key={t.id} value={`t:${t.id}`}>{t.title}: {t.lesson}</option>
-              ))}
-            </optgroup>
-            <optgroup label={`Scenarios (${countText(finished, SCENARIOS.map((s) => s.id))})`}>
-              {SCENARIOS.map((s) => (
-                <option key={s.id} value={`s:${s.id}`}>
-                  {finished.includes(s.id) ? "✓ " : ""}{s.title} ({s.kind === "guided" ? "guided build" : "challenge"}){finished.includes(s.id) ? ", finished" : ""}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-          <button type="button" className={button} onClick={newDesign} aria-label="New design" title="Start a new, empty design">New</button>
-          <label className={`${button} flex cursor-pointer items-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-pen`}>
-            Import
-            <input
-              type="file"
-              accept=".json,application/json"
-              className="sr-only"
-              onChange={(e) => {
-                const file = e.currentTarget.files?.[0];
-                e.currentTarget.value = ""; // the same file can be picked again
-                if (file) void importFile(file);
-              }}
-            />
-          </label>
-          <button type="button" className={button} onClick={exportDesign}>Export</button>
-          <button
-            type="button"
-            className={button}
-            title="Copy a link that opens this design, read-only"
-            onClick={async () => {
-              if (await shareLink()) {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2000);
-              }
-            }}
-          >
-            <span aria-live="polite">{copied ? "Copied" : "Share"}</span>
-          </button>
-          <Account />
-          <ThemeToggle />
         </div>
       </div>
       <div className="flex w-[360px] flex-none items-center justify-between border-l border-rule px-5" aria-label="Result">

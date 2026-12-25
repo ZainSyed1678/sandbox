@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { account, cloud } from "../store/useAccount";
 import { designStore } from "../store/useDesign";
 import { CloudDesigns } from "./CloudDesigns";
-import { button } from "./TopBar";
+import { group, item } from "./BarMenu";
 
 const problem = (title: string) => designStore.getState().setProblem({ title, errors: [] });
 const SIGNIN_PROBLEMS: Record<string, string> = {
@@ -23,11 +23,10 @@ function reportSignIn() {
   problem(text);
 }
 
-/** D42: optional GitHub sign-in. Hidden until the Worker answers that accounts are set up. */
-export function Account() {
+/** D42: optional GitHub sign-in, as the last groups of the menu (D43). Hidden until the Worker answers that accounts are set up. */
+export function Account({ close }: { close: () => void }) {
   const user = useStore(account.store, (s) => s.user);
   const [busy, setBusy] = useState(false);
-  const menu = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
     reportSignIn();
@@ -37,9 +36,11 @@ export function Account() {
   if (user === undefined) return null;
   if (user === null) {
     return (
-      <a href="/api/auth/start" title="Sign in with GitHub to keep designs and progress in an account. Optional: everything else works without one." className={`${button} flex items-center`}>
-        Sign in
-      </a>
+      <div className={group}>
+        <a href="/api/auth/start" title="Sign in with GitHub to keep designs and progress in an account. Optional: everything else works without one." className={item}>
+          Sign in
+        </a>
+      </div>
     );
   }
 
@@ -61,33 +62,17 @@ export function Account() {
 
   return (
     <>
-      <CloudDesigns />
-      <details
-        ref={menu}
-        className="relative"
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || !menu.current?.open) return;
-          menu.current.open = false;
-          menu.current.querySelector("summary")?.focus();
-        }}
-        onBlur={(e) => {
-          if (menu.current && !menu.current.contains(e.relatedTarget)) menu.current.open = false;
-        }}
-      >
-        <summary aria-label={`Account: ${user.name}`} className={`${button} flex cursor-pointer list-none items-center`}>
-          <span className="max-w-[110px] truncate">{user.name}</span>
-        </summary>
-        {/* Focusable, so a click on the text doesn't count as leaving the menu. */}
-        <div tabIndex={-1} className="absolute right-0 top-[34px] z-50 flex w-[230px] flex-col gap-2 rounded-sheet border border-pencil bg-sheet p-3 text-[13px] text-ink">
-          <p>Signed in with GitHub. Your account holds your GitHub id and public name, the designs you save, and what you have finished.</p>
-          <button type="button" disabled={busy} className={button} onClick={() => void signOut()}>
-            Sign out
-          </button>
-          <button type="button" disabled={busy} className={button.replace("text-ink", "text-hot")} onClick={() => void deleteAccount()}>
-            Delete my account
-          </button>
-        </div>
-      </details>
+      <CloudDesigns close={close} />
+      <div className={group}>
+        <p className="truncate px-2 pt-1 text-[13px] font-semibold">{user.name}</p>
+        <p className="px-2 pb-1 text-[12px] leading-4 text-pencil">Signed in with GitHub. Your account holds your GitHub id and public name, the designs you save, and what you have finished.</p>
+        <button type="button" disabled={busy} className={item} onClick={() => { close(); void signOut(); }}>
+          Sign out
+        </button>
+        <button type="button" disabled={busy} className={item.replace("text-ink", "text-hot")} onClick={() => { close(); void deleteAccount(); }}>
+          Delete my account
+        </button>
+      </div>
     </>
   );
 }

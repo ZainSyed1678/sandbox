@@ -2716,3 +2716,12 @@ Added to D34e's codes: `SIGNED_OUT` 401, `NOT_FOUND` 404, `CONFLICT` 409, `DESIG
 3. Opening a lesson's last stop finishes it.
 
 Sources, opened 2026-12-24: [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/), [D1 limits](https://developers.cloudflare.com/d1/platform/limits/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [GitHub OAuth](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps), [Google verification](https://support.google.com/cloud/answer/13464323).
+
+---
+
+## D43 — One menu in the top bar (user, 2026-12-25)
+The bar's buttons had grown to two rows. They are now one **Menu** button at the left end of the bar. This replaces the places named in D25a, D27c, D28d, D38 and D42; what each action does is unchanged.
+- **Order:** Draft a design, New design, open a template or scenario; import, export, copy share link; read-only, dark mode; Save and My designs (signed in); the account, or Sign in.
+- **Still in the bar:** the name and links, the users control and the three results.
+- The menu closes after an action, on Escape, on a press outside it, or when focus moves on. It stays open for Save, Copy share link, Read-only and Dark mode, so their result can be seen; it closes if a save or link fails, because the reason is on the pad or in a dialog.
+- Focus returns to the Menu button. My designs and the newer-copy question are outside the menu, because a closed menu would hide them.

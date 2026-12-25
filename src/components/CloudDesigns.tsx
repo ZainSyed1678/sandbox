@@ -1,12 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import type { AccountCode } from "../store/account";
 import type { Listed } from "../store/cloud";
 import { toDocument } from "../store/document";
 import { cloud } from "../store/useAccount";
 import { designStore } from "../store/useDesign";
+import { group, item } from "./BarMenu";
 import { useDocumentActions } from "./Persistence";
 import { button } from "./TopBar";
 
@@ -20,11 +22,12 @@ const REASONS: Record<AccountCode, string> = {
   TOO_LARGE: "It is over 100 KB, the most a cloud design can be. Use Export to keep a copy.",
   UNAVAILABLE: "Your account couldn't be reached. Please try again.",
 };
-const dialogStyle = "m-auto w-[440px] max-w-[90vw] rounded-sheet border border-pencil bg-sheet p-5 text-ink backdrop:bg-black/50";
+/** The top bar's colours: the dialogs are outside it, because a closed menu would hide them. */
+const dialogStyle = "title-block m-auto w-[440px] max-w-[90vw] rounded-sheet border border-pencil bg-sheet p-5 text-ink backdrop:bg-black/50";
 const text = () => JSON.stringify(toDocument(designStore.getState()));
 
 /** D42e: Save and My designs, for a signed-in student. Saving only ever happens on a press. */
-export function CloudDesigns() {
+export function CloudDesigns({ close }: { close: () => void }) {
   const link = useStore(cloud.store, (s) => s.link);
   const { openCloud } = useDocumentActions();
   const [busy, setBusy] = useState(false);
@@ -46,7 +49,10 @@ export function CloudDesigns() {
     if (result === "saved") {
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
-    } else if (result === "CONFLICT") conflict.current?.showModal();
+      return;
+    }
+    close(); // what went wrong is on the pad, or in the dialog
+    if (result === "CONFLICT") conflict.current?.showModal();
     else designStore.getState().setProblem({ title: "Your design wasn't saved to your account. It is still on the pad.", errors: [REASONS[result]] });
   };
   const saveNew = async (question: string, suggested: string) => {
@@ -69,6 +75,7 @@ export function CloudDesigns() {
   const show = () => {
     setDesigns(null);
     setTrouble(null);
+    close();
     mine.current?.showModal();
     void refresh();
   };
@@ -92,11 +99,14 @@ export function CloudDesigns() {
 
   return (
     <>
-      <button type="button" disabled={busy} className={button} title={link ? `Save “${link.name}” to your account` : "Save this design to your account"} onClick={() => void save()}>
-        <span aria-live="polite">{saved ? "Saved" : "Save"}</span>
-      </button>
-      <button type="button" className={button} onClick={show}>My designs</button>
+      <div className={group}>
+        <button type="button" disabled={busy} className={item} title={link ? `Save “${link.name}” to your account` : "Save this design to your account"} onClick={() => void save()}>
+          <span aria-live="polite">{saved ? "Saved" : "Save"}</span>
+        </button>
+        <button type="button" className={item} onClick={show}>My designs</button>
+      </div>
 
+      {createPortal(<>
       <dialog ref={mine} aria-labelledby="my-designs" className={dialogStyle}>
         <div className="flex items-baseline justify-between gap-3">
           <h2 id="my-designs" className="text-[16px] font-bold">My designs</h2>
@@ -150,6 +160,7 @@ export function CloudDesigns() {
           <button type="button" className={button} onClick={() => conflict.current?.close()}>Cancel</button>
         </div>
       </dialog>
+      </>, document.body)}
     </>
   );
 }

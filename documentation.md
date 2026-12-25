@@ -1481,3 +1481,8 @@ Goal: turn the numbers into advice: what limits the system now, what would limit
 - Groq's drafts may use 2,000 tokens an answer; the tutor and Cloudflare stay at 800. Two tests added: 1,303 pass, both typechecks clean.
 - Rerun of the 17 unanswered drafts: 13 passed, 1 went over its budget, 3 are left because the day's allowance ran out. Both runs together: 31 of 32 pass.
 - Not deployed. Groq stays off on the live site.
+
+## One menu in the top bar (2026-12-25, D43)
+- Every button in the bar moved into a Menu at its left (`BarMenu.tsx`). No action changed.
+- 1,303 tests, typecheck and build pass. Checked in the browser on the local Worker with a made-up user (since deleted): every item except Delete my account and picking a scenario, Escape, pressing the pad, focus, the newer-copy question, light and dark, a short window, and the tour page. Not checked: a screen reader.
+- Not deployed.
